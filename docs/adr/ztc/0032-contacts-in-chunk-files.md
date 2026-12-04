@@ -26,7 +26,9 @@ same twice. On a 128 KB `/lfs` (32 blocks of 4 KB, nRF52840 `nrf52_partitions_sd
 - A board that gains `/ext` copies the internal chunks to it, the last first, so `/ext` chunk 0 means all were copied,
   then removes the internal ones.
 - Identity, `prefs.json`, channels and `mtkeys` are not touched.
-- The T1000-E companion goes to 510 contacts.
+- The nRF52840 companions with only the 128 KB `/lfs` whose Zephtacore build stays at or under 90 % static RAM at
+  510 contacts go to 510: T1000-E, RAK4631, RAK3401 1 W, RAK WisMesh Tag, ProMicro SX1262, ProMicro LR2021, ThinkNode M3, ThinkNode M6, Ikoka Nano 30 dBm and Muziworks R1 Neo. Heltec T114, T1, T096 and GAT562 30S (90.4 to 91.2 %), XIAO MG24
+  (92.1 %) and Heltec Wireless Tracker V2 (dram0 98.9 %) stay at 350: their limit is RAM, not storage.
 
 ## Consequences
 
