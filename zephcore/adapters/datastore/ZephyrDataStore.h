@@ -117,5 +117,7 @@ private:
 	bool prefsRadioImplausible() const;
 	bool hasOldSettingsFile() const;
 	void migrateToExternalFS();
+	void migrateContactChunksToExternalFS();                          /* ZTC */
+	void removeContactChunks(const char *base, const char *kept_base); /* ZTC */
 	bool copyFile(const char *src, const char *dst);
 };
