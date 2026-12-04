@@ -97,7 +97,7 @@ Dashboard page (`UI_PAGE_DASHBOARD`, `helpers/ui-button/ui_pages.c`): the first 
 ## 7.2 Storage
 
 - **BLE bonds**: server roles, which have no Bluetooth, keep the rescue copy in `storage_partition` (settings keys `ztc/rc/`).
-- **Contacts**: 350 by default; 510, the most the companion protocol reports (the maximum halved in one byte), on boards whose contacts go to external flash or a 384 KB `/lfs` and whose RAM holds the table (each contact costs 192 B). Saving rewrites the whole file, and LittleFS keeps the old copy until the new one is written, so the file needs its size free twice over
+- **Contacts**: 350 by default; 510, the most the companion protocol reports (the maximum halved in one byte), on boards whose RAM holds the table (each contact costs 192 B): those with external flash and the T1000-E. They are kept in chunk files `contacts3.0`, `contacts3.1`, ... of 26 records (one 4 KB block) next to where `contacts3` was (ztc ADR 0032, `adapters/datastore/ContactChunks.h`): a save rewrites only the chunks whose bytes changed and needs one block free. A legacy `contacts3` is moved into chunks on load, from its tail, one chunk at a time.
 
 The radio-range check is written as "not inside", so a `NaN` read from an edited or corrupted file is caught too. A read
 error on the identity file is not treated as inconsistent content: it neither renames the file away nor generates a new key,
