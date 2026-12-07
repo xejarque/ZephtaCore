@@ -461,6 +461,9 @@ void RepeaterMesh::onSecondaryAnonDataRecv(mesh::Packet *packet, const uint8_t *
 		}
 
 		client = _room_acl.putClient(sender, 0);
+		if (client == nullptr) {
+			return;  /* ACL is full of admins. */
+		}
 		if (client->last_timestamp < _replay_floor) {
 			client->last_timestamp = _replay_floor;
 		}
@@ -592,6 +595,7 @@ void RepeaterMesh::onSecondaryPeerDataRecv(mesh::Packet *packet, uint8_t type, i
 		/* ZTC: 1.18.3 LLD 07 §28 — text formatting and reply-echo guard. */
 		if (!StrHelper::isTextThenPadding(&data[5], len - 5, flags == TXT_TYPE_PLAIN)) {
 			LOG_DBG("Virtual room: text is not text plus padding");
+			_err_flags |= ERR_EVENT_DIAG1;
 			return;
 		}
 		if (_reply_echo.matches(data, 5 + strnlen((const char *)&data[5], len - 5))) {
@@ -692,7 +696,7 @@ void RepeaterMesh::onSecondaryPeerDataRecv(mesh::Packet *packet, uint8_t type, i
 		uint32_t sender_timestamp;
 		memcpy(&sender_timestamp, data, 4);
 		/* ZTC: 1.18.3 LLD 07 §28 — separate request replay mark and keep-alive padding. */
-		if (sender_timestamp < client->last_req_timestamp) {
+		if (sender_timestamp <= client->last_req_timestamp) {
 			LOG_DBG("Virtual room: possible REQ replay attack");
 			return;
 		}

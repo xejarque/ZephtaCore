@@ -1,0 +1,100 @@
+# sync_audit.py exceptions for the 1.18.3 rebuild:
+#   --old-base de9471be --old-fork ec8a46eb (fork/dev) --new-base 1.18.3-zephcore (c6e4958c)
+# Each entry was checked in the review of 2026-12-04. Start this file empty for the next sync.
+# kind | path glob | substring (- = any) | reason
+
+# Fork files gone on purpose
+file | docs/adr/0012-meshtastic-pki-direct-messages.md | - | moved to docs/adr/ztc/ (ztc ADR namespace, ADR 0031 §6)
+file | docs/adr/0013-meshtastic-settings-in-prefs-json.md | - | moved to docs/adr/ztc/ (ztc ADR namespace, ADR 0031 §6)
+file | docs/adr/0014-cli-z-namespace.md | - | moved to docs/adr/ztc/ (ztc ADR namespace, ADR 0031 §6)
+file | docs/adr/0015-meshtastic-channels-by-command.md | - | moved to docs/adr/ztc/ (ztc ADR namespace, ADR 0031 §6)
+file | docs/adr/0016-meshtastic-zero-hop-and-roles.md | - | moved to docs/adr/ztc/ (ztc ADR namespace, ADR 0031 §6)
+file | docs/adr/0017-low-battery-auto-shutdown-with-battery-wake.md | - | moved to docs/adr/ztc/ (ztc ADR namespace, ADR 0031 §6)
+file | docs/adr/0018-lora-headers-without-a-valid-crc.md | - | moved to docs/adr/ztc/ (ztc ADR namespace, ADR 0031 §6)
+file | docs/adr/0019-recontention-after-a-busy-channel.md | - | moved to docs/adr/ztc/ (ztc ADR namespace, ADR 0031 §6)
+file | docs/adr/0020-fork-version-scheme.md | - | moved to docs/adr/ztc/ (ztc ADR namespace, ADR 0031 §6)
+file | docs/adr/0021-rescue-copy-in-settings-nvs.md | - | moved to docs/adr/ztc/ (ztc ADR namespace, ADR 0031 §6)
+file | docs/adr/0022-meshtastic-nodeinfo-as-the-official-firmware.md | - | moved to docs/adr/ztc/ (ztc ADR namespace, ADR 0031 §6)
+file | docs/adr/0023-meshtastic-keys-acks-and-naks-as-the-official-firmware.md | - | moved to docs/adr/ztc/ (ztc ADR namespace, ADR 0031 §6)
+file | docs/adr/0024-meshtastic-traceroute-as-the-official-firmware.md | - | moved to docs/adr/ztc/ (ztc ADR namespace, ADR 0031 §6)
+file | docs/adr/0025-meshtastic-position-requests-as-the-official-firmware.md | - | moved to docs/adr/ztc/ (ztc ADR namespace, ADR 0031 §6)
+file | docs/adr/0026-protocol-cli-namespaces.md | - | moved to docs/adr/ztc/ (ztc ADR namespace, ADR 0031 §6)
+file | docs/adr/0027-meshtastic-traceroute-of-our-own.md | - | moved to docs/adr/ztc/ (ztc ADR namespace, ADR 0031 §6)
+file | docs/adr/0028-meshtastic-origin-window-from-channel-utilisation.md | - | moved to docs/adr/ztc/ (ztc ADR namespace, ADR 0031 §6)
+file | docs/adr/0030-offline-queue-in-bytes.md | - | moved to docs/adr/ztc/ (ztc ADR namespace, ADR 0031 §6)
+file | tests/harness_tests/test_flashsize_choice.py | - | Zephyr add26c03 removed CONFIG_ESPTOOLPY_FLASHSIZE_*; flash size comes from devicetree
+file | zephcore/patches/zephyr/0002-entropy-native-sim-urandom.patch | - | upstream ships patches/zephyr-new/drivers/entropy/fake_entropy_native_sim.c (licence header noted in the PR backlog)
+
+# Moved: fork content now lives elsewhere
+line | tests/catalog.json | - | upstream 1.18.3 removed the catalog; cases self-register with TEST()
+line | tests/unit/*_tests.cpp | - | fork cases moved to tests/unit/ztc_*_tests.cpp; case names are checked separately
+line | tests/CMakeLists.txt | - | fork test sources and defines moved to tests/CMakeLists.ztc.cmake
+line | tests/support/dispatcher_fixture.h | - | fixture is upstream's 1.18.3 one plus fenced ZTC hooks; the ZTC tests build and pass on it
+line | tests/harness_tests/test_flashsize_choice.py | - | see the file entry above
+line | zephcore/patches/zephyr/0002-entropy-native-sim-urandom.patch | - | see the file entry above
+line | zephcore/patches/zephyr/0001-lora-lr11xx-lr20xx-build.patch | - | regenerated against Zephyr add26c03 (index and context lines)
+line | zephcore/CMakeLists.txt | - | fork sources moved to zephcore/zephtacore.cmake; version is 1.18.3-ztc.1
+line | zephcore/Kconfig | - | fork symbols moved to Kconfig.zephtacore; help reworded for zc.autoshutdown
+line | zephcore/helpers/PrefsJson.cpp | def( | ping/fw/mfw keys defined through PrefsJson_ztc.h, same names
+line | zephcore/scripts/board_manifest.py | variants: | comment reworded
+line | zephcore/helpers/PrefsJson.cpp | p.sf < 5 | saneRadio() keeps the NaN-safe "not inside" form, bw through upstream's zcRadioBwValid() (ZTC-PJSON-005)
+line | zephcore/helpers/PrefsJson.cpp | ZC_RADIO_BW_MIN_KHZ | as above
+line | zephcore/west.yml | - | upstream pins Zephyr add26c03, newer than the fork's
+
+# Upstream 1.18.3 now does it, or does it better
+line | zephcore/patches/zephyr/0003-lora-sx126x-native.patch | - | 0003 rebuilt on 1.18.3's patch: fork hunks (sync words, TX preamble) checked by applying the patch set; SNR rounding superseded by last_snr_x4; sx126x_abort_tx replaced by lora_radio_zc_abort_tx; hunk headers and commit text renumbered
+line | zephcore/patches/zephyr-new/drivers/lora/lr11xx/lr11xx_lora.c | - | LR11xx rebuilt on upstream lora_radio_zc (ADR 0016): rx_params_stale, CAD restore and RX fast paths are the shared layer's now; sync words and TX preamble ported
+line | zephcore/patches/zephyr-new/drivers/lora/lr20xx/lr20xx_lora.c | - | as LR11xx
+line | zephcore/adapters/radio/radio_ops_lr*.cpp | abort_tx | abort goes through lora_radio_zc_abort_tx() for every family
+line | zephcore/adapters/radio/LoRaRadio.cpp | - | abort, duty-window logging and foreign airtime rewritten on 1.18.3's LoRaRadio (same behaviour: kMeshtasticPreambleLen, _dc_last_rx_us)
+line | zephcore/src/Dispatcher.cpp | - | MeshCore re-contention (ztc ADR 0019) retired for upstream LBT; foreign redraw is recontendForeign()
+line | zephcore/include/mesh/Dispatcher.h | - | as Dispatcher.cpp; setNextTxForeign/setMtListen kept with (void) bodies
+line | zephcore/src/Mesh.cpp | - | getContentionDelay/extendPendingRetransmit retired with the re-contention; secondary identity block rewritten on upstream's MAC throttle
+line | zephcore/include/mesh/Mesh.h | - | as Mesh.cpp
+line | zephcore/include/mesh/Packet.h | TX_WINDOW_FLOOD | MeshCore flood window retired with the re-contention
+line | zephcore/src/StaticPoolPacketManager.cpp | - | MESH-7 clearing kept in the else branch of upstream's alloc_fails counter
+line | zephcore/src/main_kiss_modem.cpp | - | lines from pre-1.18.3 upstream left by 115634e1; 1.18.3 sets boost and FEM by KISS command
+line | zephcore/app/main_observer.cpp | maintenance_timer | upstream 3ef36709 re-arms maintenance itself; the boot pass is a ZTC line
+line | zephcore/app/RepeaterMesh.cpp | sendZeroHop(resp, getRetransmitDelay(resp) * 4 + 250) | virtual room discovery reply uses upstream's timing spread + 250 ms
+line | zephcore/app/*.cpp | noteAdminCommand | kept, now behind if (_store)
+line | zephcore/app/*.h | formatRescueReply | kept, now behind if (_store)
+line | zephcore/app/RepeaterMesh.cpp | - | rewritten on 1.18.3 RepeaterMesh (shared limiter, telemetry, neighbours reply); fork hooks checked wired
+line | zephcore/app/RoomServerMesh.cpp | (void)cap; | unused-parameter line gone with upstream's reply
+line | zephcore/app/RepeaterRoom.cpp | _replay_floor | the replay floor is set in RepeaterMesh for both ACLs
+line | zephcore/helpers/CommonCLI.cpp | - | clock sync/time follow upstream's slew with the fork's 0xFFFFFFFF guard; interval parsing on upstream's cliNum with the fork's range checks
+line | zephcore/adapters/datastore/ZephyrDataStore.cpp | memcmp(key, tmp.key, 7) | loop inverted by upstream (== 0 match)
+line | zephcore/cmake/zephyr_new_files.cmake | - | guard dropped: upstream 1.18.3's zephyr-new replaces a tracked Zephyr file (fake_entropy_native_sim.c); in the PR backlog
+
+# Docs and CI reviewed line by line
+line | docs/* | - | fork docs moved to docs/zephtacore/ or rewritten for 1.18.3 (review 2026-12-04)
+line | SECURITY.md | - | ztc ADR references
+line | .github/workflows/*.yml | - | F's concurrency groups, SHA pins and ::group:: markers left out (no failure they fix); compile-only and release fixes restored
+line | custom_builder_web/js/node-backup.js | key: "gps", get: "gps" | 1.18.3 gps replies start with "> "; parser accepts optional "> "
+line | custom_builder_web/js/node-backup.js | backoff.multiplier | upstream 1.18.3 removed backoff.multiplier; replaced by 1.18.3 settings
+line | tests/web/node-backup.test.js | backoff.multiplier | backoff.multiplier moved to legacy-restore compatibility test
+line | tests/web/node-backup.test.js | "gps": "off" | REPEATER fixture updated to 1.18.3 "> off, periodic (900s)" reply
+line | tests/web/node-backup.test.js | assert.equal(key in backup.settings | extended omitted-settings check for gps.firstfix and twin.guard
+line | tests/web/node-backup.test.js | "get gps duty": "> 900" | extended bare-replies check for gps.firstfix
+line | tests/web/node-backup.test.js | "set cad.offset -3" | extended command list with cad.ceiling, gps.firstfix, twin.guard
+
+# Upstream lines the fork replaces
+upline | .github/workflows/build.yml | kiss_modem | built in the compile-only loop
+upline | README.md | - | fork README; the forwarder is not published by the fork
+upline | docs/* | - | reworded by the fork docs (CLI refusals added to the same entries)
+upline | zephcore/adapters/radio/LoRaRadio.cpp | _last_snr | RADIO-8: single writer in recvRaw()
+upline | zephcore/app/ForwarderMesh.* | savePrefs | bool savePrefs() of the fork's CommonCLICallbacks
+upline | zephcore/app/RepeaterMesh.cpp | - | same lines with ZTC hooks around them (_filter.matches, _timesync, forwarder tag)
+upline | zephcore/helpers/CommonCLI.cpp | - | fork range checks on the same commands
+upline | zephcore/include/mesh/Dispatcher.h | holdTxUntil | also clears tx_wake_armed (wake guard)
+upline | zephcore/patches/** | - | fork sync-word, TX-preamble and busy_when_contended edits
+upline | zephcore/src/Dispatcher.cpp | _zc_lbt_since | cad.ceiling exempts foreign frames
+upline | zephcore/src/StaticPoolPacketManager.cpp | alloc_fails | MESH-7 clearing in the same branch
+
+# Fork test cases gone on purpose
+test | - | A packet whose turn met a busy channel draws its wait again | MeshCore re-contention retired (ztc ADR 0019 amendment)
+test | - | After a frame heard or sent, a due packet waits | as above
+test | - | A chip that is not command-ready keeps a due packet's schedule | as above
+test | - | A dupe of a MeshCore flood we hold pushes a slot | as above
+test | - | When the channel comes free a relayed flood draws from the flood window | as above
+test | - | A flood that answers a heard frame waits in the flood window | renamed: ZTC tests pin computeForwardDelay() for it
+test | - | A live transmit hold ends at its time | upstream 1.18.3 carries this fix and its test
