@@ -1,1 +1,34 @@
 # ZephCore 1.19.0 sync exceptions; see sync-1.19.0.md.
+line | custom_builder_web/js/flasher-backup.js | say(summary(await window.ZephtacoreBackup.restore(loaded, send, await usesLegacyCommands()))); | Pass the already-detected destination role so the optional setting is not restored to other roles.
+line | custom_builder_web/js/node-backup.js | function restoreSteps(backup, legacy = false) { | The planner accepts an optional destination role, retaining the existing default behavior.
+line | custom_builder_web/js/node-backup.js | ...settingSteps(backup.settings, SETTINGS.filter((s) => !s.last), legacy), | Only the new read-only setting is removed from this pass and handled according to role and write order.
+line | custom_builder_web/js/node-backup.js | async function restore(backup, send, legacy = false) { | Thread the optional destination role through the public restore API.
+line | custom_builder_web/js/node-backup.js | for (const s of restoreSteps(backup, legacy)) { | Forward the destination role while keeping the existing restore loop.
+line | tests/web/node-backup.test.js | assert.deepEqual(secrets, ["get prv.key", "get password", "get guest.password", "mc.room.password"]); | The same assertion now also requires masking get ro.password on a repeater.
+line | docs/CLI_commands.md | An empty one is refused: a stored empty admin password matches no login, | The existing command entry now also describes the upstream distinct-password rule.
+line | docs/zephtacore/UPSTREAM_SYNC.md | Sync logs: [1.18.3](sync-1.18.3.md). | The list also links the 1.19.0 inventory; the old log remains.
+line | docs/zephtacore/UPSTREAM_SYNC.md | Firmware version `"1.18.3-ztc.1"` (ADR 0020) | The seam inventory now names 1.19.0-ztc.1.
+line | docs/zephtacore/sync-1.18.3.md | outside [sync-audit-allow.txt](sync-audit-allow.txt). | The 1.18.3 allow file is retained under its versioned filename.
+line | zephcore/CMakeLists.txt | set(ZEPHCORE_FIRMWARE_VERSION "1.18.3-ztc.1") | Superseded by the new fork version.
+line | zephcore/app/RepeaterRoom.cpp | if (sender_timestamp < client->last_req_timestamp) { | The virtual room now drops equal timestamps like the upstream standalone room.
+line | zephcore/helpers/CommonCLI.cpp | StrHelper::strzcpy(_prefs->guest_password, &config[15], sizeof(_prefs->guest_password)); | Copy to a bounded local buffer and check the other passwords before changing live preferences.
+upline | docs/CLI_commands.md | An empty one is refused: a stored empty admin password matches no login, | Combined the upstream distinct-password rule with the fork's companion guard in the same entry.
+upline | docs/CLI_commands.md | *(upstream 1.19)* Read-only password: a login with it gets the read-only role | The same entry now also documents the fork's companion guard.
+upline | zephcore/CMakeLists.txt | set(ZEPHCORE_FIRMWARE_VERSION "1.19.0-zephcore") | The fork sets 1.19.0-ztc.1 and retains upstream's release notes.
+upline | zephcore/app/CompanionMesh.cpp | void CompanionMesh::addPendingAck(uint32_t expected, int contact_idx, const ContactInfo *direct_to, | Accept a peer and direct-send flag instead of keeping a mutable contact slot.
+upline | zephcore/app/CompanionMesh.cpp | e.contact_idx = contact_idx; | Copy the peer key so a pending ACK cannot be attributed to a different contact after compaction.
+upline | zephcore/app/CompanionMesh.cpp | if (direct_to != nullptr) { | Retain route fingerprinting only for direct sends, using the explicit direct-send flag.
+upline | zephcore/app/CompanionMesh.cpp | e.route_fp = routeFingerprint(direct_to->out_path, direct_to->out_path_len, MAX_PATH_SIZE); | Fingerprint the same route through the peer reference.
+upline | zephcore/app/CompanionMesh.cpp | int CompanionMesh::findAndRemoveAck(uint32_t ack, AckEntry *out) | Return a match flag and the pending entry, not a mutable contact slot.
+upline | zephcore/app/CompanionMesh.cpp | if (getContactByIdx(e.contact_idx, ci)) { | Attribute misses to the key captured when sending, not to the current slot occupant.
+upline | zephcore/app/CompanionMesh.cpp | _route_hold.missed(ci.id.pub_key, e.route_fp); | Use the captured peer key with the same route fingerprint.
+upline | zephcore/app/CompanionMesh.cpp | int contact_idx = findAndRemoveAck(ack_crc, &e); | The same ACK lookup returns a match flag; peer lookup uses the pending key.
+upline | zephcore/app/CompanionMesh.cpp | routeFingerprint(ci.out_path, ci.out_path_len, MAX_PATH_SIZE) == e.route_fp) { | Match the current route through the peer pointer resolved from its full key.
+upline | zephcore/app/CompanionMesh.cpp | _route_hold.delivered(ci.id.pub_key, e.route_fp, now); | Record the same delivery through the key-resolved contact pointer.
+upline | zephcore/app/CompanionMesh.cpp | addPendingAck(expected_ack, idx, | Pass the same destination by peer reference instead of mutable slot index.
+upline | zephcore/app/CompanionMesh.cpp | result == MSG_SEND_SENT_DIRECT ? contact : nullptr, | Pass the same direct-send predicate as a boolean; delayed ACK matching is key-based.
+upline | zephcore/app/CompanionMesh.h | void addPendingAck(uint32_t expected, int contact_idx, const ContactInfo *direct_to = nullptr, | Declaration follows the key-based pending ACK implementation.
+upline | zephcore/app/CompanionMesh.h | uint32_t wait_ms = 0); | The call site passes the wait explicitly to the new key-based signature.
+upline | zephcore/app/CompanionMesh.h | int findAndRemoveAck(uint32_t ack, AckEntry *out = nullptr); | Declaration follows the boolean match and output-entry implementation.
+upline | zephcore/helpers/CommonCLI.cpp | } else if (memcmp(config, "ro.password", 11) == 0) { | The read-only password setter checks the token boundary, retaining exact-name set and clear.
+upline | zephcore/helpers/CommonCLI.cpp | snprintf(reply, CLI_REPLY_SIZE, "> %s", _prefs->ro_password); | Keep the response but use the fork's role guard and reply capacity.
