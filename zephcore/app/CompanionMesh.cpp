@@ -618,19 +618,19 @@ bool CompanionMesh::continueContactIteration()
 	}
 }
 
-void CompanionMesh::addPendingAck(uint32_t expected, const ContactInfo &peer, bool direct,
+void CompanionMesh::addPendingAck(uint32_t expected, int contact_idx, const ContactInfo *direct_to,
 				 uint32_t wait_ms)
 {
 	uint32_t now_ms = (uint32_t)_ms->getMillis();
 	AckEntry e = {};
 
 	e.expected_ack = expected;
-	memcpy(e.peer_key, peer.id.pub_key, PUB_KEY_SIZE);  /* ZTC */
+	e.contact_idx = contact_idx;
 	e.sent_time = now_ms;
 	e.active = true;
-	if (direct) {
+	if (direct_to != nullptr) {
 		e.direct = true;
-		e.route_fp = routeFingerprint(peer.out_path, peer.out_path_len, MAX_PATH_SIZE);
+		e.route_fp = routeFingerprint(direct_to->out_path, direct_to->out_path_len, MAX_PATH_SIZE);
 		e.wait_ms = wait_ms;
 	}
 	for (int i = 0; i < ACK_TABLE_SIZE; i++) {
@@ -654,16 +654,18 @@ void CompanionMesh::addPendingAck(uint32_t expected, const ContactInfo &peer, bo
 	_ack_table[idx] = e;
 }
 
-bool CompanionMesh::findAndRemoveAck(uint32_t ack, AckEntry &out)
+int CompanionMesh::findAndRemoveAck(uint32_t ack, AckEntry *out)
 {
 	for (int i = 0; i < ACK_TABLE_SIZE; i++) {
 		if (_ack_table[i].active && _ack_table[i].expected_ack == ack) {
-			out = _ack_table[i];
+			if (out) {
+				*out = _ack_table[i];
+			}
 			_ack_table[i].active = false;
-			return true;
+			return _ack_table[i].contact_idx;
 		}
 	}
-	return false;
+	return -1;
 }
 
 /* A direct text whose wait ran out without an ACK counts once against the route
@@ -674,12 +676,15 @@ void CompanionMesh::countMissedAcks()
 
 	for (int i = 0; i < ACK_TABLE_SIZE; i++) {
 		AckEntry &e = _ack_table[i];
+		ContactInfo ci;
 
 		if (!e.active || !e.direct || e.missed || (uint32_t)(now - e.sent_time) < e.wait_ms) {
 			continue;
 		}
 		e.missed = true;
-		_route_hold.missed(e.peer_key, e.route_fp);  /* ZTC */
+		if (getContactByIdx(e.contact_idx, ci)) {
+			_route_hold.missed(ci.id.pub_key, e.route_fp);
+		}
 	}
 }
 
@@ -853,21 +858,22 @@ ContactInfo *CompanionMesh::processAck(const uint8_t *data)
 	memcpy(&ack_crc, data, 4);
 
 	AckEntry e = {};
-	if (findAndRemoveAck(ack_crc, e)) {
-		ContactInfo *ci = lookupContactByPubKey(e.peer_key, PUB_KEY_SIZE);  /* ZTC */
-		if (ci != nullptr) {
+	int contact_idx = findAndRemoveAck(ack_crc, &e);
+	if (contact_idx >= 0) {
+		ContactInfo ci;
+		if (getContactByIdx(contact_idx, ci)) {
 			uint8_t ack_push[8];
 			memcpy(ack_push, data, 4);
 			uint32_t now = (uint32_t)_ms->getMillis();
 			uint32_t trip_time = now - e.sent_time;
 			/* A direct text acknowledged over the route still stored: it delivered */
 			if (e.direct &&
-			    routeFingerprint(ci->out_path, ci->out_path_len, MAX_PATH_SIZE) == e.route_fp) {
-				_route_hold.delivered(ci->id.pub_key, e.route_fp, now);
+			    routeFingerprint(ci.out_path, ci.out_path_len, MAX_PATH_SIZE) == e.route_fp) {
+				_route_hold.delivered(ci.id.pub_key, e.route_fp, now);
 			}
 			put_le32(&ack_push[4], trip_time);
 			sendPush(PUSH_CODE_SEND_CONFIRMED, ack_push, 8);
-			return ci;
+			return lookupContactByPubKey(ci.id.pub_key, PUB_KEY_SIZE);
 		}
 	}
 	{
@@ -2167,8 +2173,18 @@ bool CompanionMesh::handleCmdSendTxtMsg(const uint8_t *data, size_t len)
 
 			if (result != MSG_SEND_FAILED) {
 				if (expected_ack) {
-					addPendingAck(expected_ack, *contact, result == MSG_SEND_SENT_DIRECT,
-						      est_timeout);  /* ZTC */
+					// Track ACK
+					int idx = -1;
+					ContactInfo ci;
+					for (int k = 0; k < getNumContacts(); k++) {
+						if (getContactByIdx(k, ci) && ci.id.matches(contact->id)) {
+							idx = k;
+							break;
+						}
+					}
+					addPendingAck(expected_ack, idx,
+						      result == MSG_SEND_SENT_DIRECT ? contact : nullptr,
+						      est_timeout);
 				}
 
 				// Response: RESP_CODE_SENT + is_flood(1) + expected_ack(4) + est_timeout(4)
@@ -2441,12 +2457,6 @@ bool CompanionMesh::handleCmdResetPath(const uint8_t *data, size_t len)
 		if (c) {
 			resetPathTo(*c);
 			_route_hold.release(c->id.pub_key);
-			/* ZTC: keep confirmations but stop attributing pre-reset sends to the route. */
-			for (AckEntry &e : _ack_table) {
-				if (e.active && c->id.matches(e.peer_key)) {
-					e.direct = false;
-				}
-			}
 			markContactsDirty();
 			writeOKFrame();
 		} else {

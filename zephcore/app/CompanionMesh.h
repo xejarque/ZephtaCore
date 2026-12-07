@@ -444,6 +444,7 @@ private:
 	 * its own (name and public key) when want_response. */
 	void mtSendNodeInfoTo(uint32_t node, uint8_t channel_id, bool want_response);
 	bool mtFavouriteAsks(const ContactInfo &existing, uint8_t new_flags, uint32_t node);
+	int mtContactIndex(const ContactInfo &contact);
 	void mtForgetContact(const ContactInfo &contact);
 public:
 	/* Bump when the default channel list changes; the next boot adds what is missing. */
@@ -501,7 +502,7 @@ private:
 	struct AckEntry {
 		uint32_t expected_ack;
 		uint32_t sent_time;
-		uint8_t peer_key[PUB_KEY_SIZE];  /* ZTC: contact slots can move while an ACK is pending */
+		int contact_idx;
 		bool active;
 		bool direct;      /* sent over the contact's stored route */
 		bool missed;      /* its wait ran out, counted against that route */
@@ -733,8 +734,9 @@ private:
 	/* Chunks `text` into v-contact messages on the offline queue. */
 	void vcontactQueueText(const char *text);
 
-	void addPendingAck(uint32_t expected, const ContactInfo &peer, bool direct, uint32_t wait_ms);
-	bool findAndRemoveAck(uint32_t ack, AckEntry &out);
+	void addPendingAck(uint32_t expected, int contact_idx, const ContactInfo *direct_to = nullptr,
+			   uint32_t wait_ms = 0);
+	int findAndRemoveAck(uint32_t ack, AckEntry *out = nullptr);
 	void countMissedAcks();
 
 	uint8_t _pending_channel_idx[MAX_GROUP_CHANNELS];
