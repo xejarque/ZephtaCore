@@ -641,8 +641,11 @@ bool ZephyrDataStore::getMtKey(uint32_t node, uint8_t key[32])
 MtKeyResult ZephyrDataStore::putMtKey(uint32_t node, const uint8_t key[32], uint32_t max_keys,
 				      MtKeyKeep keep, void *ctx, MtKeyEpoch epoch)
 {
-	if (!_has_ext_fs) {
-		max_keys = MIN(max_keys, INT_MTKEYS_MAX);  /* ZTC: they share /lfs with the contacts */
+	struct fs_statvfs lfs;
+
+	/* ZTC: on a small internal volume they share it with the contacts */
+	if (!_has_ext_fs && fs_statvfs("/lfs", &lfs) == 0 && lfs.f_frsize * lfs.f_blocks <= SMALL_LFS_BYTES) {
+		max_keys = MIN(max_keys, INT_MTKEYS_MAX);
 	}
 	return _mtkeys.put(mtKeysFile(), node, key, max_keys, keep, ctx, epoch);
 }
