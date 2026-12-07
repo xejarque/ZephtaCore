@@ -45,4 +45,11 @@ A backup whose admin and guest passwords are equal restores the admin password a
 
 Checks after the fixes: host 517/517 and web 133/133 on macOS (no sanitizers), `sync_audit.py` clean; pristine builds of `t1000_e`, `thinknode_m1`, `rak4631` and `heltec_wifi_lora32_v3` companions and `rak4631` repeater and room server. The other builds recorded in `odd/tasks/zephcore-1.19.0.md` predate the fixes. RAK4631 companion against `e39074d5`: +2,096 B flash, +512 B RAM.
 
-**Hardware (T1000-E, USB only).** UF2 update to 1.19.0-ztc.1 kept identity, radio settings and channels. The board had been running the unmerged chunk-file contacts build (ADR 0032), which this firmware cannot read, so its contacts did not carry over: expected going back from that build, not a result about upgrades from 1.18.3-ztc.1. No on-air test was run.
+**Hardware (T1000-E and ThinkNode M1, 2026-12-07/08).** Run on a local test build of this branch plus the unmerged chunk-file contacts commits (ADR 0032), not on the PR head alone.
+
+- Direct messages both ways: 6 of 6 delivered once and acknowledged; first send by flood, later ones direct; `reset_path` returns to flood, then direct. The flood wait was 6500 ms (24 airtimes).
+- Room server on the M1, T1000-E as member: without the post cut a 155-byte post with a two-byte character across byte 151 never arrived; with it, it arrived as 150 bytes.
+- T1000-E contacts under ADR 0032: 510 restored over USB and kept across a reboot; 161 contacts written by a build without it migrated with none lost.
+- A UF2 update from the chunk-file build to this branch alone hides the contacts, and the left-over chunk files take most of the 128 KB `/lfs` (only 161 of 340 re-added contacts were stored), as ADR 0032 warns.
+
+Not run: multi-hop route hold, lost-ACK repeat, concurrent apps, access tiers, GDFU, ESP32.
