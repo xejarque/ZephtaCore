@@ -23,6 +23,7 @@
 #include <zephyr/fs/fs.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/sys/atomic.h>
 
 LOG_MODULE_REGISTER(zephcore_bbs, CONFIG_ZEPHCORE_MAIN_LOG_LEVEL);
 
@@ -196,6 +197,60 @@ private:
 
 ZephyrBbsBackend s_bbs_backend;
 
+struct BotJob {
+	bbs::PendingBotTask task;
+	bbs::ChessMatch chess;
+	bbs::CheckersMatch checkers;
+	RepeaterMesh *mesh;
+	uint8_t reply_path_hash_size;
+};
+
+static BotJob s_bot_job;
+static char s_bot_result_move[24];
+static bool s_bot_result_ok;
+static atomic_t s_bot_busy;
+static atomic_t s_bot_result_ready;
+
+static void bbs_bot_work_fn(struct k_work *work)
+{
+	ARG_UNUSED(work);
+	s_bot_result_move[0] = '\0';
+	s_bot_result_ok = false;
+	if (s_bot_job.task.game_kind == bbs::GAME_KIND_CHESS) {
+		s_bot_result_ok = bbs::chessComputeBotMove(
+			s_bot_job.chess, s_bot_result_move, sizeof(s_bot_result_move));
+	} else if (s_bot_job.task.game_kind == bbs::GAME_KIND_CHECKERS) {
+		s_bot_result_ok = bbs::checkersComputeBotMove(
+			s_bot_job.checkers, s_bot_result_move, sizeof(s_bot_result_move));
+	}
+	atomic_set(&s_bot_result_ready, 1);
+	if (s_bot_job.mesh) {
+		s_bot_job.mesh->notifyWake();
+	}
+}
+
+K_WORK_DEFINE(s_bbs_bot_work, bbs_bot_work_fn);
+
+/* The search peaks near 2.3 KB (chess: three alphabeta frames with a board
+ * copy each, under chessGenerateLegalMoves' pseudo-move array). It runs at
+ * the lowest preemptible priority so the main loop and the BLE/system work
+ * items always preempt it. */
+static constexpr size_t BBS_BOT_STACK_SIZE = 3072;
+K_THREAD_STACK_DEFINE(s_bbs_bot_stack, BBS_BOT_STACK_SIZE);
+static struct k_work_q s_bbs_bot_wq;
+static bool s_bbs_bot_wq_started;
+
+static void bbsBotQueueStart()
+{
+	if (s_bbs_bot_wq_started) {
+		return;
+	}
+	const struct k_work_queue_config cfg = { .name = "bbs_bot", .no_yield = false };
+	k_work_queue_start(&s_bbs_bot_wq, s_bbs_bot_stack, K_THREAD_STACK_SIZEOF(s_bbs_bot_stack),
+			   K_LOWEST_APPLICATION_THREAD_PRIO, &cfg);
+	s_bbs_bot_wq_started = true;
+}
+
 static inline unsigned long bbsFutureMillis(uint32_t delta_ms)
 {
 	return (unsigned long)(k_uptime_get() + delta_ms);
@@ -321,6 +376,7 @@ bool RepeaterMesh::bbsBegin()
 	_bbs_engine.begin(&_bbs_store, &_prefs.bbs);
 	bbsSyncPeersFromStore();
 	_bbs_running = true;
+	bbsKickBot();
 	LOG_INF("Repeater BBS active on %s (%s, lang=%s)",
 		BBS_ROOT, bbs::accessName(_prefs.bbs.access),
 		bbs::langName(_prefs.bbs.default_lang));
@@ -629,9 +685,10 @@ void RepeaterMesh::bbsOnPeerDataRecv(mesh::Packet *packet, uint8_t type, int sen
 	uint8_t temp[5 + bbs::MAX_REPLY_BYTES + 1];
 	char *reply_text = (char *)&temp[5];
 	bbs::NotifyEvent notify_ev;
+	bbs::PendingBotTask bot_task;
 	_bbs_engine.handleMessage(peer.id.pub_key, peer.name, rtc_now,
 				  (const char *)&data[5], snap, is_admin,
-				  reply_text, bbs::MAX_REPLY_BYTES + 1, notify_ev);
+				  reply_text, bbs::MAX_REPLY_BYTES + 1, notify_ev, &bot_task);
 	bbsScheduleFlush();
 
 	size_t text_len = strlen(reply_text);
@@ -653,6 +710,45 @@ void RepeaterMesh::bbsOnPeerDataRecv(mesh::Packet *packet, uint8_t type, int sen
 
 	if (notify_ev.valid) {
 		bbsSendDirectNotify(notify_ev);
+	}
+
+	if (bot_task.valid) {
+		bbsSubmitBot(bot_task, packet->getPathHashSize());
+	}
+}
+
+/* A task met while the bot is busy is dropped: the bot's turn stays in the
+ * match file, and bbsKickBot() or the player's next GAME_STATE/GAME_MOVE
+ * brings it back. */
+void RepeaterMesh::bbsSubmitBot(const bbs::PendingBotTask &task, uint8_t path_hash_size)
+{
+	if (!atomic_cas(&s_bot_busy, 0, 1)) {
+		return;
+	}
+	bool loaded = false;
+	if (task.game_kind == bbs::GAME_KIND_CHESS) {
+		loaded = _bbs_store.getChessMatch(task.match_id, s_bot_job.chess) &&
+			 bbs::botToMove(s_bot_job.chess);
+	} else if (task.game_kind == bbs::GAME_KIND_CHECKERS) {
+		loaded = _bbs_store.getCheckersMatch(task.match_id, s_bot_job.checkers) &&
+			 bbs::botToMove(s_bot_job.checkers);
+	}
+	if (!loaded) {
+		atomic_set(&s_bot_busy, 0);
+		return;
+	}
+	s_bot_job.task = task;
+	s_bot_job.mesh = this;
+	s_bot_job.reply_path_hash_size = path_hash_size;
+	bbsBotQueueStart();
+	k_work_submit_to_queue(&s_bbs_bot_wq, &s_bbs_bot_work);
+}
+
+void RepeaterMesh::bbsKickBot()
+{
+	bbs::PendingBotTask task;
+	if (_bbs_store.findBotTurn(task)) {
+		bbsSubmitBot(task, 1);
 	}
 }
 
@@ -676,6 +772,42 @@ void RepeaterMesh::bbsLoop()
 {
 	if (!_bbs_running) {
 		return;
+	}
+	if (atomic_cas(&s_bot_result_ready, 1, 0)) {
+		bool moved = false;
+		if (s_bot_result_ok) {
+			uint8_t temp[5 + bbs::MAX_REPLY_BYTES + 1];
+			char *reply_text = (char *)&temp[5];
+			uint32_t rtc_now = getRTCClock()->getCurrentTime();
+			moved = _bbs_engine.applyBotMove(s_bot_job.task, s_bot_result_move, rtc_now,
+							 reply_text, bbs::MAX_REPLY_BYTES + 1);
+			if (moved) {
+				int pidx = bbsFindPeer(s_bot_job.task.reply_to_pub);
+				size_t tlen = strlen(reply_text);
+				if (pidx >= 0 && tlen > 0) {
+					BbsPeer &peer = _bbs_peers[pidx];
+					uint32_t ts = getRTCClock()->getCurrentTimeUnique();
+					memcpy(temp, &ts, 4);
+					temp[4] = (TXT_TYPE_PLAIN << 2);
+					mesh::Packet *pkt = createDatagramFrom(
+						_bbs_id, PAYLOAD_TYPE_TXT_MSG, peer.id,
+						peer.shared_secret, temp, 5 + tlen);
+					if (pkt) {
+						if (peer.out_path_len != OUT_PATH_UNKNOWN) {
+							sendDirect(pkt, peer.out_path, peer.out_path_len,
+								   BBS_RESPONSE_DELAY_MS + 300);
+						} else {
+							sendFloodReply(pkt, BBS_RESPONSE_DELAY_MS + 300,
+								       s_bot_job.reply_path_hash_size);
+						}
+					}
+				}
+			}
+		}
+		atomic_set(&s_bot_busy, 0);
+		if (moved) {
+			bbsKickBot();
+		}
 	}
 	if (_bbs_next_flood_advert && bbsMillisPassed(_bbs_next_flood_advert)) {
 		_bbs_next_flood_advert = 0;

@@ -87,16 +87,16 @@ Every upstream-owned file modified by ZephtaCore is listed here with its reason.
 | `zephcore/app/RoomServerMesh.{h,cpp}` | Read-only guest reply/ACK, `timeSyncTick()` post/sync cursor shift, `zc.stats`/`zc.tx.stalls`, rescue hooks | `ZInfo.h`, `TxStall.h`, `MeshTimeSync.h` |
 | `zephcore/src/server_main_common.cpp` | Server `PowerPolicy` tick/wake (`ZEPHCORE_BATTERY_WAKE`) and `RescueCopy` boot sync/format preservation/command follow | `PowerPolicy.{h,cpp}`, `RescueCopy.{h,cpp}` |
 | `zephcore/helpers/LoRaConfig.h` & `zephcore/Kconfig` | Meshtastic CR=6 default, byte-budget `ZEPHCORE_OFFLINE_QUEUE_BYTES` (ADR 0030), `DT_HAS_COMPAT` `ZEPHCORE_UI_JOYSTICK` | `zephcore/Kconfig` |
-| `zephcore/app/CompanionCLI.h`, `CompanionMesh.{h,cpp}`, `VContact.cpp`, `src/main_companion.cpp` | Byte-budget `OfflineQueue`, `mc.neighbors`, `#pong`, MT channels (`CompanionMeshtastic`), `ZCommand`, notice stream | `CompanionMeshtastic.cpp`, `OfflineQueue.h`, `McNeighbours.h` |
-| `zephcore/helpers/ui*/` (`display.*`, `ui_pages.*`, `ui_task.*`, `ui_mesh_actions.cpp`, `joystick_ui_hooks.cpp`, `ui_headless_stubs.c`) | Repeater/companion dashboard metrics, Meshtastic node count & packet summary | `helpers/ui/ui_dash.h` |
+| `zephcore/app/CompanionCLI.h`, `CompanionMesh.{h,cpp}`, `VContact.cpp`, `src/main_companion.cpp` | Byte-budget `OfflineQueue`, `mc.neighbors`, `#pong`, MT channels (`CompanionMeshtastic`), `ZCommand`, notice stream, BBS modem frames and `@B1:` demux | `CompanionMeshtastic.cpp`, `CompanionBbsModem.cpp`, `OfflineQueue.h`, `McNeighbours.h` |
+| `zephcore/adapters/ble/{ZephyrBLE.{h,cpp},ble_gatt_layout.cpp,ble_internal.h}` | BBS modem GATT service and its second link (`ZEPHCORE_COMPANION_BBS_BLE`) | `CompanionBbsModem.cpp` || `zephcore/helpers/ui*/` (`display.*`, `ui_pages.*`, `ui_task.*`, `ui_mesh_actions.cpp`, `joystick_ui_hooks.cpp`, `ui_headless_stubs.c`) | Repeater/companion dashboard metrics, Meshtastic node count & packet summary | `helpers/ui/ui_dash.h` |
 | `zephcore/CMakeLists.txt`, `cmake/zephyr_patches.cmake`, `scripts/board_manifest.py`, `boards/*` | Firmware version `"1.18.3-ztc.1"` (ADR 0020), auto-enabled `wifi_companion_zephtacore` & `zephcore,companion-uart` confs, patch lock, `zephtacore` manifest variant, 510 contacts, LPCOMP battery-wake, I2C BMP388 guard | `boards/common/zephtacore*.conf`, `wifi_companion_*` |
 | `tests/CMakeLists.txt`, `tests/support/dispatcher_fixture.h` | Include `CMakeLists.ztc.cmake`; foreign-frame fixture hooks (all 7 modified upstream test suites split into `ztc_*_tests.cpp`; obsolete `test_flashsize_choice.py` dropped on Zephyr `add26c03`) | `tests/CMakeLists.ztc.cmake`, `tests/unit/ztc_*_tests.cpp`, standalone `tests/unit/*.cpp`, `tests/harness_tests/test_oled_gate.py` |
-| `build.sh`, `gen_provider_catalog.py`, `.github/workflows/{build,tests,pages}.yml` | Build failure exit, `published_variants` & SHA-256 catalog digests, `zephtacore` prerelease/Pages deploy, web & harness CI jobs alongside `forwarder` compile check | `custom_builder_web/`, `tests/web/`, `.github/workflows/pages.yml` |
+| `build.sh`, `gen_provider_catalog.py`, `.github/workflows/{build,tests,pages}.yml` | Build failure exit, `published_variants` & SHA-256 catalog digests, `zephtacore` prerelease/Pages deploy, web & harness CI jobs alongside `forwarder` and `bbs_modem` compile checks | `custom_builder_web/`, `tests/web/`, `.github/workflows/pages.yml` |
 | `zephcore/app/ForwarderMesh.{h,cpp}` | `bool savePrefs()` to match the fork's `CommonCLICallbacks` | `CommonCLI.h` |
 | `README.md`, `SECURITY.md`, `LICENSE`, `.gitignore` | Fork identity, licence split (Apache-2.0 Zephyr code), ignores | `README.es.md`, `LICENSE-Apache-2.0.txt` |
 | `docs/{ARCHITECTURE,BUILDING,CLI_commands,DESIGN,PROVIDER_CATALOG}.md` | Pointers and CLI reference for behaviour the fork changes | `docs/zephtacore/` |
 
-*(Sidecars in `zephcore/app/`: `MtRelayPort.{h,cpp}`, `RepeaterMeshtastic.cpp`, `RepeaterRoom.cpp`, `CompanionMeshtastic.cpp`.)*
+*(Sidecars in `zephcore/app/`: `MtRelayPort.{h,cpp}`, `RepeaterMeshtastic.cpp`, `RepeaterRoom.cpp`, `RepeaterBbs.cpp`, `CompanionMeshtastic.cpp`, `CompanionBbsModem.cpp`.)*
 
 ---
 

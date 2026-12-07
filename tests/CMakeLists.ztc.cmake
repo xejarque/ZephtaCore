@@ -32,6 +32,9 @@ target_sources(zephcore_unit PRIVATE
   ${PRODUCTION}/helpers/meshtastic/MtConfig.cpp
   ${PRODUCTION}/helpers/bbs/BbsStore.cpp
   ${PRODUCTION}/helpers/bbs/BbsEngine.cpp
+  ${PRODUCTION}/helpers/bbs/BbsChess.cpp
+  ${PRODUCTION}/helpers/bbs/BbsCheckers.cpp
+  ${PRODUCTION}/helpers/bbs/BbsDoors.cpp
 )
 
 target_compile_definitions(zephcore_unit PRIVATE

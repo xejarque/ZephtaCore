@@ -9,6 +9,7 @@
 
 #include "BbsStore.h"
 #include "BbsI18n.h"
+#include "BbsDoors.h"
 
 namespace bbs {
 
@@ -63,7 +64,13 @@ public:
 	void handleMessage(const uint8_t* sender_pub, const char* sender_name_hint,
 			   uint32_t now_secs, const char* input, const NodeSnapshot& node,
 			   bool is_admin_override, char* reply_out, size_t reply_cap,
-			   NotifyEvent& notify_out);
+			   NotifyEvent& notify_out, PendingBotTask* bot_task_out = nullptr);
+
+	/* Execute a scheduled bot turn (called from low-priority k_work or tests). */
+	bool runBotTask(const PendingBotTask& task, uint32_t now_secs,
+			char* reply_msg_out, size_t cap);
+	bool applyBotMove(const PendingBotTask& task, const char* move_str,
+			  uint32_t now_secs, char* reply_msg_out, size_t cap);
 
 	uint16_t activeSessionCount() const;
 
@@ -82,6 +89,8 @@ private:
 	enum class Pass : uint8_t { Ok, Bad, Limited };
 	Pass tryPassword(Session& s, const char* pw, uint32_t now_secs);
 
+	BbsDoors _doors;
+
 	Session* getOrCreateSession(const uint8_t* pubkey, uint32_t now_secs);
 	bool checkRateLimit(Session& s, uint32_t now_secs);
 	bool canWrite(const Session& s, const UserRecord& u, bool is_sysop) const;
@@ -93,12 +102,18 @@ private:
 
 	void handleClientB1(Session& s, UserRecord& u, int user_idx, uint32_t now_secs,
 			    const char* input, const NodeSnapshot& node, bool is_sysop,
-			    char* reply, size_t cap, NotifyEvent& notify_out);
+			    char* reply, size_t cap, NotifyEvent& notify_out,
+			    PendingBotTask* bot_task_out);
 
 	bool handleSysOpText(UserRecord& u, uint32_t now_secs, const char* args,
 			     char* reply, size_t cap);
 
 	void renderMainMenu(Session& s, const UserRecord& u, char* reply, size_t cap);
+	/* Plays one turn of a door ("wordle", "hangman", "bj", "trivia"); false for another name. */
+	bool playDoor(const char* game, const UserRecord& u, int user_idx, uint32_t now_secs,
+		      const char* arg, char* out, size_t cap);
+	void renderGamesSummary(const UserRecord& u, char* reply, size_t cap);
+	void renderHallOfFame(const UserRecord& u, uint8_t kind, char* reply, size_t cap);
 	void renderBoards(Session& s, const UserRecord& u, char* reply, size_t cap);
 	void renderBoardPosts(Session& s, const UserRecord& u, uint8_t board_id, uint16_t page,
 			      char* reply, size_t cap);
@@ -111,6 +126,11 @@ private:
 
 	void maybeQueueMailNotify(const UserRecord& sender, int recipient_idx, uint32_t now_secs,
 				  NotifyEvent& notify_out);
+	void maybeQueueGameNotify(const UserRecord& mover, const uint8_t* opponent_pub,
+				    bool is_chess, uint32_t match_id, const char* move_str,
+				    uint32_t now_secs, NotifyEvent& notify_out);
+	static void queueBotTurn(PendingBotTask* out, uint8_t kind, uint32_t match_id,
+				 const uint8_t* player_pub, const char* seq);
 	static void safeFormat(char* out, size_t cap, const char* text);
 	static const char* skipSpaces(const char* s);
 	static bool startsWithCi(const char* s, const char* prefix);

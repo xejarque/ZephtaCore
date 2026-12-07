@@ -707,6 +707,11 @@ bool RepeaterMesh::filterRecvFloodPacket(mesh::Packet* packet) {
   if (_prefs.vroom.enabled && _room_id_loaded &&
       FwdFilter::isAddressedTo(packet, _room_id.pub_key[0])) return false;
 #endif
+#if IS_ENABLED(CONFIG_ZEPHCORE_REPEATER_BBS)
+  // ZTC: nor one addressed to the BBS identity.
+  if (_bbs_running && _bbs_id_loaded &&
+      FwdFilter::isAddressedTo(packet, _bbs_id.pub_key[0])) return false;
+#endif
   if (_filter.matches(packet)) return true;
   // ZTC: mc.fw.* receive limits (off by default).
   const uint32_t hash = fw::verdictKey(*packet);

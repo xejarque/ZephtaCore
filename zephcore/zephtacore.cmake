@@ -54,6 +54,15 @@ if(CONFIG_ZEPHCORE_REPEATER_BBS AND CONFIG_ZEPHCORE_ROLE_REPEATER)
     app/RepeaterBbs.cpp
     helpers/bbs/BbsStore.cpp
     helpers/bbs/BbsEngine.cpp
+    helpers/bbs/BbsChess.cpp
+    helpers/bbs/BbsCheckers.cpp
+    helpers/bbs/BbsDoors.cpp
+  )
+endif()
+
+if(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)
+  target_sources(app PRIVATE
+    app/CompanionBbsModem.cpp
   )
 endif()
 

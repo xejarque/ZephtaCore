@@ -334,6 +334,8 @@ class RepeaterMesh : public mesh::Mesh, public CommonCLICallbacks {
   int bbsFindPeer(const uint8_t* pubkey) const;
   void bbsLoop();
   void bbsScheduleFlush();
+  void bbsSubmitBot(const bbs::PendingBotTask& task, uint8_t path_hash_size);
+  void bbsKickBot();
   uint32_t bbsMsUntilNextMaintenance();
   mesh::Packet* bbsCreateSelfAdvert();
   void bbsSendSelfAdvert(int delay_millis, bool flood);

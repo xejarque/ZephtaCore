@@ -84,6 +84,29 @@ static constexpr size_t BULLETIN_BODY_MAX = 256;
 static constexpr size_t MAX_REPLY_BYTES = 150;
 static constexpr uint32_t NOTIFY_COOLDOWN_SECS = 300;
 static constexpr uint16_t DEFAULT_ELO = 1200;
+static constexpr int MAX_CHESS_MATCHES = 16;
+static constexpr int MAX_CHECKERS_MATCHES = 16;
+/* Active matches one key may hold in each game; an active match is never evicted. */
+static constexpr int MAX_ACTIVE_MATCHES_PER_KEY = 4;
+/* Door points one user can earn per day. */
+static constexpr uint16_t DOORS_DAILY_POINTS_MAX = 100;
+
+enum GameKind : uint8_t {
+	GAME_KIND_NONE = 0,
+	GAME_KIND_CHESS = 1,
+	GAME_KIND_CHECKERS = 2,
+};
+
+struct PendingBotTask {
+	bool valid;
+	uint8_t game_kind;
+	uint32_t match_id;
+	uint8_t reply_to_pub[PUBKEY_LEN];
+	bool client_mode;
+	char seq[12];
+
+	void clear() { memset(this, 0, sizeof(*this)); }
+};
 
 enum UserFlags : uint8_t {
 	USER_FLAG_NONE = 0x00,
@@ -104,6 +127,9 @@ struct UserRecord {
 	uint32_t last_notify;
 	uint16_t chess_elo;
 	uint16_t checkers_elo;
+	uint16_t doors_score;
+	uint16_t doors_day;      // day number (UTC secs / 86400) doors_day_pts counts
+	uint16_t doors_day_pts;
 
 	void clear()
 	{
@@ -241,6 +267,7 @@ struct BbsStats {
 	uint16_t polls;
 	uint16_t bulletins;
 	uint16_t active_sessions;
+	uint16_t active_games;
 	uint32_t fs_used_bytes;
 	uint32_t fs_total_bytes;
 };

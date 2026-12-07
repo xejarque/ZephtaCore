@@ -55,12 +55,12 @@ enum StrId : uint8_t {
 inline const char* tr(uint8_t lang, StrId id)
 {
 	static constexpr const char* const kEs[STR_COUNT] = {
-		"[ZephBBS] Mail:%u",
+		"[ZephBBS] Mail:%u Turn:%u",
 		"1.Tablones 2.Mail 3.Nodo",
 		"4.Muro/Enc 5.Juegos 6.Info",
 		"7.Feeds 0.Who/Lang (?=ayuda)",
 		"Atajos: /boards /read B /post B T /mail /send @u T /node /wall",
-		"/polls /vote P O /info /who /nick N /bio T /lang es|en /notify",
+		"/polls /info /who /wordle /hangman /bj /trivia /hof /lang",
 		"Acceso denegado: usuario baneado.",
 		"Espera un poco (limite de envio).",
 		"BBS solo lectura. Usa /pass <clave> si tienes acceso.",
@@ -85,7 +85,7 @@ inline const char* tr(uint8_t lang, StrId id)
 		"Idioma: Espanol (es).",
 		"Avisos directos: ON.",
 		"Avisos directos: OFF.",
-		"Juegos [App]: Ajedrez/Damas en App Retro (Fase 2).",
+		"Juegos: /wordle /hangman /bj /trivia /hof | Ajedrez/Damas [App]",
 		"Feeds WiFi (Clima/Solar/RSS) disponibles en Fase 3.",
 		"Solo SysOp.",
 		"SysOp OK.",
@@ -95,12 +95,12 @@ inline const char* tr(uint8_t lang, StrId id)
 	};
 
 	static constexpr const char* const kEn[STR_COUNT] = {
-		"[ZephBBS] Mail:%u",
+		"[ZephBBS] Mail:%u Turn:%u",
 		"1.Boards 2.Mail 3.Node",
 		"4.Wall/Polls 5.Games 6.Info",
 		"7.Feeds 0.Who/Lang (?=help)",
 		"Cmds: /boards /read B /post B T /mail /send @u T /node /wall",
-		"/polls /vote P O /info /who /nick N /bio T /lang es|en /notify",
+		"/polls /info /who /wordle /hangman /bj /trivia /hof /lang",
 		"Access denied: banned user.",
 		"Slow down (rate limit).",
 		"Read-only BBS. Use /pass <key> if allowed.",
@@ -125,7 +125,7 @@ inline const char* tr(uint8_t lang, StrId id)
 		"Language: English (en).",
 		"Direct alerts: ON.",
 		"Direct alerts: OFF.",
-		"Games [App]: Chess/Checkers in Retro App (Phase 2).",
+		"Games: /wordle /hangman /bj /trivia /hof | Chess/Checkers [App]",
 		"WiFi Feeds (Wx/Solar/RSS) coming in Phase 3.",
 		"SysOp only.",
 		"SysOp OK.",

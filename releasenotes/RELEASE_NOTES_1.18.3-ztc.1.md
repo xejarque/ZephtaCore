@@ -40,6 +40,13 @@ Built on **ZephCore `1.18.3-zephcore`** (`c6e4958c`) and Zephyr `add26c03`.
 - The BBS answers only users whose advert it has heard since it started: after a repeater reboot, a user may need to
   send an advert before the BBS replies. A busy BBS leaves some messages unanswered (16, then one every 4 s).
 - A factory reset also erases `/bbs`.
+- **Games:** chess and checkers against another user or the BBS bot (either colour), and text doors (Wordle, Hangman,
+  Blackjack, Trivia) with a Hall of Fame. A user may have 4 active matches per game; door points are capped at 100
+  a day. A read-only or private BBS lets only users with write access play doors. Not yet tested on hardware.
+- **Phase 1 BBS data is kept:** `/bbs/users.dat` from an earlier ztc build is converted on the first start.
+- **Companion BBS modem (opt-in build):** a companion built with `boards/common/bbs_modem.conf` accepts a second
+  BLE connection for a BBS client (`zephcore/tools/retro_bbs_web/`) next to the MeshCore app. Release binaries do not
+  include it. Not yet tested on hardware.
 
 ## Sync Architecture (ADR 0031)
 

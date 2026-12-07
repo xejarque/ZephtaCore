@@ -93,6 +93,7 @@ void BbsEngine::begin(BbsStore* store, const Config* cfg)
 {
 	_store = store;
 	_cfg = cfg;
+	_doors.reset();
 	for (int i = 0; i < MAX_SESSIONS; i++) {
 		_sessions[i].clear();
 	}
@@ -264,12 +265,36 @@ void BbsEngine::maybeQueueMailNotify(const UserRecord& sender, int recipient_idx
 	}
 }
 
+void BbsEngine::maybeQueueGameNotify(const UserRecord& mover, const uint8_t* opponent_pub,
+				     bool is_chess, uint32_t match_id, const char* move_str,
+				     uint32_t now_secs, NotifyEvent& notify_out)
+{
+	if (!opponent_pub) return;
+	int ridx = _store->findUserByPubKey(opponent_pub);
+	UserRecord* rcpt = _store->getUserMut(ridx);
+	if (!rcpt || !rcpt->notifyEnabled() || rcpt->isBanned()) return;
+	if (rcpt->last_notify != 0 && now_secs >= rcpt->last_notify &&
+	    (now_secs - rcpt->last_notify) < NOTIFY_COOLDOWN_SECS) {
+		return;
+	}
+	rcpt->last_notify = now_secs ? now_secs : 1;
+	_store->markUsersDirty();
+	notify_out.valid = true;
+	memcpy(notify_out.to_pub, rcpt->pubkey, PUBKEY_LEN);
+	snprintf(notify_out.text, sizeof(notify_out.text),
+		 rcpt->lang == LANG_EN ? "[BBS] %s #%u: @%s played %s"
+				       : "[BBS] %s #%u: @%s jugo %s",
+		 is_chess ? "Chess" : "Checkers", (unsigned)match_id,
+		 mover.handle, move_str ? move_str : "");
+}
+
 void BbsEngine::handleMessage(const uint8_t* sender_pub, const char* sender_name_hint,
 			      uint32_t now_secs, const char* input, const NodeSnapshot& node,
 			      bool is_admin_override, char* reply_out, size_t reply_cap,
-			      NotifyEvent& notify_out)
+			      NotifyEvent& notify_out, PendingBotTask* bot_task_out)
 {
 	notify_out.clear();
+	if (bot_task_out) bot_task_out->clear();
 	size_t cap = clampCap(reply_cap);
 	if (!reply_out || cap == 0) return;
 	reply_out[0] = '\0';
@@ -312,7 +337,7 @@ void BbsEngine::handleMessage(const uint8_t* sender_pub, const char* sender_name
 
 	if (is_b1) {
 		handleClientB1(*s, *u, user_idx, now_secs, trimmed, node, is_sysop,
-			       reply_out, cap, notify_out);
+			       reply_out, cap, notify_out, bot_task_out);
 	} else {
 		handleText(*s, *u, user_idx, now_secs, trimmed, node, is_sysop,
 			   reply_out, cap, notify_out);
@@ -325,8 +350,9 @@ void BbsEngine::renderMainMenu(Session& s, const UserRecord& u, char* reply, siz
 {
 	s.menu_state = MENU_ROOT;
 	uint16_t unread = _store->countUnreadMail(u.pubkey);
+	uint16_t turns = _store->countPendingTurns(u.pubkey);
 	char hdr[64];
-	snprintf(hdr, sizeof(hdr), tr(u.lang, STR_MENU_HDR), (unsigned)unread);
+	snprintf(hdr, sizeof(hdr), tr(u.lang, STR_MENU_HDR), (unsigned)unread, (unsigned)turns);
 
 	int n = 0;
 	if (_cfg->motd[0]) {
@@ -779,7 +805,7 @@ void BbsEngine::handleText(Session& s, UserRecord& u, int user_idx, uint32_t now
 		case 2: renderInbox(s, u, 1, reply, cap); return;
 		case 3: renderNode(u, node, reply, cap); return;
 		case 4: renderWall(s, u, 1, reply, cap); return;
-		case 5: safeFormat(reply, cap, tr(u.lang, STR_GAMES_MSG)); return;
+		case 5: renderGamesSummary(u, reply, cap); return;
 		case 6: renderBulletins(s, u, reply, cap); return;
 		case 7: safeFormat(reply, cap, tr(u.lang, STR_FEEDS_MSG)); return;
 		case 0: renderWho(s, u, 1, reply, cap); return;
@@ -1022,7 +1048,28 @@ void BbsEngine::handleText(Session& s, UserRecord& u, int user_idx, uint32_t now
 		return;
 	}
 	if (startsWithCi(input, "/games")) {
-		safeFormat(reply, cap, tr(u.lang, STR_GAMES_MSG));
+		renderGamesSummary(u, reply, cap);
+		return;
+	}
+	static const char* const kTextDoors[] = { "/wordle", "/hangman", "/bj", "/trivia" };
+	for (const char* cmd : kTextDoors) {
+		if (!startsWithCi(input, cmd)) {
+			continue;
+		}
+		if (!canWrite(s, u, is_sysop)) {
+			safeFormat(reply, cap, tr(u.lang, STR_READ_ONLY));
+			return;
+		}
+		playDoor(cmd + 1, u, user_idx, now_secs, skipSpaces(input + strlen(cmd)), reply, cap);
+		finishReply(reply, cap, strlen(reply));
+		return;
+	}
+	if (startsWithCi(input, "/hof")) {
+		const char* arg = skipSpaces(input + 4);
+		uint8_t kind = 2;
+		if (startsWithCi(arg, "ch")) kind = 0;
+		else if (startsWithCi(arg, "ck") || startsWithCi(arg, "da")) kind = 1;
+		renderHallOfFame(u, kind, reply, cap);
 		return;
 	}
 	if (startsWithCi(input, "/feeds") || startsWithCi(input, "/wx") ||
@@ -1042,11 +1089,181 @@ void BbsEngine::handleText(Session& s, UserRecord& u, int user_idx, uint32_t now
 	safeFormat(reply, cap, tr(u.lang, STR_BAD_CMD));
 }
 
+bool BbsEngine::playDoor(const char* game, const UserRecord& u, int user_idx, uint32_t now_secs,
+			 const char* arg, char* out, size_t cap)
+{
+	uint16_t pts = 0;
+	if (strcmp(game, "wordle") == 0) {
+		pts = _doors.handleWordle(u.pubkey, u.lang, now_secs, arg, out, cap);
+	} else if (strcmp(game, "hangman") == 0) {
+		pts = _doors.handleHangman(u.pubkey, u.lang, now_secs, arg, out, cap);
+	} else if (strcmp(game, "bj") == 0) {
+		pts = _doors.handleBlackjack(u.pubkey, u.lang, now_secs, arg, out, cap);
+	} else if (strcmp(game, "trivia") == 0) {
+		pts = _doors.handleTrivia(u.pubkey, u.lang, now_secs, arg, out, cap);
+	} else {
+		return false;
+	}
+	_store->addDoorsScore(user_idx, pts, now_secs);
+	return true;
+}
+
+void BbsEngine::renderGamesSummary(const UserRecord& u, char* reply, size_t cap)
+{
+	uint16_t turns = _store->countPendingTurns(u.pubkey);
+	if (turns > 0) {
+		int n = snprintf(reply, cap, "%s (%u %s)",
+				 tr(u.lang, STR_GAMES_MSG), (unsigned)turns,
+				 u.lang == LANG_EN ? "turn(s)" : "turno(s)");
+		finishReply(reply, cap, n < 0 ? 0 : (size_t)n);
+	} else {
+		safeFormat(reply, cap, tr(u.lang, STR_GAMES_MSG));
+	}
+}
+
+void BbsEngine::renderHallOfFame(const UserRecord& u, uint8_t kind, char* reply, size_t cap)
+{
+	(void)u;
+	int idxs[4];
+	int n = _store->listHallOfFame(idxs, 4, kind);
+	const char* label = (kind == 0) ? "HOF Chess" : (kind == 1 ? "HOF Checkers" : "HOF Doors");
+	int hdr = snprintf(reply, cap, "%s:\n", label);
+	size_t used = hdr > 0 ? (size_t)hdr : 0;
+	for (int i = 0; i < n; i++) {
+		const UserRecord* rec = _store->getUser(idxs[i]);
+		if (!rec) continue;
+		uint16_t val = (kind == 0) ? rec->chess_elo : (kind == 1 ? rec->checkers_elo : rec->doors_score);
+		char item[32];
+		int l = snprintf(item, sizeof(item), "%d.@%s(%u) ", i + 1, rec->handle, (unsigned)val);
+		if (l > 0 && used + (size_t)l < cap) {
+			memcpy(reply + used, item, (size_t)l);
+			used += (size_t)l;
+		}
+	}
+	finishReply(reply, cap, used);
+}
+
+bool BbsEngine::runBotTask(const PendingBotTask& task, uint32_t now_secs,
+			   char* reply_msg_out, size_t cap)
+{
+	if (!task.valid || !_store || !reply_msg_out || cap == 0) return false;
+	reply_msg_out[0] = '\0';
+
+	if (task.game_kind == GAME_KIND_CHESS) {
+		ChessMatch m;
+		if (!_store->getChessMatch(task.match_id, m) || !m.valid ||
+		    !botToMove(m)) {
+			return false;
+		}
+		char move_uci[8] = {};
+		if (!chessComputeBotMove(m, move_uci, sizeof(move_uci))) {
+			return false;
+		}
+		return applyBotMove(task, move_uci, now_secs, reply_msg_out, cap);
+	}
+
+	if (task.game_kind == GAME_KIND_CHECKERS) {
+		CheckersMatch m;
+		if (!_store->getCheckersMatch(task.match_id, m) || !m.valid ||
+		    !botToMove(m)) {
+			return false;
+		}
+		char move_str[20] = {};
+		if (!checkersComputeBotMove(m, move_str, sizeof(move_str))) {
+			return false;
+		}
+		return applyBotMove(task, move_str, now_secs, reply_msg_out, cap);
+	}
+	return false;
+}
+
+bool BbsEngine::applyBotMove(const PendingBotTask& task, const char* move_str,
+			     uint32_t now_secs, char* reply_msg_out, size_t cap)
+{
+	if (!task.valid || !_store || !move_str || !move_str[0] || !reply_msg_out || cap == 0) {
+		return false;
+	}
+	reply_msg_out[0] = '\0';
+
+	if (task.game_kind == GAME_KIND_CHESS) {
+		ChessMatch m;
+		if (!_store->getChessMatch(task.match_id, m) || !m.valid ||
+		    !botToMove(m)) {
+			return false;
+		}
+		if (!chessApplyUciMove(m, move_str, now_secs)) {
+			return false;
+		}
+		_store->saveChessMatch(m);
+		if (m.status != GAME_ACTIVE) {
+			_store->updateMatchElo(m.white_pub, m.black_pub, true, m.status);
+		}
+		if (task.client_mode) {
+			char fen[96];
+			chessToFen(m, fen, sizeof(fen));
+			char payload[136];
+			snprintf(payload, sizeof(payload), "c;%u;%u;%c;%s;%s",
+				 (unsigned)m.id, (unsigned)m.status, m.turn ? 'b' : 'w',
+				 move_str, fen);
+			formatB1Reply(reply_msg_out, cap, "OK", task.seq, 1, 1, payload);
+		} else {
+			int n = snprintf(reply_msg_out, cap, "[BBS] Chess #%u: Bot %s",
+					 (unsigned)m.id, move_str);
+			finishReply(reply_msg_out, cap, n < 0 ? 0 : (size_t)n);
+		}
+		return true;
+	}
+
+	if (task.game_kind == GAME_KIND_CHECKERS) {
+		CheckersMatch m;
+		if (!_store->getCheckersMatch(task.match_id, m) || !m.valid ||
+		    !botToMove(m)) {
+			return false;
+		}
+		if (!checkersApplyMove(m, move_str, now_secs)) {
+			return false;
+		}
+		_store->saveCheckersMatch(m);
+		if (m.status != GAME_ACTIVE) {
+			_store->updateMatchElo(m.white_pub, m.black_pub, false, m.status);
+		}
+		if (task.client_mode) {
+			char board[36];
+			checkersToCompactBoard(m, board, sizeof(board));
+			char payload[136];
+			snprintf(payload, sizeof(payload), "k;%u;%u;%c;%s;%s",
+				 (unsigned)m.id, (unsigned)m.status, m.turn ? 'b' : 'w',
+				 move_str, board);
+			formatB1Reply(reply_msg_out, cap, "OK", task.seq, 1, 1, payload);
+		} else {
+			int n = snprintf(reply_msg_out, cap, "[BBS] Checkers #%u: Bot %s",
+					 (unsigned)m.id, move_str);
+			finishReply(reply_msg_out, cap, n < 0 ? 0 : (size_t)n);
+		}
+		return true;
+	}
+	return false;
+}
+
+void BbsEngine::queueBotTurn(PendingBotTask* out, uint8_t kind, uint32_t match_id,
+			     const uint8_t* player_pub, const char* seq)
+{
+	if (!out) return;
+	out->clear();
+	out->valid = true;
+	out->game_kind = kind;
+	out->match_id = match_id;
+	memcpy(out->reply_to_pub, player_pub, PUBKEY_LEN);
+	out->client_mode = true;
+	snprintf(out->seq, sizeof(out->seq), "%s", seq);
+}
+
 /* ── @B1: Structured Client Protocol ────────────────────────────────── */
 
 void BbsEngine::handleClientB1(Session& s, UserRecord& u, int user_idx, uint32_t now_secs,
 			       const char* input, const NodeSnapshot& node, bool is_sysop,
-			       char* reply, size_t cap, NotifyEvent& notify_out)
+			       char* reply, size_t cap, NotifyEvent& notify_out,
+			       PendingBotTask* bot_task_out)
 {
 	char cmd[16];
 	char seq[12];
@@ -1079,12 +1296,14 @@ void BbsEngine::handleClientB1(Session& s, UserRecord& u, int user_idx, uint32_t
 	if (strcmp(cmd, "HELLO") == 0) {
 		s.mode = MODE_CLIENT_B1;
 		uint16_t unread = _store->countUnreadMail(u.pubkey);
-		char motd_clean[48];
+		uint16_t turns = _store->countPendingTurns(u.pubkey);
+		char motd_clean[44];
 		copyField(_cfg->motd, motd_clean, sizeof(motd_clean));
 		char payload[128];
-		snprintf(payload, sizeof(payload), "v=1;lang=%s;acc=%s;mail=%u;b=%d;n=%s;m=%s",
+		snprintf(payload, sizeof(payload),
+			 "v=1;lang=%s;acc=%s;mail=%u;turn=%u;b=%d;n=%s;m=%s",
 			 langName(u.lang), accessName(_cfg->access), (unsigned)unread,
-			 _store->countBoards(), u.handle, motd_clean);
+			 (unsigned)turns, _store->countBoards(), u.handle, motd_clean);
 		formatB1Reply(reply, cap, "OK", seq, 1, 1, payload);
 		return;
 	}
@@ -1220,7 +1439,63 @@ void BbsEngine::handleClientB1(Session& s, UserRecord& u, int user_idx, uint32_t
 			return;
 		}
 		if (strcmp(what, "games") == 0) {
-			formatB1Reply(reply, cap, "OK", seq, 1, 1, "chess:phase2|checkers:phase2");
+			ChessMatch cm[4];
+			int cn = _store->listChessMatches(u.pubkey, cm, 4);
+			for (int i = 0; i < cn; i++) {
+				const int side = matchSideOf(cm[i], u.pubkey);
+				const bool is_w = (side == 0);
+				bool my_turn = (cm[i].status == GAME_ACTIVE) && side == cm[i].turn;
+				const char* opp = is_w ? cm[i].black_name : cm[i].white_name;
+				char item[36];
+				int l = snprintf(item, sizeof(item), "%sc%u%s%s:%u",
+						 used ? "|" : "", (unsigned)cm[i].id,
+						 my_turn ? "*" : "_", opp, (unsigned)cm[i].status);
+				if (l > 0 && used + (size_t)l < sizeof(payload)) {
+					memcpy(payload + used, item, (size_t)l);
+					used += (size_t)l;
+				}
+			}
+			CheckersMatch km[4];
+			int kn = _store->listCheckersMatches(u.pubkey, km, 4);
+			for (int i = 0; i < kn; i++) {
+				const int side = matchSideOf(km[i], u.pubkey);
+				const bool is_w = (side == 0);
+				bool my_turn = (km[i].status == GAME_ACTIVE) && side == km[i].turn;
+				const char* opp = is_w ? km[i].black_name : km[i].white_name;
+				char item[36];
+				int l = snprintf(item, sizeof(item), "%sk%u%s%s:%u",
+						 used ? "|" : "", (unsigned)km[i].id,
+						 my_turn ? "*" : "_", opp, (unsigned)km[i].status);
+				if (l > 0 && used + (size_t)l < sizeof(payload)) {
+					memcpy(payload + used, item, (size_t)l);
+					used += (size_t)l;
+				}
+			}
+			payload[used] = '\0';
+			formatB1Reply(reply, cap, "OK", seq, 1, 1, payload);
+			return;
+		}
+		if (strcmp(what, "hof") == 0) {
+			uint8_t kind = 2;
+			if (strcmp(pg_tok, "chess") == 0) kind = 0;
+			else if (strcmp(pg_tok, "ck") == 0 || strcmp(pg_tok, "checkers") == 0) kind = 1;
+			int idxs[4];
+			int n = _store->listHallOfFame(idxs, 4, kind);
+			for (int i = 0; i < n; i++) {
+				const UserRecord* rec = _store->getUser(idxs[i]);
+				if (!rec) continue;
+				uint16_t val = (kind == 0) ? rec->chess_elo
+							   : (kind == 1 ? rec->checkers_elo : rec->doors_score);
+				char item[32];
+				int l = snprintf(item, sizeof(item), "%s%s:%u",
+						 used ? "|" : "", rec->handle, (unsigned)val);
+				if (l > 0 && used + (size_t)l < sizeof(payload)) {
+					memcpy(payload + used, item, (size_t)l);
+					used += (size_t)l;
+				}
+			}
+			payload[used] = '\0';
+			formatB1Reply(reply, cap, "OK", seq, 1, 1, payload);
 			return;
 		}
 		formatB1Reply(reply, cap, "ERR", seq, 0, 0, "BAD_LIST");
@@ -1436,8 +1711,288 @@ void BbsEngine::handleClientB1(Session& s, UserRecord& u, int user_idx, uint32_t
 		return;
 	}
 
-	if (strncmp(cmd, "GAME_", 5) == 0 || strcmp(cmd, "FEEDS") == 0 ||
-	    strncmp(cmd, "MEDIA_", 6) == 0) {
+	if (strcmp(cmd, "GAME_NEW") == 0) {
+		if (!canWrite(s, u, is_sysop)) {
+			formatB1Reply(reply, cap, "ERR", seq, 0, 0, "READ_ONLY");
+			return;
+		}
+		char kind_tok[12], opp_tok[24], side_tok[8];
+		p = nextColonField(p, kind_tok, sizeof(kind_tok));
+		p = nextColonField(p, opp_tok, sizeof(opp_tok));
+		nextColonField(p, side_tok, sizeof(side_tok));
+
+		bool is_chess = (strcmp(kind_tok, "chess") == 0 || strcmp(kind_tok, "c") == 0);
+		bool is_ck = (strcmp(kind_tok, "checkers") == 0 || strcmp(kind_tok, "ck") == 0 || strcmp(kind_tok, "k") == 0);
+		if (!is_chess && !is_ck) {
+			formatB1Reply(reply, cap, "ERR", seq, 0, 0, "BAD_GAME");
+			return;
+		}
+
+		bool vs_bot = (strcmp(opp_tok, "bot") == 0 || strcmp(opp_tok, "@bot") == 0);
+		bool user_white = (side_tok[0] != 'b' && side_tok[0] != 'B');
+		uint8_t bot_pub[PUBKEY_LEN] = {};
+		const uint8_t* opp_pub = bot_pub;
+		const char* opp_name = "Bot";
+		if (!vs_bot) {
+			int ridx = _store->findUserByHandle(opp_tok);
+			if (ridx < 0) ridx = _store->findUserByHexPrefix(opp_tok);
+			const UserRecord* opp = _store->getUser(ridx);
+			if (!opp || memcmp(opp->pubkey, u.pubkey, PUBKEY_LEN) == 0) {
+				formatB1Reply(reply, cap, "ERR", seq, 0, 0, "BAD_OPP");
+				return;
+			}
+			opp_pub = opp->pubkey;
+			opp_name = opp->handle;
+		}
+
+		const uint8_t* w_pub = user_white ? u.pubkey : opp_pub;
+		const char* w_name = user_white ? u.handle : opp_name;
+		const uint8_t* b_pub = user_white ? opp_pub : u.pubkey;
+		const char* b_name = user_white ? opp_name : u.handle;
+
+		uint32_t mid = is_chess
+			? _store->createChessMatch(w_pub, w_name, b_pub, b_name, vs_bot, !user_white, now_secs)
+			: _store->createCheckersMatch(w_pub, w_name, b_pub, b_name, vs_bot, !user_white, now_secs);
+		if (mid == 0) {
+			formatB1Reply(reply, cap, "ERR", seq, 0, 0, "CREATE_ERR");
+			return;
+		}
+		if (vs_bot && !user_white) {
+			queueBotTurn(bot_task_out, is_chess ? GAME_KIND_CHESS : GAME_KIND_CHECKERS, mid, u.pubkey, seq);
+		}
+		if (!vs_bot) {
+			maybeQueueGameNotify(u, opp_pub, is_chess, mid, "NEW", now_secs, notify_out);
+		}
+		char payload[48];
+		snprintf(payload, sizeof(payload), "id=%u;side=%c;turn=w",
+			 (unsigned)mid, user_white ? 'w' : 'b');
+		formatB1Reply(reply, cap, "OK", seq, 1, 1, payload);
+		return;
+	}
+
+	if (strcmp(cmd, "GAME_STATE") == 0) {
+		char kind_tok[12], id_tok[12];
+		p = nextColonField(p, kind_tok, sizeof(kind_tok));
+		nextColonField(p, id_tok, sizeof(id_tok));
+		uint32_t mid = 0;
+		if (!parseU32(id_tok, mid)) {
+			formatB1Reply(reply, cap, "ERR", seq, 0, 0, "BAD_ARG");
+			return;
+		}
+		if (strcmp(kind_tok, "chess") == 0 || strcmp(kind_tok, "c") == 0) {
+			ChessMatch m;
+			if (!_store->getChessMatch(mid, m)) {
+				formatB1Reply(reply, cap, "ERR", seq, 0, 0, "NOT_FOUND");
+				return;
+			}
+			const int side = matchSideOf(m, u.pubkey);
+			if (side < 0) {
+				formatB1Reply(reply, cap, "ERR", seq, 0, 0, "NOT_PLAYER");
+				return;
+			}
+			if (botToMove(m)) {
+				queueBotTurn(bot_task_out, GAME_KIND_CHESS, m.id, u.pubkey, seq);
+			}
+			const bool is_w = (side == 0);
+			char fen[96];
+			chessToFen(m, fen, sizeof(fen));
+			char payload[136];
+			snprintf(payload, sizeof(payload), "c;%u;%u;%c;%s;%s",
+				 (unsigned)m.id, (unsigned)m.status,
+				 is_w ? 'w' : 'b', m.last_move[0] ? m.last_move : "-", fen);
+			formatB1Reply(reply, cap, "OK", seq, 1, 1, payload);
+			return;
+		}
+		if (strcmp(kind_tok, "checkers") == 0 || strcmp(kind_tok, "ck") == 0 || strcmp(kind_tok, "k") == 0) {
+			CheckersMatch m;
+			if (!_store->getCheckersMatch(mid, m)) {
+				formatB1Reply(reply, cap, "ERR", seq, 0, 0, "NOT_FOUND");
+				return;
+			}
+			const int side = matchSideOf(m, u.pubkey);
+			if (side < 0) {
+				formatB1Reply(reply, cap, "ERR", seq, 0, 0, "NOT_PLAYER");
+				return;
+			}
+			if (botToMove(m)) {
+				queueBotTurn(bot_task_out, GAME_KIND_CHECKERS, m.id, u.pubkey, seq);
+			}
+			const bool is_w = (side == 0);
+			char board[36];
+			checkersToCompactBoard(m, board, sizeof(board));
+			char payload[136];
+			snprintf(payload, sizeof(payload), "k;%u;%u;%c;%c;%s;%s",
+				 (unsigned)m.id, (unsigned)m.status,
+				 m.turn ? 'b' : 'w', is_w ? 'w' : 'b',
+				 m.last_move[0] ? m.last_move : "-", board);
+			formatB1Reply(reply, cap, "OK", seq, 1, 1, payload);
+			return;
+		}
+		formatB1Reply(reply, cap, "ERR", seq, 0, 0, "BAD_GAME");
+		return;
+	}
+
+	if (strcmp(cmd, "GAME_MOVE") == 0) {
+		if (!canWrite(s, u, is_sysop)) {
+			formatB1Reply(reply, cap, "ERR", seq, 0, 0, "READ_ONLY");
+			return;
+		}
+		char kind_tok[12], id_tok[12], mv_tok[20];
+		p = nextColonField(p, kind_tok, sizeof(kind_tok));
+		p = nextColonField(p, id_tok, sizeof(id_tok));
+		nextColonField(p, mv_tok, sizeof(mv_tok));
+		uint32_t mid = 0;
+		if (!parseU32(id_tok, mid) || !mv_tok[0]) {
+			formatB1Reply(reply, cap, "ERR", seq, 0, 0, "BAD_ARG");
+			return;
+		}
+		if (strcmp(kind_tok, "chess") == 0 || strcmp(kind_tok, "c") == 0) {
+			ChessMatch m;
+			if (!_store->getChessMatch(mid, m)) {
+				formatB1Reply(reply, cap, "ERR", seq, 0, 0, "NOT_FOUND");
+				return;
+			}
+			const int side = matchSideOf(m, u.pubkey);
+			const bool is_w = (side == 0);
+			if (side != m.turn) {
+				if (side >= 0 && botToMove(m)) {
+					queueBotTurn(bot_task_out, GAME_KIND_CHESS, m.id, u.pubkey, seq);
+				}
+				formatB1Reply(reply, cap, "ERR", seq, 0, 0, "NOT_YOUR_TURN");
+				return;
+			}
+			if (!chessApplyUciMove(m, mv_tok, now_secs)) {
+				formatB1Reply(reply, cap, "ERR", seq, 0, 0, "ILLEGAL_MOVE");
+				return;
+			}
+			_store->saveChessMatch(m);
+			if (m.status != GAME_ACTIVE) {
+				_store->updateMatchElo(m.white_pub, m.black_pub, true, m.status);
+			} else if (m.vs_bot) {
+				queueBotTurn(bot_task_out, GAME_KIND_CHESS, m.id, u.pubkey, seq);
+			} else if (!m.vs_bot) {
+				const uint8_t* opp = is_w ? m.black_pub : m.white_pub;
+				maybeQueueGameNotify(u, opp, true, m.id, mv_tok, now_secs, notify_out);
+			}
+			char fen[96];
+			chessToFen(m, fen, sizeof(fen));
+			char payload[136];
+			snprintf(payload, sizeof(payload), "c;%u;%u;%c;%s;%s",
+				 (unsigned)m.id, (unsigned)m.status,
+				 m.turn ? 'b' : 'w', mv_tok, fen);
+			formatB1Reply(reply, cap, "OK", seq, 1, 1, payload);
+			return;
+		}
+		if (strcmp(kind_tok, "checkers") == 0 || strcmp(kind_tok, "ck") == 0 || strcmp(kind_tok, "k") == 0) {
+			CheckersMatch m;
+			if (!_store->getCheckersMatch(mid, m)) {
+				formatB1Reply(reply, cap, "ERR", seq, 0, 0, "NOT_FOUND");
+				return;
+			}
+			const int side = matchSideOf(m, u.pubkey);
+			const bool is_w = (side == 0);
+			if (side != m.turn) {
+				if (side >= 0 && botToMove(m)) {
+					queueBotTurn(bot_task_out, GAME_KIND_CHECKERS, m.id, u.pubkey, seq);
+				}
+				formatB1Reply(reply, cap, "ERR", seq, 0, 0, "NOT_YOUR_TURN");
+				return;
+			}
+			if (!checkersApplyMove(m, mv_tok, now_secs)) {
+				formatB1Reply(reply, cap, "ERR", seq, 0, 0, "ILLEGAL_MOVE");
+				return;
+			}
+			_store->saveCheckersMatch(m);
+			if (m.status != GAME_ACTIVE) {
+				_store->updateMatchElo(m.white_pub, m.black_pub, false, m.status);
+			} else if (m.vs_bot) {
+				queueBotTurn(bot_task_out, GAME_KIND_CHECKERS, m.id, u.pubkey, seq);
+			} else if (!m.vs_bot) {
+				const uint8_t* opp = is_w ? m.black_pub : m.white_pub;
+				maybeQueueGameNotify(u, opp, false, m.id, mv_tok, now_secs, notify_out);
+			}
+			char board[36];
+			checkersToCompactBoard(m, board, sizeof(board));
+			char payload[136];
+			snprintf(payload, sizeof(payload), "k;%u;%u;%c;%s;%s",
+				 (unsigned)m.id, (unsigned)m.status,
+				 m.turn ? 'b' : 'w', mv_tok, board);
+			formatB1Reply(reply, cap, "OK", seq, 1, 1, payload);
+			return;
+		}
+		formatB1Reply(reply, cap, "ERR", seq, 0, 0, "BAD_GAME");
+		return;
+	}
+
+	if (strcmp(cmd, "GAME_RESIGN") == 0) {
+		char kind_tok[12], id_tok[12];
+		p = nextColonField(p, kind_tok, sizeof(kind_tok));
+		nextColonField(p, id_tok, sizeof(id_tok));
+		uint32_t mid = 0;
+		if (!parseU32(id_tok, mid)) {
+			formatB1Reply(reply, cap, "ERR", seq, 0, 0, "BAD_ARG");
+			return;
+		}
+		if (strcmp(kind_tok, "chess") == 0 || strcmp(kind_tok, "c") == 0) {
+			ChessMatch m;
+			if (!_store->getChessMatch(mid, m) || m.status != GAME_ACTIVE) {
+				formatB1Reply(reply, cap, "ERR", seq, 0, 0, "NOT_FOUND");
+				return;
+			}
+			const int side = matchSideOf(m, u.pubkey);
+			const bool is_w = (side == 0);
+			if (side < 0) {
+				formatB1Reply(reply, cap, "ERR", seq, 0, 0, "NOT_PLAYER");
+				return;
+			}
+			m.status = is_w ? GAME_BLACK_WIN : GAME_WHITE_WIN;
+			m.updated_at = now_secs;
+			_store->saveChessMatch(m);
+			_store->updateMatchElo(m.white_pub, m.black_pub, true, m.status);
+			formatB1Reply(reply, cap, "OK", seq, 1, 1, "resigned");
+			return;
+		}
+		if (strcmp(kind_tok, "checkers") == 0 || strcmp(kind_tok, "ck") == 0 || strcmp(kind_tok, "k") == 0) {
+			CheckersMatch m;
+			if (!_store->getCheckersMatch(mid, m) || m.status != GAME_ACTIVE) {
+				formatB1Reply(reply, cap, "ERR", seq, 0, 0, "NOT_FOUND");
+				return;
+			}
+			const int side = matchSideOf(m, u.pubkey);
+			const bool is_w = (side == 0);
+			if (side < 0) {
+				formatB1Reply(reply, cap, "ERR", seq, 0, 0, "NOT_PLAYER");
+				return;
+			}
+			m.status = is_w ? GAME_BLACK_WIN : GAME_WHITE_WIN;
+			m.updated_at = now_secs;
+			_store->saveCheckersMatch(m);
+			_store->updateMatchElo(m.white_pub, m.black_pub, false, m.status);
+			formatB1Reply(reply, cap, "OK", seq, 1, 1, "resigned");
+			return;
+		}
+		formatB1Reply(reply, cap, "ERR", seq, 0, 0, "BAD_GAME");
+		return;
+	}
+
+	if (strcmp(cmd, "DOOR") == 0) {
+		if (!canWrite(s, u, is_sysop)) {
+			formatB1Reply(reply, cap, "ERR", seq, 0, 0, "READ_ONLY");
+			return;
+		}
+		char game[12], arg[24];
+		p = nextColonField(p, game, sizeof(game));
+		nextColonField(p, arg, sizeof(arg));
+		char out[128] = "";
+		if (!playDoor(game, u, user_idx, now_secs, arg, out, sizeof(out))) {
+			formatB1Reply(reply, cap, "ERR", seq, 0, 0, "BAD_DOOR");
+			return;
+		}
+		formatB1Reply(reply, cap, "OK", seq, 1, 1, out);
+		return;
+	}
+
+	if (strcmp(cmd, "FEEDS") == 0 || strncmp(cmd, "MEDIA_", 6) == 0) {
 		formatB1Reply(reply, cap, "ERR", seq, 0, 0, "NOT_READY");
 		return;
 	}

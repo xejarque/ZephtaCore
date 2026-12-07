@@ -97,13 +97,15 @@ Per `AGENTS.md`, firmware code **never checks board or SoC names**:
 
 ### 3.3 `/bbs/` File Layout & Wear Leveling
 
-Implemented today (Phase 1). Every file starts with a 16-byte `FileHeader` (`magic`, `version` = 2, `record_size`,
-`count`, `next_id`); a file whose header or size does not match the build is never loaded or rewritten: the BBS
-does not start and the log names the file.
+Every file starts with a 16-byte `FileHeader` (`magic`, `version` = 3, `record_size`, `count`, `next_id`); a file
+whose header or size does not match the build is never loaded or rewritten: the BBS does not start and the log
+names the file. The one exception is a phase 1 `users.dat` (version 2, smaller `UserRecord`): it is read record by
+record, widened with zeroed new fields and saved at once as version 3.
 
 - `/lfs/repeater/bbs.id` — `LocalIdentity` for `_bbs_id`, beside `room.id`. Once saved it is never replaced.
 - `/bbs/users.dat` — `CONFIG_ZEPHCORE_BBS_MAX_USERS` fixed `UserRecord`s: pubkey, handle, bio, SysOp/ban flags,
-  `lang`, `notify`, `last_seen`, ELO. Banned users and SysOps are never evicted.
+  `lang`, `notify`, `last_seen`, ELO, door score and the day's door points. Banned users and SysOps are never
+  evicted.
 - `/bbs/boards.dat` — up to `CONFIG_ZEPHCORE_BBS_MAX_BOARDS` `BoardMeta` (id 1-255, name, post count, next seq).
 - `/bbs/boards/b<id>.dat` — one per board: header plus a ring of `CONFIG_ZEPHCORE_BBS_MAX_POSTS_PER_BOARD`
   `BoardPost`s (seq, timestamp, author, text, pin flag).
@@ -118,7 +120,11 @@ does not start and the log names the file.
 (temporary file, sync, rename). Posts and mail are written in place, record by record. A user record is written
 5 s after it is created or edited; `last_seen` alone at most every 10 minutes. Adverts write nothing.
 
-Planned, not implemented: `/bbs/games/` (Phase 2), `/bbs/feeds/` (Phase 3), `/bbs/media/` (Phase 4).
+- `/bbs/games/chess.dat`, `/bbs/games/checkers.dat` — header plus `ChessMatch` / `CheckersMatch` slots, written in
+  place. A key may have `MAX_ACTIVE_MATCHES_PER_KEY` (4) active matches of each game; a new match takes a free or
+  finished slot and never evicts an active one.
+
+Planned, not implemented: `/bbs/feeds/` (Phase 3), `/bbs/media/` (Phase 4).
 
 ### 3.4 Who gets an answer
 
@@ -183,8 +189,8 @@ with explicit sequence numbers and pagination cursors so the client can render r
 | **Repeater Superpowers** | Full | Full | Live battery mV/%, I2C env/power sensors (`ZephyrSensorManager`), GPS fix, neighbor list, caller RX SNR/RSSI & hop count |
 | **Bulletins & Library** | Full | Full | MOTD, emergency frequencies, repeater rules, SysOp articles stored in `/bbs/bulletins/` |
 | **Wall & Polls** | Full | Full | Global 1-line Shoutbox (FIFO ring) + SysOp/member polls with 1-vote-per-pubkey enforcement |
-| **Chess & Checkers** | Turn alerts `[App]` | **Full graphical board** | Priority 1 doors. Legal-move validator, PvP async + bounded minimax bot (`k_work`), ELO & Hall of Fame |
-| **Text Door Games** | Full | Full + CRT UI | Priority 2 doors: Wordle (ES/EN), Hangman, Blackjack, LoRa/Ham Trivia + shared Hall of Fame |
+| **Chess & Checkers** | Turn alerts `[App]` | **Full graphical board** | Legal-move validator, PvP async + bounded minimax bot on its own lowest-priority work queue (the user may take either colour), ELO & Hall of Fame. Draws: stalemate, 50-move rule and bare material (chess), 40 quiet moves each (checkers); threefold repetition is not detected. `GAME_STATE` answers only the players |
+| **Text Door Games** | Full | Full + CRT UI | Wordle (ES/EN), Hangman, Blackjack, LoRa/Ham Trivia (no repeated question in a session) + shared Hall of Fame. Need write access like posting; at most 100 points per user per UTC day, saved with the batched `last_seen` write |
 | **WiFi Feeds** | Full (summary) | Full | Open-Meteo (repeater lat/lon), HamQSL/NOAA solar indices, RSS headlines; clean off-grid fallback |
 | **Media Hooks** | Stub/tag `[Media]` | Future Phase 4 | Attachment IDs in posts/mail backed by `/bbs/media/` (ANSI art, mini-images, Codec2 audio) |
 
@@ -218,22 +224,28 @@ Anti-spam: 12 requests per 30 s per key, 4 failed passwords per 180 s per key an
 
 ### 7.1 Companion Dual-BLE Modem
 
-Currently `zephcore/boards/common/zephcore_common.conf` sets `CONFIG_BT_MAX_CONN=1`. Under an opt-in Kconfig
-(`CONFIG_ZEPHCORE_COMPANION_BBS_BLE`, default `n`):
+Opt-in: a companion built with `boards/common/bbs_modem.conf` gets `CONFIG_ZEPHCORE_COMPANION_BBS_BLE=y` and
+`CONFIG_BT_MAX_CONN=2`; every other build keeps one link and none of this code. Built, not yet run on hardware.
 
-1. Raise `CONFIG_BT_MAX_CONN=2` in `ZephyrBLE` so advertising stays active when 1 central is connected.
-2. Add a dedicated secondary **BBS Modem GATT Service** (separate UUIDs for RX/TX framed stream) alongside the
-   existing Nordic UART Service (`ZephyrBLE.cpp`), and bump `ZEPHCORE_GATT_LAYOUT_VERSION` in
-   `ble_gatt_layout.cpp` so bonded phones automatically receive `Service Changed`.
-3. In `CompanionMesh`:
-   - Outgoing writes from the BBS Modem GATT channel wrap into `CMD_SEND_TXT_MSG` / `PAYLOAD_TYPE_TXT_MSG`.
-   - Incoming `TXT_MSG` payloads starting with `@B1:` are routed exclusively to the BBS Modem GATT channel instead of
-     `CompanionMesh::queueMessage()`, preventing protocol strings from polluting the official MeshCore app's chat log
-     or racing `CMD_SYNC_NEXT_MESSAGE`.
-   - Standard unmodified Companions remain 100% compatible via normal `CMD_SEND_TXT_MSG` / `PACKET_CONTACT_MSG_V3`
-     fallback over Web Serial or Web Bluetooth.
+1. A second central may connect while the app stays connected. The app link (`current_conn`) is the link that
+   subscribes to the NUS TX characteristic; NUS writes from any other link are refused. The BBS link gets no DLE or
+   connection-parameter request, and pairing, `sec_timeout` and the unencrypted hold apply to every link.
+2. **BBS Modem GATT service** `7a657068-6262-5300-8000-00805f9b34fb` (RX write `...5301`, TX notify `...5302`,
+   `BT_GATT_PERM_*_AUTHEN`). Static GATT services register in symbol-name order; the service is named
+   `secure_nus_svc_zbbs` so it comes after the NUS and DFU services and their handles stay where version 2 of the
+   layout put them. The mcumgr SMP service that ESP32 builds register at run time still lands after it; layout version
+   `3` (this build only) makes bonded clients rediscover through Service Changed.
+3. In `CompanionMesh` (`app/CompanionBbsModem.cpp`, framing in `helpers/bbs/BbsModemFraming.h`):
+   - `MODEM_CMD_SELF_INFO (0x03)` answers `MODEM_EVT_SELF_INFO`.
+   - `MODEM_CMD_LIST_CONTACTS (0x01)` streams `MODEM_EVT_CONTACTS` chunks of up to 4 contacts; the cursor moves only
+     past a chunk the 16-frame queue accepted and resumes when a notification completes. The last chunk, empty if
+     need be, has `done=1`.
+   - `MODEM_CMD_SEND_DM (0x02)` sends a direct message and records its expected ACK as `CMD_SEND_TXT_MSG` does.
+   - An incoming `TXT_MSG` starting with `@B1:` goes to the modem (`MODEM_EVT_RX_DM`) when a client is subscribed
+     and the text fits one frame whole; otherwise it takes the app's normal path.
+   - Companions without the modem still reach the BBS through `CMD_SEND_TXT_MSG` over NUS or serial.
 
-### 7.2 Retro CRT Web PWA (`tools/retro_bbs_web/` or standalone repo)
+### 7.2 Retro CRT Web PWA (`zephcore/tools/retro_bbs_web/` or standalone repo)
 
 Built as a static single-page PWA with **zero backend**:
 
@@ -251,17 +263,17 @@ Built as a static single-page PWA with **zero backend**:
 
 ## 8. Four-Phase Implementation Roadmap & Verification
 
-### Phase 1 — Repeater BBS Core & OTA-Safe Storage
+### Phase 1 — Repeater BBS Core & OTA-Safe Storage *(Implemented)*
 - Resize `heltec_wifi_lora32_v43/partitions.overlay` to add 4.05 MB `bbs_partition` at `0xB90000` (preserving `storage`/`lfs` offsets).
 - Add `CONFIG_ZEPHCORE_REPEATER_BBS` Kconfig (depends on the `bbs` mount), `BbsStore` on `/bbs`, `prefs.json` `bbs{}` persistence, `_bbs_id` (`ADV_TYPE_CHAT`), and `mc.bbs.*` CLI.
 - Implement `BbsEngine` (LRU sessions, ES/EN i18n, `TEXT` mode + initial `@B1:` parser, rate limiter) and core modules: **Boards, Private Mail, Directory, Repeater Status/Telemetry/Neighbors/SNR, Bulletins, Wall, Polls**, and opt-in notifications.
 - **Verification**: host unit tests in `tests/unit/ztc_bbs_tests.cpp` (`ZTC-BBS-*`: store, limits, session router, i18n, B1 fields), build + flash on Heltec V4.3, verify OTA preservation of `/bbs` and `/lfs`.
 
-### Phase 2 — Chess, Checkers, Text Doors, Retro Web PWA & Companion Dual-BLE
-- Implement Chess and Checkers engines (packed state, full legal-move validation, bounded minimax bot on `k_work`, ELO/Hall of Fame) plus Wordle/Hangman/Blackjack/Trivia.
-- Implement Companion Dual-BLE (`CONFIG_ZEPHCORE_COMPANION_BBS_BLE`, `CONFIG_BT_MAX_CONN=2`, `ZEPHCORE_GATT_LAYOUT_VERSION` bump, `@B1:` demux).
-- Build the Retro CRT Web PWA (Web Bluetooth + Web Serial + graphical Chess/Checkers).
-- **Verification**: host tests for Chess/Checkers move validation & AI bounds, BLE simultaneous dual-connection test (official MeshCore app + Web PWA), E2E match over LoRa on Heltec V4.3.
+### Phase 2 — Chess, Checkers, Text Doors, Retro Web PWA & Companion Dual-BLE *(code done, hardware not verified)*
+- `BbsChess` & `BbsCheckers` engines (packed state, full legal-move validation, bounded minimax bot on a dedicated lowest-priority work queue, ELO/Hall of Fame) plus `BbsDoors` (Wordle ES/EN, Hangman ES/EN, Blackjack, Trivia ES/EN).
+- Companion Dual-BLE as an opt-in fragment (`boards/common/bbs_modem.conf`: `CONFIG_ZEPHCORE_COMPANION_BBS_BLE`, `BT_MAX_CONN=2`; `ZEPHCORE_GATT_LAYOUT_VERSION=3`, `BbsModemFraming.h`, `@B1:` demux).
+- The Retro CRT Web PWA in `zephcore/tools/retro_bbs_web/` (Web Bluetooth BLE Modem + NUS fallback, Web Serial, Offline `@B1:` Demo, graphical Chess/Checkers boards, Door games).
+- **Verification**: host unit tests `ZTC-BBS-021`..`037`; builds of the Heltec V4.3 repeater with the BBS, the Heltec V4.3 companion with the modem and the RAK4631 companion without it. Dual-BLE and end-to-end LoRa runs on hardware are pending.
 
 ### Phase 3 — Autonomous WiFi Feeds
 - Implement `BbsFeedWorker` on `ZephyrWiFiStation` (Open-Meteo JSON, HamQSL/NOAA solar XML/text, lightweight RSS XML) caching into `/bbs/feeds/` with off-grid stale-cache fallback.
