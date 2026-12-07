@@ -90,3 +90,9 @@ On a companion's first start, an app that opened the USB port right away could h
 start-up random-number report was printed into the same port and looked like a broken message to the app. The
 report is no longer printed on boards where the console and the app share that port.
 Thanks to [@xejarque](https://github.com/xejarque) for the report ([#138](https://github.com/liquidraver/ZephCore/issues/138)).
+
+## Changing the read-only password closes old read-only sessions
+
+On a repeater or sensor, a client that logged in with `ro.password` kept its read-only role after the password was
+changed or cleared, until a restart or its ACL entry was reused. Changing or clearing `ro.password` now drops those
+shared read-only logins to guest; saved ACL entries keep their role.
