@@ -26,3 +26,5 @@ line | zephcore/app/RepeaterRoom.cpp | _room_posts[_room_next_post_idx].text[MAX
 upline | docs/ARCHITECTURE.md | - **Authentication**: Password-based login | Same paragraph, plus the UTF-8 cut of stored room posts (liquidraver/ZephCore#124).
 upline | docs/ARCHITECTURE.md | reading holds up nobody. Pushes go to every client, lossy. | Same sentence, extended with the dropped held reply (liquidraver/ZephCore#125).
 upline | zephcore/app/CompanionSerial.h | if (!listening(_held_for) | retry() now reports a reply dropped unsent (liquidraver/ZephCore#125).
+line | docs/zephtacore/UPSTREAM_SYNC.md | `zc.stats`/`zc.tx.stalls`, rescue hooks | Same seam row, extended with the UTF-8 cut of stored posts (liquidraver/ZephCore#124).
+line | docs/zephtacore/UPSTREAM_SYNC.md | MT channels (`CompanionMeshtastic`), `ZCommand`, notice stream | Same seam row, extended with the dropped held reply (liquidraver/ZephCore#125).
