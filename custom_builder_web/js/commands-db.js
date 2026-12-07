@@ -492,6 +492,161 @@ window.ZEPHTACORE_COMMANDS = [
     tags: ["meshcore", "room", "acl"]
   },
 
+  {
+    name: "mc.bbs.enable",
+    category: "meshcore",
+    type: "setting",
+    params: "on|off|1|0",
+    default: "-",
+    desc: "Activa o desactiva el BBS nativo. Solo repetidor con BBS.",
+    descEn: "Enable or disable the native BBS. BBS-enabled repeaters only.",
+    example: "mc.bbs.enable on",
+    tags: ["meshcore", "bbs", "repetidor"]
+  },
+  {
+    name: "mc.bbs.access",
+    category: "meshcore",
+    type: "setting",
+    params: "open|readonly|private",
+    default: "-",
+    desc: "Configura la política de acceso del BBS. Solo repetidor con BBS.",
+    descEn: "Set the BBS access policy. BBS-enabled repeaters only.",
+    example: "mc.bbs.access readonly",
+    tags: ["meshcore", "bbs", "repetidor"]
+  },
+  {
+    name: "mc.bbs.password",
+    category: "meshcore",
+    type: "setting",
+    params: "<pass>|clear",
+    default: "-",
+    desc: "Establece o borra la contraseña del BBS (1–15 caracteres). Solo repetidor con BBS.",
+    descEn: "Set or clear the BBS password (1–15 characters). BBS-enabled repeaters only.",
+    example: "mc.bbs.password clear",
+    tags: ["meshcore", "bbs", "repetidor"]
+  },
+  {
+    name: "mc.bbs.motd",
+    category: "meshcore",
+    type: "setting",
+    params: "<text>|clear",
+    default: "-",
+    desc: "Establece o borra el mensaje de bienvenida. Solo repetidor con BBS.",
+    descEn: "Set or clear the welcome message. BBS-enabled repeaters only.",
+    example: "mc.bbs.motd Bienvenidos al BBS",
+    tags: ["meshcore", "bbs", "repetidor"]
+  },
+  {
+    name: "mc.bbs.lang",
+    category: "meshcore",
+    type: "setting",
+    params: "es|en",
+    default: "-",
+    desc: "Selecciona el idioma predeterminado del BBS. Solo repetidor con BBS.",
+    descEn: "Set the default BBS language. BBS-enabled repeaters only.",
+    example: "mc.bbs.lang es",
+    tags: ["meshcore", "bbs", "repetidor"]
+  },
+  {
+    name: "mc.bbs.boards",
+    category: "meshcore",
+    type: "report",
+    params: "",
+    default: "-",
+    desc: "Lista los foros del BBS y su cantidad de publicaciones. Solo repetidor con BBS.",
+    descEn: "List BBS boards and their post counts. BBS-enabled repeaters only.",
+    example: "mc.bbs.boards",
+    tags: ["meshcore", "bbs", "repetidor"]
+  },
+  {
+    name: "mc.bbs.board.add",
+    category: "meshcore",
+    type: "action",
+    params: "<name>",
+    default: "-",
+    desc: "Crea un foro del BBS. Solo repetidor con BBS.",
+    descEn: "Create a BBS board. BBS-enabled repeaters only.",
+    example: "mc.bbs.board.add General",
+    tags: ["meshcore", "bbs", "repetidor"]
+  },
+  {
+    name: "mc.bbs.post",
+    category: "meshcore",
+    type: "action",
+    params: "<board_id> <text>",
+    default: "-",
+    desc: "Publica un anuncio del operador en un foro. Solo repetidor con BBS.",
+    descEn: "Post a SysOp announcement to a board. BBS-enabled repeaters only.",
+    example: "mc.bbs.post 1 Mantenimiento a las 22h",
+    tags: ["meshcore", "bbs", "repetidor"]
+  },
+  {
+    name: "mc.bbs.ban",
+    category: "meshcore",
+    type: "action",
+    params: "<@nick|hex>",
+    default: "-",
+    desc: "Bloquea a un usuario por alias o prefijo de clave pública. Solo repetidor con BBS.",
+    descEn: "Ban a user by handle or public-key prefix. BBS-enabled repeaters only.",
+    example: "mc.bbs.ban @testuser",
+    tags: ["meshcore", "bbs", "repetidor"]
+  },
+  {
+    name: "mc.bbs.unban",
+    category: "meshcore",
+    type: "action",
+    params: "<@nick|hex>",
+    default: "-",
+    desc: "Desbloquea a un usuario por alias o prefijo de clave pública. Solo repetidor con BBS.",
+    descEn: "Unban a user by handle or public-key prefix. BBS-enabled repeaters only.",
+    example: "mc.bbs.unban @testuser",
+    tags: ["meshcore", "bbs", "repetidor"]
+  },
+  {
+    name: "mc.bbs.del",
+    category: "meshcore",
+    type: "action",
+    params: "<board_id> <seq>",
+    default: "-",
+    desc: "Borra una publicación por foro y número de secuencia. Solo repetidor con BBS.",
+    descEn: "Delete a post by board and sequence number. BBS-enabled repeaters only.",
+    example: "mc.bbs.del 1 2",
+    tags: ["meshcore", "bbs", "repetidor"]
+  },
+  {
+    name: "mc.bbs.advert",
+    category: "meshcore",
+    type: "action",
+    params: "",
+    default: "-",
+    desc: "Difunde un advert de la identidad del BBS. Solo repetidor con BBS.",
+    descEn: "Flood an advert for the BBS identity. BBS-enabled repeaters only.",
+    example: "mc.bbs.advert",
+    tags: ["meshcore", "bbs", "repetidor"]
+  },
+  {
+    name: "mc.bbs.advert.zerohop",
+    category: "meshcore",
+    type: "action",
+    params: "",
+    default: "-",
+    desc: "Envía un advert directo de la identidad del BBS. Solo repetidor con BBS.",
+    descEn: "Send a direct advert for the BBS identity. BBS-enabled repeaters only.",
+    example: "mc.bbs.advert.zerohop",
+    tags: ["meshcore", "bbs", "repetidor"]
+  },
+  {
+    name: "mc.bbs.stats",
+    category: "meshcore",
+    type: "report",
+    params: "",
+    default: "-",
+    desc: "Muestra estadísticas de uso y almacenamiento del BBS. Solo repetidor con BBS.",
+    descEn: "Show BBS usage and storage statistics. BBS-enabled repeaters only.",
+    example: "mc.bbs.stats",
+    tags: ["meshcore", "bbs", "repetidor"]
+  },
+
   // --- Ping compartido y diagnóstico ---
   {
     name: "zc.ping.snr",
