@@ -444,7 +444,6 @@ private:
 	 * its own (name and public key) when want_response. */
 	void mtSendNodeInfoTo(uint32_t node, uint8_t channel_id, bool want_response);
 	bool mtFavouriteAsks(const ContactInfo &existing, uint8_t new_flags, uint32_t node);
-	int mtContactIndex(const ContactInfo &contact);
 	void mtForgetContact(const ContactInfo &contact);
 public:
 	/* Bump when the default channel list changes; the next boot adds what is missing. */

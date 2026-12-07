@@ -668,11 +668,13 @@ void CompanionMesh::MtSink::onAck(uint32_t from, uint32_t request_id, uint32_t e
 	}
 	/* An ACK counts only from the node the message went to. */
 	for (const auto &e : m._ack_table) {
-		ContactInfo ci;
 		uint32_t node;
 
-		if (e.active && e.expected_ack == request_id && e.contact_idx >= 0 &&
-		    m.getContactByIdx((uint32_t)e.contact_idx, ci) && m.mtNodeOf(ci, node) &&
+		/* ZTC: the pending entry holds the peer key, so a contact slot that moved
+		 * while the ACK was pending cannot make another node's ACK count. */
+		ContactInfo *pc = m.lookupContactByPubKey(e.peer_key, PUB_KEY_SIZE);
+
+		if (e.active && e.expected_ack == request_id && pc != nullptr && m.mtNodeOf(*pc, node) &&
 		    node == from) {
 			m.processAck((const uint8_t *)&request_id);
 			return;
@@ -972,7 +974,7 @@ bool CompanionMesh::mtSendDirectText(const ContactInfo &contact, uint32_t timest
 		sent = _mtport.send(frame, n);
 		if (sent) {
 			if (retry_id == 0) {
-				addPendingAck(h.id, mtContactIndex(contact));
+				addPendingAck(h.id, contact, false, 0);  /* ZTC: keyed by peer, no route hold */
 				mtNoteDirect(node, timestamp, h.id);
 			}
 			ack = h.id;
@@ -999,17 +1001,6 @@ void CompanionMesh::mtNoteDirect(uint32_t node, uint32_t timestamp, uint32_t id)
 	_mt_direct_next = (uint8_t)((_mt_direct_next + 1) % MT_DIRECT_KEEP);
 }
 
-int CompanionMesh::mtContactIndex(const ContactInfo &contact)
-{
-	ContactInfo ci;
-
-	for (int i = 0; i < getNumContacts(); i++) {
-		if (getContactByIdx((uint32_t)i, ci) && ci.id.matches(contact.id)) {
-			return i;
-		}
-	}
-	return -1;
-}
 
 /* A contact keeps its key while some contact holds its node number. */
 bool CompanionMesh::mtKeyInUse(uint32_t node)

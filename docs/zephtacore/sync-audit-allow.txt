@@ -5,6 +5,12 @@ line | custom_builder_web/js/node-backup.js | ...settingSteps(backup.settings, S
 line | custom_builder_web/js/node-backup.js | async function restore(backup, send, legacy = false) { | Thread the optional destination role through the public restore API.
 line | custom_builder_web/js/node-backup.js | for (const s of restoreSteps(backup, legacy)) { | Forward the destination role while keeping the existing restore loop.
 line | tests/web/node-backup.test.js | assert.deepEqual(secrets, ["get prv.key", "get password", "get guest.password", "mc.room.password"]); | The same assertion now also requires masking get ro.password on a repeater.
+line | zephcore/app/CompanionMesh.h | int mtContactIndex(const ContactInfo &contact); | The index helper is gone: pending Meshtastic ACKs are keyed by peer, not by contact slot.
+line | zephcore/app/CompanionMeshtastic.cpp | if (e.active && e.expected_ack == request_id && e.contact_idx >= 0 && | Same ACK condition, now resolved through the key captured when sending.
+line | zephcore/app/CompanionMeshtastic.cpp | m.getContactByIdx((uint32_t)e.contact_idx, ci) && m.mtNodeOf(ci, node) && | Look the peer up by its full key so a moved contact slot cannot match another node.
+line | zephcore/app/CompanionMeshtastic.cpp | addPendingAck(h.id, mtContactIndex(contact)); | Same pending ACK registered by peer reference.
+line | zephcore/app/CompanionMeshtastic.cpp | int CompanionMesh::mtContactIndex(const ContactInfo &contact) | Removed: no caller remains after the pending ACK keying change.
+line | zephcore/app/CompanionMeshtastic.cpp | if (getContactByIdx((uint32_t)i, ci) && ci.id.matches(contact.id)) { | Belonged to the removed index helper.
 line | docs/CLI_commands.md | An empty one is refused: a stored empty admin password matches no login, | The existing command entry now also describes the upstream distinct-password rule.
 line | docs/zephtacore/UPSTREAM_SYNC.md | Sync logs: [1.18.3](sync-1.18.3.md). | The list also links the 1.19.0 inventory; the old log remains.
 line | docs/zephtacore/UPSTREAM_SYNC.md | Firmware version `"1.18.3-ztc.1"` (ADR 0020) | The seam inventory now names 1.19.0-ztc.1.
