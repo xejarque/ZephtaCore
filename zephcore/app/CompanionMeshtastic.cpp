@@ -65,6 +65,15 @@ static bool mtContactBase(const char *contact, char *out, size_t cap)
 	return false;
 }
 
+/* A Meshtastic node's contact: a chat contact with its node number and the suffix. */
+bool CompanionMesh::isForeignContact(const ContactInfo &contact) const
+{
+	char base[32];
+
+	return contact.type == ADV_TYPE_CHAT && contact.sync_since != 0 &&
+	       mtContactBase(contact.name, base, sizeof(base));
+}
+
 static const char *const kMcHashtagDefaults[] = {"#test", "#bot"};
 
 void CompanionMesh::mtAddDefaultChannels()
@@ -759,6 +768,8 @@ void CompanionMesh::MtSink::onDirectText(uint32_t from, uint32_t id, uint32_t re
 	if (!c) {
 		return;
 	}
+	c->lastmod = m.getRTCClock()->getCurrentTime();  /* heard now: not the next to leave a full table */
+	m.markContactsDirty(false);
 	char line[MAX_TEXT_LEN + 1];
 
 	if (len > sizeof(line) - 1) {

@@ -318,6 +318,9 @@ protected:
 	uint8_t getAutoAddMaxHops() const override;
 	void onContactsFull() override;
 	void onContactOverwrite(const uint8_t *pub_key) override;
+#if IS_ENABLED(CONFIG_ZEPHTACORE_MESHTASTIC)
+	bool isForeignContact(const ContactInfo &contact) const override;  /* ZTC: ztc ADR 0033 */
+#endif
 
 	int getBlobByKey(const uint8_t key[], int key_len, uint8_t dest_buf[]) override;
 	bool putBlobByKey(const uint8_t key[], int key_len, const uint8_t src_buf[], int len) override;

@@ -691,6 +691,10 @@ void CompanionMesh::countMissedAcks()
 /* DataStoreHost interface */
 bool CompanionMesh::onContactLoaded(const ContactInfo &c)
 {
+	/* ZTC: a full table stops the load: no contact leaves for a stored one */
+	if (getNumContacts() >= MAX_CONTACTS) {
+		return false;
+	}
 	return addContact(c);
 }
 
@@ -1814,6 +1818,16 @@ void CompanionMesh::onContactsFull()
 
 void CompanionMesh::onContactOverwrite(const uint8_t *pub_key)
 {
+	/* ZTC: the slot is about to hold another contact: an ACK still awaited for it is dropped */
+	const ContactInfo *leaving = lookupContactByPubKey(pub_key, PUB_KEY_SIZE);
+	ContactInfo slot;
+
+	for (auto &e : _ack_table) {
+		if (e.active && leaving && getContactByIdx((uint32_t)e.contact_idx, slot) &&
+		    memcmp(slot.id.pub_key, pub_key, PUB_KEY_SIZE) == 0) {
+			e.active = false;
+		}
+	}
 	_store->deleteBlobByKey(pub_key, PUB_KEY_SIZE);
 	sendPush(PUSH_CODE_CONTACT_DELETED, pub_key, PUB_KEY_SIZE);
 }
