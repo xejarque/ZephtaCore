@@ -70,6 +70,12 @@
     set: (v) => [`set z.room.password ${v || "clear"}`]
   };
 
+  const READ_ONLY_PASSWORD = {
+    ...plain("ro.password"),
+    secret: true,
+    set: (v) => [v === "" ? "set ro.password" : `set ro.password ${v}`]
+  };
+
   // In the order they are set again: the radio before its CAD values, which a new radio resets, a ping
   // bot's command before it is switched on, the room's access and password before the room.
   // What belongs to the board rather than to the node (battery calibration, LEDs, buzzer, rotations,
@@ -78,6 +84,7 @@
     plain("name"),
     plain("owner.info"),
     { ...plain("guest.password"), secret: true },
+    READ_ONLY_PASSWORD,
     plain("radio"),
     plain("tx"),
     gain("radio.rxgain"),
@@ -192,6 +199,7 @@
 
     const settings = {};
     for (const s of SETTINGS) {
+      if (s === READ_ONLY_PASSWORD && role !== "repeater") continue;
       const { reply, refused } = await ask(wireCommand(s.get, legacy), { secret: s.secret });
       const v = refused ? null : s.parse(reply);
       if (v !== null) settings[s.key] = v;
@@ -267,13 +275,18 @@
     }));
   }
 
-  // The commands that put a backup on a node, in order: the settings, the regions, the password and
-  // the identity, and then what has to be last before the reboot.
-  function restoreSteps(backup, legacy = false) {
+  function restoreSteps(backup, legacy = false, nodeRole = backup.role) {
+    const readOnly = backup.role === "repeater" && nodeRole === "repeater"
+      ? settingSteps(backup.settings, [READ_ONLY_PASSWORD], legacy) : [];
+    // Clear an explicitly disabled read-only password before the other auth writes;
+    // otherwise write it after them so it is checked against the restored values.
+    const clearReadOnly = backup.settings[READ_ONLY_PASSWORD.key] === "";
     return [
-      ...settingSteps(backup.settings, SETTINGS.filter((s) => !s.last), legacy),
+      ...(clearReadOnly ? readOnly : []),
+      ...settingSteps(backup.settings, SETTINGS.filter((s) => !s.last && s !== READ_ONLY_PASSWORD), legacy),
       ...(backup.regions ? regionSteps(backup.regions) : []),
       ...(backup.password ? [secretStep("password", backup.password)] : []),
+      ...(clearReadOnly ? [] : readOnly),
       secretStep("set prv.key", backup.identity.prv),
       ...settingSteps(backup.settings, SETTINGS.filter((s) => s.last), legacy),
       step("reboot", false)
@@ -284,9 +297,9 @@
 
   // send(step) resolves to {reply, refused}, at once for a step that has no reply, and rejects when
   // the node does not answer. A refused command does not stop the ones after it.
-  async function restore(backup, send, legacy = false) {
+  async function restore(backup, send, legacy = false, nodeRole = backup.role) {
     const refused = [];
-    for (const s of restoreSteps(backup, legacy)) {
+    for (const s of restoreSteps(backup, legacy, nodeRole)) {
       const answer = await send(s);
       if (lost(s, answer)) refused.push({ command: s.shown, reply: s.secret ? "" : answer.reply });
     }
