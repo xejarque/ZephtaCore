@@ -90,3 +90,9 @@ On a companion's first start, an app that opened the USB port right away could h
 start-up random-number report was printed into the same port and looked like a broken message to the app. The
 report is no longer printed on boards where the console and the app share that port.
 Thanks to [@xejarque](https://github.com/xejarque) for the report ([#138](https://github.com/liquidraver/ZephCore/issues/138)).
+
+## A pending message confirmation follows the right contact
+
+Removing a contact while a sent message was waiting for its ACK could shift the contact table, so the confirmation
+and path update were applied to another contact. Pending ACKs now follow the peer's key instead of its contact
+slot.
