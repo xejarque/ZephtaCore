@@ -12,8 +12,8 @@ Upstream `c6e4958c49d5961e6d135f6e846e88f93587c18d` → `0076c9213a4357e5e413382
 
 - T1 [done] — S1–S3 | parent + explore | freeze refs, create worktree, record complete inventory | `5d15f6c5`
 - T2 [done] — S1–S2 | merge + bounded worker | resolve textual and semantic seams and audit | merge `5d15f6c5`, backup `dfde3053`, audit `ba8cd741`
-- T3 [in progress] — S1–S2 | parent + independent verify | candidate version/notes, host/web/manifest/firmware and bench status | commit pending
-- T4 [pending] — S3 | parent | publish sync branch and open PR to fork dev, no release | PR pending
+- T3 [done, bench pending] — S1–S2 | parent + independent verify | candidate version/notes, host/web/manifest/firmware and bench status | `b3fc07d5`
+- T4 [done] — S3 | parent | publish sync branch and open PR to fork dev, no release | PR #50
 
 ## Log
 
@@ -40,3 +40,5 @@ L8: Firmware verifier confirmed both merge parents, the 39/39 inventory, 14/14 f
 L9: The compiler matrix found a real companion-only defect: the fork's `CompanionMeshtastic.cpp` still called the old `addPendingAck(expected, contact_idx)` and read `AckEntry::contact_idx`, which upstream replaced with a peer-keyed entry. Fixed in `e82e45f7`: the Meshtastic ACK is now resolved through `lookupContactByPubKey(e.peer_key)`, and the now-unused `mtContactIndex` helper was removed. All nine companion builds pass after the fix (5 nRF52840/LR2021, 4 ESP32-S3/C6). Host 516/516 and web 131/131 re-run afterwards. Final audit on the committed tree: zero missing lines or tests.
 
 L10: Size delta on the control board RAK4631 companion (zephtacore fragment), same toolchain: baseline `469,060 B` flash / `200,296 B` RAM, candidate `471,056 B` / `201,256 B`; delta **+1,996 B flash (+0.29%), +960 B RAM (+0.37%)**.
+
+L11: Review correction. L9 and the first PR #50 text said upstream had replaced `contact_idx` with a peer-keyed ACK entry. It had not: the merge commit introduced that change. Reverted to upstream. Findings, fixes and checks: `docs/zephtacore/sync-1.19.0.md`, "Review and fixes".

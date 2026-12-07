@@ -27,3 +27,22 @@ Counts are unique and refer to the endpoint diff, not the sum of per-commit stat
    - Radios and updates: exercise mixed MeshCore/Meshtastic RX duty cycle and CAD on all three radio families, ESP32 boot/OTA/USB reboot, and nRF52 BLE/power and GDFU target ID/reboot. Upgrade and roll back using a disposable state snapshot; verify identity, preferences, contacts, and pairing.
    Do not equate host/build success with hardware coverage.
 5. Push only the sync branch and open a PR against fork `dev` with exact check outcomes and outstanding bench work. Preserve merge ancestry; do not squash or rebase the sync. Do not publish a release or merge the PR during this task.
+
+## Review and fixes (2026-12-07)
+
+**Correction.** The first version of this sync replaced upstream's `AckEntry::contact_idx` with a peer key and recorded it as an upstream change. 1.19.0 still uses `contact_idx`. The replacement and its `reset_path` addition were reverted; the change is proposed upstream.
+
+| Finding | In the fork | Upstream PR |
+| --- | --- | --- |
+| A stored room post cut at 151 bytes can split a character, and 1.19 receivers drop it | Fixed, standalone and virtual room | [#124](https://github.com/liquidraver/ZephCore/pull/124) |
+| A held reply dropped with its client left the queued message to be confirmed by another app | Fixed | [#125](https://github.com/liquidraver/ZephCore/pull/125) |
+| A command from a second app moves a running contact dump to it | Open | [#126](https://github.com/liquidraver/ZephCore/pull/126) |
+| Read-only logins survive a change of `ro.password` until reboot | Open | [#127](https://github.com/liquidraver/ZephCore/pull/127) |
+| A pending ACK is tied to a contact slot that `removeContact()` can shift | Open (upstream behaviour kept) | [#128](https://github.com/liquidraver/ZephCore/pull/128) |
+| The web restore could leave the default admin password under the distinct-password rule | Fixed (fork only) | not applicable |
+
+A backup whose admin and guest passwords are equal restores the admin password and reports the guest one as refused, leaving it empty (on a repeater: open guest access). Set a different guest password afterwards.
+
+Checks after the fixes: host 517/517 and web 133/133 on macOS (no sanitizers), `sync_audit.py` clean; pristine builds of `t1000_e`, `thinknode_m1`, `rak4631` and `heltec_wifi_lora32_v3` companions and `rak4631` repeater and room server. The other builds recorded in `odd/tasks/zephcore-1.19.0.md` predate the fixes. RAK4631 companion against `e39074d5`: +2,096 B flash, +512 B RAM.
+
+**Hardware (T1000-E, USB only).** UF2 update to 1.19.0-ztc.1 kept identity, radio settings and channels. The board had been running the unmerged chunk-file contacts build (ADR 0032), which this firmware cannot read, so its contacts did not carry over: expected going back from that build, not a result about upgrades from 1.18.3-ztc.1. No on-air test was run.

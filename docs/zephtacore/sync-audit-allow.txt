@@ -5,12 +5,6 @@ line | custom_builder_web/js/node-backup.js | ...settingSteps(backup.settings, S
 line | custom_builder_web/js/node-backup.js | async function restore(backup, send, legacy = false) { | Thread the optional destination role through the public restore API.
 line | custom_builder_web/js/node-backup.js | for (const s of restoreSteps(backup, legacy)) { | Forward the destination role while keeping the existing restore loop.
 line | tests/web/node-backup.test.js | assert.deepEqual(secrets, ["get prv.key", "get password", "get guest.password", "mc.room.password"]); | The same assertion now also requires masking get ro.password on a repeater.
-line | zephcore/app/CompanionMesh.h | int mtContactIndex(const ContactInfo &contact); | The index helper is gone: pending Meshtastic ACKs are keyed by peer, not by contact slot.
-line | zephcore/app/CompanionMeshtastic.cpp | if (e.active && e.expected_ack == request_id && e.contact_idx >= 0 && | Same ACK condition, now resolved through the key captured when sending.
-line | zephcore/app/CompanionMeshtastic.cpp | m.getContactByIdx((uint32_t)e.contact_idx, ci) && m.mtNodeOf(ci, node) && | Look the peer up by its full key so a moved contact slot cannot match another node.
-line | zephcore/app/CompanionMeshtastic.cpp | addPendingAck(h.id, mtContactIndex(contact)); | Same pending ACK registered by peer reference.
-line | zephcore/app/CompanionMeshtastic.cpp | int CompanionMesh::mtContactIndex(const ContactInfo &contact) | Removed: no caller remains after the pending ACK keying change.
-line | zephcore/app/CompanionMeshtastic.cpp | if (getContactByIdx((uint32_t)i, ci) && ci.id.matches(contact.id)) { | Belonged to the removed index helper.
 line | docs/CLI_commands.md | An empty one is refused: a stored empty admin password matches no login, | The existing command entry now also describes the upstream distinct-password rule.
 line | docs/zephtacore/UPSTREAM_SYNC.md | Sync logs: [1.18.3](sync-1.18.3.md). | The list also links the 1.19.0 inventory; the old log remains.
 line | docs/zephtacore/UPSTREAM_SYNC.md | Firmware version `"1.18.3-ztc.1"` (ADR 0020) | The seam inventory now names 1.19.0-ztc.1.
@@ -21,20 +15,14 @@ line | zephcore/helpers/CommonCLI.cpp | StrHelper::strzcpy(_prefs->guest_passwor
 upline | docs/CLI_commands.md | An empty one is refused: a stored empty admin password matches no login, | Combined the upstream distinct-password rule with the fork's companion guard in the same entry.
 upline | docs/CLI_commands.md | *(upstream 1.19)* Read-only password: a login with it gets the read-only role | The same entry now also documents the fork's companion guard.
 upline | zephcore/CMakeLists.txt | set(ZEPHCORE_FIRMWARE_VERSION "1.19.0-zephcore") | The fork sets 1.19.0-ztc.1 and retains upstream's release notes.
-upline | zephcore/app/CompanionMesh.cpp | void CompanionMesh::addPendingAck(uint32_t expected, int contact_idx, const ContactInfo *direct_to, | Accept a peer and direct-send flag instead of keeping a mutable contact slot.
-upline | zephcore/app/CompanionMesh.cpp | e.contact_idx = contact_idx; | Copy the peer key so a pending ACK cannot be attributed to a different contact after compaction.
-upline | zephcore/app/CompanionMesh.cpp | if (direct_to != nullptr) { | Retain route fingerprinting only for direct sends, using the explicit direct-send flag.
-upline | zephcore/app/CompanionMesh.cpp | e.route_fp = routeFingerprint(direct_to->out_path, direct_to->out_path_len, MAX_PATH_SIZE); | Fingerprint the same route through the peer reference.
-upline | zephcore/app/CompanionMesh.cpp | int CompanionMesh::findAndRemoveAck(uint32_t ack, AckEntry *out) | Return a match flag and the pending entry, not a mutable contact slot.
-upline | zephcore/app/CompanionMesh.cpp | if (getContactByIdx(e.contact_idx, ci)) { | Attribute misses to the key captured when sending, not to the current slot occupant.
-upline | zephcore/app/CompanionMesh.cpp | _route_hold.missed(ci.id.pub_key, e.route_fp); | Use the captured peer key with the same route fingerprint.
-upline | zephcore/app/CompanionMesh.cpp | int contact_idx = findAndRemoveAck(ack_crc, &e); | The same ACK lookup returns a match flag; peer lookup uses the pending key.
-upline | zephcore/app/CompanionMesh.cpp | routeFingerprint(ci.out_path, ci.out_path_len, MAX_PATH_SIZE) == e.route_fp) { | Match the current route through the peer pointer resolved from its full key.
-upline | zephcore/app/CompanionMesh.cpp | _route_hold.delivered(ci.id.pub_key, e.route_fp, now); | Record the same delivery through the key-resolved contact pointer.
-upline | zephcore/app/CompanionMesh.cpp | addPendingAck(expected_ack, idx, | Pass the same destination by peer reference instead of mutable slot index.
-upline | zephcore/app/CompanionMesh.cpp | result == MSG_SEND_SENT_DIRECT ? contact : nullptr, | Pass the same direct-send predicate as a boolean; delayed ACK matching is key-based.
-upline | zephcore/app/CompanionMesh.h | void addPendingAck(uint32_t expected, int contact_idx, const ContactInfo *direct_to = nullptr, | Declaration follows the key-based pending ACK implementation.
-upline | zephcore/app/CompanionMesh.h | uint32_t wait_ms = 0); | The call site passes the wait explicitly to the new key-based signature.
-upline | zephcore/app/CompanionMesh.h | int findAndRemoveAck(uint32_t ack, AckEntry *out = nullptr); | Declaration follows the boolean match and output-entry implementation.
 upline | zephcore/helpers/CommonCLI.cpp | } else if (memcmp(config, "ro.password", 11) == 0) { | The read-only password setter checks the token boundary, retaining exact-name set and clear.
 upline | zephcore/helpers/CommonCLI.cpp | snprintf(reply, CLI_REPLY_SIZE, "> %s", _prefs->ro_password); | Keep the response but use the fork's role guard and reply capacity.
+line | custom_builder_web/js/node-backup.js | { ...plain("guest.password"), secret: true }, | Same setting, named GUEST_PASSWORD so the password pass can use it.
+line | tests/web/node-backup.test.js | assert.deepEqual(cmds.slice(-4), | The guest password is now written after the admin one.
+line | tests/web/node-backup.test.js | "set guest.password ••••", "mc.room.password ••••", "password ••••", "set prv.key ••••" | Same masking check in the new write order, with the clearing step.
+line | tests/web/node-backup.test.js | assert.deepEqual(refused[1], | The same refusal is looked up by command, not by position.
+line | zephcore/app/RepeaterRoom.cpp | strncpy(_room_posts[_room_next_post_idx].text, postData, MAX_POST_TEXT_LEN); | Replaced by a cut between UTF-8 characters.
+line | zephcore/app/RepeaterRoom.cpp | _room_posts[_room_next_post_idx].text[MAX_POST_TEXT_LEN] = '\0'; | The terminator now follows the cut length.
+upline | docs/ARCHITECTURE.md | - **Authentication**: Password-based login | Same paragraph, plus the UTF-8 cut of stored room posts (liquidraver/ZephCore#124).
+upline | docs/ARCHITECTURE.md | reading holds up nobody. Pushes go to every client, lossy. | Same sentence, extended with the dropped held reply (liquidraver/ZephCore#125).
+upline | zephcore/app/CompanionSerial.h | if (!listening(_held_for) | retry() now reports a reply dropped unsent (liquidraver/ZephCore#125).
