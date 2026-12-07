@@ -70,6 +70,8 @@
     set: (v) => [`set z.room.password ${v || "clear"}`]
   };
 
+  const GUEST_PASSWORD = { ...plain("guest.password"), secret: true };
+
   const READ_ONLY_PASSWORD = {
     ...plain("ro.password"),
     secret: true,
@@ -83,7 +85,7 @@
   const SETTINGS = [
     plain("name"),
     plain("owner.info"),
-    { ...plain("guest.password"), secret: true },
+    GUEST_PASSWORD,
     READ_ONLY_PASSWORD,
     plain("radio"),
     plain("tx"),
@@ -275,18 +277,27 @@
     }));
   }
 
-  function restoreSteps(backup, legacy = false, nodeRole = backup.role) {
-    const readOnly = backup.role === "repeater" && nodeRole === "repeater"
-      ? settingSteps(backup.settings, [READ_ONLY_PASSWORD], legacy) : [];
-    // Clear an explicitly disabled read-only password before the other auth writes;
-    // otherwise write it after them so it is checked against the restored values.
-    const clearReadOnly = backup.settings[READ_ONLY_PASSWORD.key] === "";
+  const PASSWORDS = [GUEST_PASSWORD, READ_ONLY_PASSWORD];
+
+  // The node refuses a password equal to another it holds: the shared ones are cleared first, then the
+  // admin one is set, then they are.
+  function passwordSteps(backup, legacy, nodeRole) {
+    const bothRepeaters = backup.role === "repeater" && nodeRole === "repeater";
+    const shared = PASSWORDS.filter((s) => backup.settings[s.key] !== undefined &&
+      (s !== READ_ONLY_PASSWORD || bothRepeaters));
+    const cleared = Object.fromEntries(shared.map((s) => [s.key, ""]));
     return [
-      ...(clearReadOnly ? readOnly : []),
-      ...settingSteps(backup.settings, SETTINGS.filter((s) => !s.last && s !== READ_ONLY_PASSWORD), legacy),
-      ...(backup.regions ? regionSteps(backup.regions) : []),
+      ...settingSteps(cleared, shared, legacy),
       ...(backup.password ? [secretStep("password", backup.password)] : []),
-      ...(clearReadOnly ? [] : readOnly),
+      ...settingSteps(backup.settings, shared.filter((s) => backup.settings[s.key] !== ""), legacy)
+    ];
+  }
+
+  function restoreSteps(backup, legacy = false, nodeRole = backup.role) {
+    return [
+      ...settingSteps(backup.settings, SETTINGS.filter((s) => !s.last && !PASSWORDS.includes(s)), legacy),
+      ...(backup.regions ? regionSteps(backup.regions) : []),
+      ...passwordSteps(backup, legacy, nodeRole),
       secretStep("set prv.key", backup.identity.prv),
       ...settingSteps(backup.settings, SETTINGS.filter((s) => s.last), legacy),
       step("reboot", false)
