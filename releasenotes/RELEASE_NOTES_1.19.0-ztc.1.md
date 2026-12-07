@@ -11,6 +11,8 @@ Based on **[ZephCore 1.19.0](RELEASE_NOTES_1.19.0-zephcore.md)** (`0076c921`).
 - **Validation:** Room requests are deduplicated; malformed UTF-8 messages and commands are dropped; the GPS guard reports out-of-range coordinates as `rej coord`. Repeater and room receive stats report malformed text with flag `0x100`.
 - **SX1262:** The adjacent-channel receiver fix previously enabled on some boards now defaults on for all SX1262 boards.
 
+- **More contacts (companion):** 510 instead of 350 on T1000-E, RAK4631, RAK3401 1 W, RAK WisMesh Tag, ProMicro SX1262, ProMicro LR2021, ThinkNode M3, ThinkNode M6, Ikoka Nano 30 dBm and Muziworks R1 Neo. On every companion, contacts are now kept in small files and a save rewrites only the ones that changed (ztc ADR 0032). The first boot moves the existing contacts over.
+
 ## Fixes on top of 1.19.0
 
 - **Rooms:** a long post is no longer cut in the middle of an accented letter or emoji, which made 1.19 companions drop it (standalone and virtual room).
@@ -18,6 +20,8 @@ Based on **[ZephCore 1.19.0](RELEASE_NOTES_1.19.0-zephcore.md)** (`0076c921`).
 - **Web node backup:** restoring always sets the admin password, also with the new rule that passwords must differ. If a backup has the same admin and guest password, the guest one is reported as refused and left empty: set a different one.
 
 ## Upgrading from 1.18.3-ztc.1
+
+> **Companions: going back to an older firmware loses the contacts.** They are learned again from adverts; identity, settings and channels are kept. The new contact files keep their flash space on the older firmware, so it has much less room, until this version or later runs again.
 
 Use the normal upgrade path rather than formatting the node. Back up node state before updating. This release adds an optional setting to `prefs.json` but does not change the legacy binary prefs layout. MeshCore and Meshtastic continue to share the radio through their existing protocol-specific paths.
 
