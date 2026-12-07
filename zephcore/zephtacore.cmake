@@ -49,6 +49,14 @@ if(CONFIG_ZEPHCORE_REPEATER_ROOM AND CONFIG_ZEPHCORE_ROLE_REPEATER)
   )
 endif()
 
+if(CONFIG_ZEPHCORE_REPEATER_BBS AND CONFIG_ZEPHCORE_ROLE_REPEATER)
+  target_sources(app PRIVATE
+    app/RepeaterBbs.cpp
+    helpers/bbs/BbsStore.cpp
+    helpers/bbs/BbsEngine.cpp
+  )
+endif()
+
 if(CONFIG_ZEPHTACORE_MESHTASTIC AND CONFIG_ZEPHCORE_ROLE_COMPANION)
   target_sources(app PRIVATE
     app/CompanionMeshtastic.cpp

@@ -58,7 +58,7 @@ Every upstream-owned file modified by ZephtaCore is listed here with its reason.
 | `AGENTS.md` | Fork addendum pointing to ADR 0031 & this runbook | `docs/adr/ztc/0031-*`, `docs/zephtacore/UPSTREAM_SYNC.md` |
 | `docs/adr/README.md` | 1-line link to `ztc/README.md` | `docs/adr/ztc/README.md` |
 | `zephcore/CMakeLists.txt` | `include(zephtacore.cmake)` | `zephcore/zephtacore.cmake` |
-| `zephcore/zephtacore.cmake` | Compiles CLI sidecar, `MtKeyFile`, `RescueCopy`, `PowerPolicy`, `helpers/meshtastic/*`, `MtRelayPort`, `RepeaterMeshtastic`, `RepeaterRoom` | Fork sidecar CMake |
+| `zephcore/zephtacore.cmake` | Compiles CLI sidecar, `MtKeyFile`, `RescueCopy`, `PowerPolicy`, `helpers/meshtastic/*`, `MtRelayPort`, `RepeaterMeshtastic`, `RepeaterRoom`, `RepeaterBbs` + `helpers/bbs/*` | Fork sidecar CMake |
 | `zephcore/Kconfig` | `rsource "Kconfig.zephtacore"` & `ZEPHCORE_MAX_UNSYNCED_POSTS` virtual room dep | `zephcore/Kconfig.zephtacore` |
 | `tests/CMakeLists.txt` | `include(CMakeLists.ztc.cmake)` | `tests/CMakeLists.ztc.cmake` |
 | `zephcore/patches/zephyr/0003-lora-sx126x-native.patch` | Per-direction sync words & TX preamble in `sx126x.{h,c}` | `LoRaRadio.{h,cpp}` |
@@ -73,17 +73,17 @@ Every upstream-owned file modified by ZephtaCore is listed here with its reason.
 | `zephcore/include/mesh/StaticPoolPacketManager.h` & `.cpp` | `rescheduleOutbound()` (`recontendForeign`) + `MESH-7` recycled slot clearing | `Dispatcher`, `ForeignTail.h` |
 | `zephcore/include/mesh/ContentionTracker.h` & `.cpp` | `computeForeignHash32()` + foreign branch in `computePacketHash32()` | `Mesh` |
 | `zephcore/include/mesh/Dispatcher.h` & `src/Dispatcher.cpp` | `sendForeign()`, `ForeignTail`, `onRecvForeign()`, `recontendForeign()`, `TxStall`, `3ec66041` wake guard, `ROLE-1`, `RADIO-4` | `TxStall.h`, `ForeignTail.h`, `Mesh` |
-| `zephcore/include/mesh/Mesh.h` & `src/Mesh.cpp` | `originFloodDelay()`, `relayForeign()`, `moveForeignWindow()`, secondary virtual identity hooks, `MESH-13` (`n < 63`) | `helpers/meshtastic/*`, `VirtualRoom.h` |
+| `zephcore/include/mesh/Mesh.h` & `src/Mesh.cpp` | `originFloodDelay()`, `relayForeign()`, `moveForeignWindow()`, secondary virtual identity hooks (by slot: virtual room, BBS), `MESH-13` (`n < 63`) | `helpers/meshtastic/*`, `VirtualRoom.h` |
 | `zephcore/helpers/RegionMap.cpp` & `BaseChatMesh.cpp` | `MESH-4` (`MAX_REGION_ENTRIES`) & `MESH-9` (`_pendingLoopback`) bounds fixes | Upstream PR candidate |
 | `zephcore/helpers/MeshTimeSync.h` | `shiftWallStamp()` | Repeater/companion time shift |
-| `zephcore/helpers/NodePrefs.h` & `PrefsJson.cpp` | `ping`, `fw`, `mtfw`, `vroom`, `mt`, wake-capped `auto_shutdown_mv`, NaN-safe `saneRadio()` | `PrefsJson_ztc.h`, `AutoShutdownCli.h`, `MtConfig.h` |
+| `zephcore/helpers/NodePrefs.h` & `PrefsJson.cpp` | `ping`, `fw`, `mtfw`, `vroom`, `bbs`, `mt`, wake-capped `auto_shutdown_mv`, NaN-safe `saneRadio()` | `PrefsJson_ztc.h`, `AutoShutdownCli.h`, `MtConfig.h` |
 | `zephcore/helpers/CommonCLI.{h,cpp}` | `bool savePrefs()`, `replyIfUnsaved()`, `zcmd` help/dispatch hook, `lat`/`lon`/companion validation, `cli_parse` time check | `CommonCLI_ztc.cpp`, `ZCommand.h`, `cli_parse.*`, `cli_reply.h` |
 | `zephcore/helpers/ClientACL.{h,cpp}` & `boot_prefs.h` | Configurable ACL filename (`/room_acl`), boot buzzer gate restore | `VirtualRoom.h`, `RepeaterRoom.cpp` |
 | `zephcore/helpers/compat/ZephyrFS.{h,cpp}` | Atomic `.tmp` + `fs_sync` + `fs_rename` commit in `"w"` mode | Upstream PR candidate |
-| `zephcore/adapters/datastore/{IdentityFile.cpp,ZephyrFsFormat.*,ZephyrDataStore.*}` & `RepeaterDataStore.*` | Unreadable identity guard, `format_keep_settings()`, `MtKeyFile`, `RescueCopy`, room identity | `MtKeyFile.*`, `RescueCopy.*`, `RescuePolicy.h` |
+| `zephcore/adapters/datastore/{IdentityFile.cpp,ZephyrFsFormat.*,ZephyrDataStore.*}` & `RepeaterDataStore.*` | Unreadable identity guard, `format_keep_settings()`, `MtKeyFile`, `RescueCopy`, room and BBS identities, `/bbs` volume in the format | `MtKeyFile.*`, `RescueCopy.*`, `RescuePolicy.h` |
 | `zephcore/helpers/oled_power.c` | `DT_HAS_COMPAT_STATUS_OKAY` + `I2C_DT_SPEC_GET` | Upstream PR candidate |
 | `zephcore/adapters/board/zephyr_poweroff.{c,h}` & `app/PowerPolicy.{h,cpp}` | `zephcore_power_off_low_battery()`, `ZEPHCORE_BATTERY_WAKE` LPCOMP prep, `msUntilNextCheck()`, `AutoShutdownCli` | `AutoShutdownCli.h` (ADR 0017) |
-| `zephcore/app/RepeaterMesh.{h,cpp}` & `RepeaterUplink.cpp` | Meshtastic repeater hooks, `mc.fw.*` firewall, `#pong` ping bot, virtual room secondary identity, `mc.neighbors`, `zc.stats`/`zc.tx.stalls`, rescue note, `uplink` reply cap | `MtRelayPort.{h,cpp}`, `RepeaterMeshtastic.cpp`, `RepeaterRoom.cpp`, `PingBot.h`, `McFirewall.h`, `RxStats.h`, `VirtualRoom.h` |
+| `zephcore/app/RepeaterMesh.{h,cpp}` & `RepeaterUplink.cpp` | Meshtastic repeater hooks, `mc.fw.*` firewall, `#pong` ping bot, virtual room and BBS secondary identities, `mc.neighbors`, `zc.stats`/`zc.tx.stalls`, rescue note, `uplink` reply cap | `MtRelayPort.{h,cpp}`, `RepeaterMeshtastic.cpp`, `RepeaterRoom.cpp`, `PingBot.h`, `McFirewall.h`, `RxStats.h`, `VirtualRoom.h` |
 | `zephcore/app/RoomServerMesh.{h,cpp}` | Read-only guest reply/ACK, `timeSyncTick()` post/sync cursor shift, `zc.stats`/`zc.tx.stalls`, rescue hooks | `ZInfo.h`, `TxStall.h`, `MeshTimeSync.h` |
 | `zephcore/src/server_main_common.cpp` | Server `PowerPolicy` tick/wake (`ZEPHCORE_BATTERY_WAKE`) and `RescueCopy` boot sync/format preservation/command follow | `PowerPolicy.{h,cpp}`, `RescueCopy.{h,cpp}` |
 | `zephcore/helpers/LoRaConfig.h` & `zephcore/Kconfig` | Meshtastic CR=6 default, byte-budget `ZEPHCORE_OFFLINE_QUEUE_BYTES` (ADR 0030), `DT_HAS_COMPAT` `ZEPHCORE_UI_JOYSTICK` | `zephcore/Kconfig` |

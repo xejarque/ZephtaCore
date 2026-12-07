@@ -28,6 +28,19 @@ Built on **ZephCore `1.18.3-zephcore`** (`c6e4958c`) and Zephyr `add26c03`.
 - **510 contacts:** going back to a firmware with fewer contacts keeps only the first ones it loads; the rest are lost at
   its next save.
 
+## New: BBS on the repeater (ztc ADR 0032)
+
+- A repeater on a board with a `/bbs` flash volume (today the Heltec WiFi LoRa 32 V4.3) can host a BBS: a second chat
+  contact, "<name> BBS", with boards, private mail, user list, node status, bulletins, wall and polls, in Spanish or
+  English. Any MeshCore app talks to it in plain text; clients can use the `@B1:` protocol. It is off until
+  `mc.bbs.enable on`; see `mc.bbs.*` in the CLI reference.
+- **Heltec V4.3: one flash over USB is needed.** The partition table changes (two 5.75 MB app slots, a 4.05 MB
+  `/bbs` volume at `0xB90000`); an OTA update cannot change it. `storage` and `/lfs` keep their place, so settings
+  and keys stay unless the chip is erased.
+- The BBS answers only users whose advert it has heard since it started: after a repeater reboot, a user may need to
+  send an advert before the BBS replies. A busy BBS leaves some messages unanswered (16, then one every 4 s).
+- A factory reset also erases `/bbs`.
+
 ## Sync Architecture (ADR 0031)
 
 - Rebuilt onto `1.18.3-zephcore` with a Thin-Seam & Sidecar layout (`zephcore/zephtacore.cmake`, `tests/CMakeLists.ztc.cmake`, `docs/adr/ztc/`, `docs/zephtacore/UPSTREAM_SYNC.md`) leaving upstream MeshCore-ported files and upstream unit test suites free of fork feature bloat.

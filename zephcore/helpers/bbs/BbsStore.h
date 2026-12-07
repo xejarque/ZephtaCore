@@ -1,0 +1,165 @@
+/*
+ * SPDX-License-Identifier: MIT
+ * BbsStore - persistent binary store for Repeater BBS over an abstract Backend.
+ *
+ * Host-tested, zero Zephyr dependencies, zero heap allocations.
+ */
+
+#pragma once
+
+#include "BbsTypes.h"
+
+namespace bbs {
+
+class Backend {
+public:
+	virtual ~Backend() = default;
+	virtual bool ensureDir(const char* rel_dir) = 0;
+	virtual bool exists(const char* rel_path) = 0;
+	virtual bool readFile(const char* rel_path, uint32_t offset, void* out, size_t len,
+			      size_t* actual_read = nullptr) = 0;
+	/* Replaces the whole file with head then body in one power-safe write. */
+	virtual bool replaceFile(const char* rel_path, const void* head, size_t head_len,
+				 const void* body, size_t body_len) = 0;
+	virtual bool writeFileAt(const char* rel_path, uint32_t offset, const void* data, size_t len) = 0;
+	virtual bool removeFile(const char* rel_path) = 0;
+	virtual uint32_t fileSize(const char* rel_path) = 0;
+	virtual void getUsage(uint32_t& used_bytes, uint32_t& total_bytes) = 0;
+};
+
+/* record_size is sizeof the record type that wrote the file; a file with another size is not loaded. */
+struct FileHeader {
+	uint32_t magic;
+	uint16_t version;
+	uint16_t record_size;
+	uint16_t count;
+	uint16_t reserved;
+	uint32_t next_id;
+};
+
+class BbsStore {
+public:
+	static constexpr uint32_t FILE_MAGIC = 0x5A424253;  // "ZBBS"
+	static constexpr uint16_t SCHEMA_VERSION = 2;
+
+	BbsStore();
+
+	/* False when the volume is not mounted (failedFile() null) or a file exists but
+	 * cannot be read back (failedFile() names it); nothing is written then. */
+	bool begin(Backend* backend, uint8_t default_lang);
+	const char* failedFile() const { return _failed_file; }
+	void seedDefaults(uint8_t default_lang);
+	/* Writes users.dat when a user was created or edited. */
+	void flushIfDirty();
+	/* Writes users.dat when anything changed, last_seen included. */
+	void flush();
+	bool usersDirty() const { return _users_dirty; }
+	bool usersTouched() const { return _users_touched; }
+
+	/* Users */
+	int findUserByPubKey(const uint8_t* pubkey) const;
+	int findUserByHandle(const char* handle) const;
+	int findUserByPrefix(const uint8_t* prefix, size_t prefix_len) const;
+	int findUserByHexPrefix(const char* hex) const;
+	const UserRecord* getUser(int idx) const;
+	UserRecord* getUserMut(int idx);
+	/* A known user only has last_seen touched (written by flush()); a new one marks users dirty. */
+	int upsertUser(const uint8_t* pubkey, const char* default_name, uint8_t default_lang,
+		       uint32_t now, bool* is_new = nullptr);
+	/* Fails for an invalid, taken or reserved ("SysOp") handle. */
+	bool setHandle(int idx, const char* handle);
+	bool setBio(int idx, const char* bio);
+	bool setLang(int idx, uint8_t lang);
+	bool setNotify(int idx, bool enabled);
+	bool setSysOp(int idx, bool sysop);
+	bool setBanned(const uint8_t* prefix, size_t prefix_len, bool banned);
+	void markUsersDirty() { _users_dirty = true; }
+	int countUsers() const;
+	int listUsersPage(int page, int per_page, int* out_indices, int& total_pages) const;
+
+	/* Boards & Posts */
+	int countBoards() const;
+	const BoardMeta* getBoard(int idx) const;
+	int findBoardIndex(uint8_t board_id) const;
+	int addBoard(const char* name);
+	uint32_t addPost(uint8_t board_id, const uint8_t* author_pub, const char* author_name,
+			 const char* text, uint32_t now, bool* ok = nullptr);
+	int listPostsPage(uint8_t board_id, int page, int per_page, BoardPost* out_posts,
+			  int& total_posts, int& total_pages);
+	bool getPost(uint8_t board_id, uint32_t seq, BoardPost& out);
+	bool deletePost(uint8_t board_id, uint32_t seq);
+	bool togglePin(uint8_t board_id, uint32_t seq, bool& pinned_out);
+
+	/* Private Mail */
+	/* 0 on failure, with the reason in *err when given. */
+	uint32_t sendMail(const uint8_t* from_pub, const char* from_name,
+			  const uint8_t* to_pub, const char* text, uint32_t now,
+			  MailError* err = nullptr);
+	uint16_t countUnreadMail(const uint8_t* to_pub);
+	int listInboxPage(const uint8_t* to_pub, int page, int per_page, MailRecord* out_mail,
+			  int& total_mail, int& total_pages);
+	bool readMail(const uint8_t* to_pub, uint32_t mail_id, MailRecord& out);
+	bool deleteMail(const uint8_t* to_pub, uint32_t mail_id);
+
+	/* Wall */
+	uint32_t addWall(const uint8_t* author_pub, const char* author_name,
+			 const char* text, uint32_t now);
+	int listWallPage(int page, int per_page, WallEntry* out_entries,
+			 int& total_entries, int& total_pages) const;
+
+	/* Polls */
+	uint32_t createPoll(const char* question, const char* const* options,
+			    uint8_t option_count, uint32_t now);
+	int pollCount() const;
+	/* The poll with the highest id, or null; points into the store. */
+	const PollRecord* latestPoll() const;
+	/* 0 voted, -1 no such poll or option, -2 closed or already voted, -3 voter list full. */
+	int votePoll(uint32_t poll_id, uint8_t option_1based, const uint8_t* voter_pub);
+
+	/* Bulletins */
+	bool setBulletin(const char* key, const char* title, const char* body, uint32_t now);
+	/* Bulletins are returned as pointers into the store, never copied. */
+	int bulletinCount() const;
+	const BulletinRecord* bulletinAt(int index) const;
+	const BulletinRecord* getBulletin(uint8_t id_or_1based) const;
+	const BulletinRecord* getBulletinByKey(const char* key) const;
+
+	/* Stats */
+	void getStats(BbsStats& out) const;
+
+private:
+	static bool isReservedHandle(const char* handle);
+
+	Backend* _backend;
+	const char* _failed_file;
+	char _failed_path[24];
+	bool _users_dirty;
+	bool _users_touched;
+	uint32_t _next_mail_id;
+	uint32_t _next_wall_id;
+	uint32_t _next_poll_id;
+
+	UserRecord _users[MAX_USERS];
+	BoardMeta _boards[MAX_BOARDS];
+	WallEntry _wall[MAX_WALL];
+	PollRecord _polls[MAX_POLLS];
+	BulletinRecord _bulletins[MAX_BULLETINS];
+
+	template <typename T>
+	bool loadOrCreate(const char* path, T* arr, int cap, uint32_t& next_id, bool create);
+	bool saveUsers();
+	bool saveBoards();
+	bool saveWall();
+	bool savePolls();
+	bool saveBulletins();
+
+	static void boardPath(uint8_t board_id, char* out, size_t cap);
+	/* Both create an absent file and never rewrite one that exists. */
+	bool readBoardHeader(uint8_t board_id, FileHeader& hdr);
+	bool ensureMailHeader(FileHeader& hdr);
+	static uint32_t pubkeyHash32(const uint8_t* pubkey);
+	static void sanitizeHandle(const char* in, char* out, size_t cap);
+	static void safeCopy(char* dst, size_t cap, const char* src);
+};
+
+}  // namespace bbs

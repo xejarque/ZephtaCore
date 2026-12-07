@@ -70,6 +70,62 @@ config ZEPHCORE_REPEATER_ROOM
 	  while retaining full repeater discovery, neighbors and routing.
 	  Controlled at runtime via "mc.room.enable on|off".
 
+config ZEPHCORE_REPEATER_BBS
+	bool "Enable native BBS inside Repeater"
+	depends on ZEPHCORE_ROLE_REPEATER
+	depends on $(dt_nodelabel_enabled,bbs)
+	default y
+	help
+	  Adds a secondary virtual chat identity (ADV_TYPE_CHAT) inside the
+	  Repeater role hosting a persistent bilingual BBS (boards, private
+	  mail, user directory, node status, bulletins, wall, polls) on the
+	  board's own /bbs LittleFS volume (devicetree node "bbs"); a board
+	  without one has no BBS. Off at runtime until "mc.bbs.enable on".
+
+if ZEPHCORE_REPEATER_BBS
+
+config ZEPHCORE_BBS_MAX_USERS
+	int "BBS: max persisted user records"
+	default 64
+	range 8 128
+
+config ZEPHCORE_BBS_MAX_BOARDS
+	int "BBS: max forum boards"
+	default 8
+	range 2 12
+
+config ZEPHCORE_BBS_MAX_POSTS_PER_BOARD
+	int "BBS: max posts per board"
+	default 64
+	range 8 128
+
+config ZEPHCORE_BBS_MAX_MAIL
+	int "BBS: max private mail records"
+	default 128
+	range 8 256
+
+config ZEPHCORE_BBS_MAX_WALL
+	int "BBS: max wall shoutbox entries"
+	default 32
+	range 8 64
+
+config ZEPHCORE_BBS_MAX_POLLS
+	int "BBS: max community polls"
+	default 8
+	range 2 16
+
+config ZEPHCORE_BBS_MAX_BULLETINS
+	int "BBS: max static bulletins"
+	default 8
+	range 2 16
+
+config ZEPHCORE_BBS_MAX_SESSIONS
+	int "BBS: max concurrent LRU sessions"
+	default 16
+	range 4 32
+
+endif # ZEPHCORE_REPEATER_BBS
+
 config ZEPHTACORE_RESCUE_COPY
 	def_bool y
 	depends on SETTINGS_NVS && (ZEPHCORE_ROLE_REPEATER || ZEPHCORE_ROLE_ROOM_SERVER)

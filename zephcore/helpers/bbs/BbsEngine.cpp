@@ -1,0 +1,1448 @@
+/*
+ * SPDX-License-Identifier: MIT
+ * BbsEngine - stateful dual-mode (TEXT + @B1:) BBS protocol & router.
+ */
+
+#include "BbsEngine.h"
+#include "BbsText.h"
+#include <ctype.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+namespace bbs {
+
+namespace {
+
+size_t clampCap(size_t cap)
+{
+	if (cap == 0) return 0;
+	return cap > (MAX_REPLY_BYTES + 1) ? (MAX_REPLY_BYTES + 1) : cap;
+}
+
+void finishReply(char* out, size_t cap, size_t len)
+{
+	if (!out || cap == 0) return;
+	size_t max_chars = cap - 1;
+	if (len > max_chars) len = max_chars;
+	size_t safe = zcmd::utf8Cut(out, len);
+	out[safe] = '\0';
+}
+
+const char* nextToken(const char* s, char* tok, size_t cap)
+{
+	while (*s == ' ') s++;
+	size_t w = 0;
+	while (*s && *s != ' ') {
+		if (w + 1 < cap) {
+			tok[w++] = *s;
+		}
+		s++;
+	}
+	if (cap > 0) tok[w] = '\0';
+	while (*s == ' ') s++;
+	return s;
+}
+
+/* Split colon-delimited field in @B1: frames without heap allocations. */
+const char* nextColonField(const char* s, char* field, size_t cap, bool* has_more = nullptr)
+{
+	if (!s) {
+		if (cap > 0) field[0] = '\0';
+		if (has_more) *has_more = false;
+		return "";
+	}
+	size_t w = 0;
+	while (*s && *s != ':') {
+		if (w + 1 < cap) {
+			field[w++] = *s;
+		}
+		s++;
+	}
+	if (cap > 0) field[w] = '\0';
+	if (*s == ':') {
+		if (has_more) *has_more = true;
+		return s + 1;
+	}
+	if (has_more) *has_more = false;
+	return s;
+}
+
+void formatB1Reply(char* reply, size_t cap, const char* status, const char* seq,
+		   int page, int total, const char* payload)
+{
+	size_t c = clampCap(cap);
+	if (c == 0) return;
+	int n = snprintf(reply, c, "@B1:%s:%s:%d/%d:%s",
+			 status, (seq && seq[0]) ? seq : "0", page, total,
+			 payload ? payload : "");
+	finishReply(reply, c, n < 0 ? 0 : (size_t)n);
+}
+
+}  // namespace
+
+BbsEngine::BbsEngine()
+	: _store(nullptr), _cfg(nullptr), _reply_tokens(GLOBAL_REPLY_BURST), _reply_refill_at(0),
+	  _global_fails(0), _global_fail_start(0)
+{
+	for (int i = 0; i < MAX_SESSIONS; i++) {
+		_sessions[i].clear();
+	}
+}
+
+void BbsEngine::begin(BbsStore* store, const Config* cfg)
+{
+	_store = store;
+	_cfg = cfg;
+	for (int i = 0; i < MAX_SESSIONS; i++) {
+		_sessions[i].clear();
+	}
+	_reply_tokens = GLOBAL_REPLY_BURST;
+	_reply_refill_at = 0;
+	_global_fails = 0;
+	_global_fail_start = 0;
+}
+
+bool BbsEngine::admitMessage(uint32_t now_secs)
+{
+	if (now_secs < _reply_refill_at) {
+		_reply_refill_at = now_secs;
+	}
+	const uint32_t refills = (now_secs - _reply_refill_at) / GLOBAL_REPLY_REFILL_SECS;
+	if (refills > 0) {
+		const uint32_t tokens = _reply_tokens + refills;
+		_reply_tokens = tokens > GLOBAL_REPLY_BURST ? GLOBAL_REPLY_BURST : (uint8_t)tokens;
+		_reply_refill_at = now_secs;
+	}
+	if (_reply_tokens == 0) {
+		return false;
+	}
+	_reply_tokens--;
+	return true;
+}
+
+BbsEngine::Pass BbsEngine::tryPassword(Session& s, const char* pw, uint32_t now_secs)
+{
+	if (now_secs < s.fail_window_start || (now_secs - s.fail_window_start) >= FAIL_WINDOW_SECS) {
+		s.fail_window_start = now_secs;
+		s.fail_count = 0;
+	}
+	if (now_secs < _global_fail_start || (now_secs - _global_fail_start) >= FAIL_WINDOW_SECS) {
+		_global_fail_start = now_secs;
+		_global_fails = 0;
+	}
+	if (s.fail_count >= FAIL_MAX_ATTEMPTS || _global_fails >= GLOBAL_FAIL_MAX) {
+		return Pass::Limited;
+	}
+	if (checkPassword(pw)) {
+		s.authed_private = 1;
+		s.fail_count = 0;
+		return Pass::Ok;
+	}
+	s.fail_count++;
+	_global_fails++;
+	return Pass::Bad;
+}
+
+const char* BbsEngine::skipSpaces(const char* s)
+{
+	while (s && (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n')) s++;
+	return s ? s : "";
+}
+
+bool BbsEngine::startsWithCi(const char* s, const char* prefix)
+{
+	if (!s || !prefix) return false;
+	while (*prefix) {
+		if (tolower((unsigned char)*s) != tolower((unsigned char)*prefix)) return false;
+		s++;
+		prefix++;
+	}
+	return true;
+}
+
+void BbsEngine::safeFormat(char* out, size_t cap, const char* text)
+{
+	size_t c = clampCap(cap);
+	if (c == 0) return;
+	int n = snprintf(out, c, "%s", text ? text : "");
+	finishReply(out, c, n < 0 ? 0 : (size_t)n);
+}
+
+uint16_t BbsEngine::activeSessionCount() const
+{
+	uint16_t n = 0;
+	for (int i = 0; i < MAX_SESSIONS; i++) {
+		if (_sessions[i].valid) n++;
+	}
+	return n;
+}
+
+Session* BbsEngine::getOrCreateSession(const uint8_t* pubkey, uint32_t now_secs)
+{
+	int free_slot = -1;
+	int lru_slot = 0;
+	uint32_t lru_ts = 0xFFFFFFFFu;
+	for (int i = 0; i < MAX_SESSIONS; i++) {
+		if (_sessions[i].valid) {
+			if (memcmp(_sessions[i].pubkey, pubkey, PUBKEY_LEN) == 0) {
+				_sessions[i].last_activity = now_secs;
+				return &_sessions[i];
+			}
+			if (_sessions[i].last_activity <= lru_ts) {
+				lru_ts = _sessions[i].last_activity;
+				lru_slot = i;
+			}
+		} else if (free_slot < 0) {
+			free_slot = i;
+		}
+	}
+	int slot = (free_slot >= 0) ? free_slot : lru_slot;
+	Session& s = _sessions[slot];
+	s.clear();
+	s.valid = 1;
+	memcpy(s.pubkey, pubkey, PUBKEY_LEN);
+	s.last_activity = now_secs;
+	s.req_window_start = now_secs;
+	return &s;
+}
+
+bool BbsEngine::checkRateLimit(Session& s, uint32_t now_secs)
+{
+	if (now_secs < s.req_window_start || (now_secs - s.req_window_start) >= RATE_WINDOW_SECS) {
+		s.req_window_start = now_secs;
+		s.req_count = 1;
+		return true;
+	}
+	if (s.req_count >= RATE_MAX_REQS) {
+		return false;
+	}
+	s.req_count++;
+	return true;
+}
+
+bool BbsEngine::checkPassword(const char* pw) const
+{
+	if (!_cfg || !_cfg->password[0] || !pw) return false;
+	size_t expected = strlen(_cfg->password);
+	size_t got = strlen(pw);
+	uint8_t diff = (uint8_t)(expected ^ got);
+	size_t n = expected < sizeof(_cfg->password) ? expected : sizeof(_cfg->password);
+	for (size_t i = 0; i < n; i++) {
+		uint8_t b = (i < got) ? (uint8_t)pw[i] : 0;
+		diff |= (uint8_t)((uint8_t)_cfg->password[i] ^ b);
+	}
+	return diff == 0;
+}
+
+bool BbsEngine::canWrite(const Session& s, const UserRecord& u, bool is_sysop) const
+{
+	if (u.isBanned()) return false;
+	if (is_sysop || s.authed_private) return true;
+	if (!_cfg) return true;
+	return _cfg->access == ACCESS_OPEN;
+}
+
+void BbsEngine::maybeQueueMailNotify(const UserRecord& sender, int recipient_idx, uint32_t now_secs,
+				     NotifyEvent& notify_out)
+{
+	UserRecord* rcpt = _store->getUserMut(recipient_idx);
+	if (!rcpt || !rcpt->notifyEnabled() || rcpt->isBanned()) return;
+	if (rcpt->last_notify != 0 && now_secs >= rcpt->last_notify &&
+	    (now_secs - rcpt->last_notify) < NOTIFY_COOLDOWN_SECS) {
+		return;
+	}
+	rcpt->last_notify = now_secs ? now_secs : 1;
+	_store->markUsersDirty();
+	notify_out.valid = true;
+	memcpy(notify_out.to_pub, rcpt->pubkey, PUBKEY_LEN);
+	if (rcpt->lang == LANG_EN) {
+		snprintf(notify_out.text, sizeof(notify_out.text),
+			 "[BBS] New mail from @%s. Send /mail", sender.handle);
+	} else {
+		snprintf(notify_out.text, sizeof(notify_out.text),
+			 "[BBS] Nuevo correo de @%s. Envia /mail", sender.handle);
+	}
+}
+
+void BbsEngine::handleMessage(const uint8_t* sender_pub, const char* sender_name_hint,
+			      uint32_t now_secs, const char* input, const NodeSnapshot& node,
+			      bool is_admin_override, char* reply_out, size_t reply_cap,
+			      NotifyEvent& notify_out)
+{
+	notify_out.clear();
+	size_t cap = clampCap(reply_cap);
+	if (!reply_out || cap == 0) return;
+	reply_out[0] = '\0';
+	if (!_store || !_cfg || !sender_pub) return;
+
+	int user_idx = _store->upsertUser(sender_pub, sender_name_hint, _cfg->default_lang, now_secs);
+	if (user_idx < 0) return;
+	UserRecord* u = _store->getUserMut(user_idx);
+	if (!u) return;
+
+	bool is_sysop = is_admin_override || u->isSysOp();
+	Session* s = getOrCreateSession(sender_pub, now_secs);
+	if (!s) return;
+
+	const char* trimmed = skipSpaces(input);
+	bool is_b1 = (strncmp(trimmed, "@B1:", 4) == 0);
+
+	if (u->isBanned()) {
+		if (is_b1) {
+			char seq[12] = "0";
+			const char* p = trimmed + 4;
+			char cmd[16];
+			p = nextColonField(p, cmd, sizeof(cmd));
+			nextColonField(p, seq, sizeof(seq));
+			formatB1Reply(reply_out, cap, "ERR", seq, 0, 0, "BANNED");
+		} else {
+			safeFormat(reply_out, cap, tr(u->lang, STR_BANNED));
+		}
+		return;
+	}
+
+	if (!is_sysop && !checkRateLimit(*s, now_secs)) {
+		if (is_b1) {
+			formatB1Reply(reply_out, cap, "ERR", "0", 0, 0, "RATE_LIMIT");
+		} else {
+			safeFormat(reply_out, cap, tr(u->lang, STR_RATE_LIMIT));
+		}
+		return;
+	}
+
+	if (is_b1) {
+		handleClientB1(*s, *u, user_idx, now_secs, trimmed, node, is_sysop,
+			       reply_out, cap, notify_out);
+	} else {
+		handleText(*s, *u, user_idx, now_secs, trimmed, node, is_sysop,
+			   reply_out, cap, notify_out);
+	}
+}
+
+/* ── TEXT Mode Renderers ────────────────────────────────────────────── */
+
+void BbsEngine::renderMainMenu(Session& s, const UserRecord& u, char* reply, size_t cap)
+{
+	s.menu_state = MENU_ROOT;
+	uint16_t unread = _store->countUnreadMail(u.pubkey);
+	char hdr[64];
+	snprintf(hdr, sizeof(hdr), tr(u.lang, STR_MENU_HDR), (unsigned)unread);
+
+	int n = 0;
+	if (_cfg->motd[0]) {
+		n = snprintf(reply, cap, "%s\n%s\n%s\n%s\n%s",
+			     hdr, _cfg->motd,
+			     tr(u.lang, STR_MENU_L1),
+			     tr(u.lang, STR_MENU_L2),
+			     tr(u.lang, STR_MENU_L3));
+		/* If MOTD makes the menu overflow 150B, fall back to compact header. */
+		if (n < 0 || (size_t)n >= cap) {
+			n = snprintf(reply, cap, "%s\n%s\n%s\n%s",
+				     hdr, tr(u.lang, STR_MENU_L1),
+				     tr(u.lang, STR_MENU_L2), tr(u.lang, STR_MENU_L3));
+		}
+	} else {
+		n = snprintf(reply, cap, "%s\n%s\n%s\n%s",
+			     hdr, tr(u.lang, STR_MENU_L1),
+			     tr(u.lang, STR_MENU_L2), tr(u.lang, STR_MENU_L3));
+	}
+	finishReply(reply, cap, n < 0 ? 0 : (size_t)n);
+}
+
+void BbsEngine::renderBoards(Session& s, const UserRecord& u, char* reply, size_t cap)
+{
+	s.menu_state = MENU_BOARDS;
+	int n = snprintf(reply, cap, "%s\n",
+			 u.lang == LANG_EN ? "Boards (/read N):" : "Tablones (/read N):");
+	size_t used = n < 0 ? 0 : (size_t)n;
+	int cnt = _store->countBoards();
+	if (cnt == 0) {
+		safeFormat(reply, cap, tr(u.lang, STR_EMPTY));
+		return;
+	}
+	for (int i = 0; i < MAX_BOARDS; i++) {
+		const BoardMeta* b = _store->getBoard(i);
+		if (!b) continue;
+		char line[32];
+		int l = snprintf(line, sizeof(line), "%u.%s(%u) ",
+				 (unsigned)b->id, b->name, (unsigned)b->post_count);
+		appendItem(reply, cap, used, line, l, sizeof(line));
+	}
+	finishReply(reply, cap, used);
+}
+
+void BbsEngine::renderBoardPosts(Session& s, const UserRecord& u, uint8_t board_id, uint16_t page,
+				 char* reply, size_t cap)
+{
+	int bidx = _store->findBoardIndex(board_id);
+	if (bidx < 0) {
+		safeFormat(reply, cap, tr(u.lang, STR_POST_ERR));
+		return;
+	}
+	const BoardMeta* b = _store->getBoard(bidx);
+	BoardPost posts[2];
+	int total_posts = 0;
+	int total_pages = 1;
+	int got = _store->listPostsPage(board_id, page, 2, posts, total_posts, total_pages);
+	if (page < 1) page = 1;
+	if (page > total_pages) page = (uint16_t)total_pages;
+
+	s.menu_state = MENU_BOARD_POSTS;
+	s.active_board = board_id;
+	s.page = page;
+
+	if (got == 0) {
+		int n = snprintf(reply, cap, "[%s] %s", b->name, tr(u.lang, STR_EMPTY));
+		finishReply(reply, cap, n < 0 ? 0 : (size_t)n);
+		return;
+	}
+
+	size_t used = 0;
+	int n = snprintf(reply, cap, "[%s %d/%d]\n", b->name, (int)page, total_pages);
+	used = n < 0 ? 0 : (size_t)n;
+
+	for (int i = 0; i < got; i++) {
+		char text[41];
+		copyText(posts[i].text, text, sizeof(text));
+		char line[80];
+		int l = snprintf(line, sizeof(line), "%s#%u @%s: %s\n",
+				 posts[i].pinned ? "*" : "",
+				 (unsigned)posts[i].seq,
+				 posts[i].author_name,
+				 text);
+		appendItem(reply, cap, used, line, l, sizeof(line));
+	}
+	finishReply(reply, cap, used);
+}
+
+void BbsEngine::renderInbox(Session& s, const UserRecord& u, uint16_t page, char* reply, size_t cap)
+{
+	MailRecord mail[2];
+	int total_mail = 0;
+	int total_pages = 1;
+	int got = _store->listInboxPage(u.pubkey, page, 2, mail, total_mail, total_pages);
+	if (page < 1) page = 1;
+	if (page > total_pages) page = (uint16_t)total_pages;
+	s.menu_state = MENU_MAIL;
+	s.page = page;
+
+	if (got == 0) {
+		safeFormat(reply, cap, tr(u.lang, STR_EMPTY));
+		return;
+	}
+
+	int n = snprintf(reply, cap, "Mail %d/%d (/mread #):\n", (int)page, total_pages);
+	size_t used = n < 0 ? 0 : (size_t)n;
+	for (int i = 0; i < got; i++) {
+		char text[37];
+		copyText(mail[i].text, text, sizeof(text));
+		char line[76];
+		int l = snprintf(line, sizeof(line), "#%u%s @%s: %s\n",
+				 (unsigned)mail[i].id,
+				 mail[i].unread ? "*" : "",
+				 mail[i].from_name,
+				 text);
+		appendItem(reply, cap, used, line, l, sizeof(line));
+	}
+	finishReply(reply, cap, used);
+}
+
+void BbsEngine::renderNode(const UserRecord& u, const NodeSnapshot& node, char* reply, size_t cap)
+{
+	int snr_t = zcmd::snrTenths(node.caller_snr_x4);
+	int snr_whole = snr_t / 10;
+	int snr_frac = snr_t < 0 ? (-snr_t % 10) : (snr_t % 10);
+
+	char env[48] = "";
+	if (node.has_env_temp) {
+		int t = node.env_temp_x10;
+		snprintf(env, sizeof(env), " T:%d.%dC", t / 10, t < 0 ? (-t % 10) : (t % 10));
+	} else if (node.has_mcu_temp) {
+		int t = node.mcu_temp_x10;
+		snprintf(env, sizeof(env), " MCU:%d.%dC", t / 10, t < 0 ? (-t % 10) : (t % 10));
+	}
+
+	char gps_buf[32] = "";
+	if (node.has_gps) {
+		snprintf(gps_buf, sizeof(gps_buf), " GPS:%.2f,%.2f", node.lat, node.lon);
+	}
+
+	int n = snprintf(reply, cap,
+			 "%s\nBat:%umV%s%s\nNb:%u Up:%us\n%s:%s%d.%ddB %ddBm h:%u",
+			 node.node_name[0] ? node.node_name : "Repeater",
+			 (unsigned)node.batt_mv, env, gps_buf,
+			 (unsigned)node.neighbors_count, (unsigned)node.uptime_secs,
+			 u.lang == LANG_EN ? "Link" : "Senal",
+			 (snr_t < 0 && snr_whole == 0) ? "-" : "",
+			 snr_whole, snr_frac, (int)node.caller_rssi, (unsigned)node.caller_hops);
+	finishReply(reply, cap, n < 0 ? 0 : (size_t)n);
+}
+
+void BbsEngine::renderWall(Session& s, const UserRecord& u, uint16_t page, char* reply, size_t cap)
+{
+	WallEntry entries[2];
+	int total = 0;
+	int total_pages = 1;
+	int got = _store->listWallPage(page, 2, entries, total, total_pages);
+	if (page < 1) page = 1;
+	if (page > total_pages) page = (uint16_t)total_pages;
+	s.menu_state = MENU_WALL;
+	s.page = page;
+
+	if (got == 0) {
+		int n = snprintf(reply, cap, "%s (/wall <txt>, /polls)", tr(u.lang, STR_EMPTY));
+		finishReply(reply, cap, n < 0 ? 0 : (size_t)n);
+		return;
+	}
+	int n = snprintf(reply, cap, "Wall %d/%d (/wall txt, /polls):\n", (int)page, total_pages);
+	size_t used = n < 0 ? 0 : (size_t)n;
+	for (int i = 0; i < got; i++) {
+		char text[41];
+		copyText(entries[i].text, text, sizeof(text));
+		char line[64];
+		int l = snprintf(line, sizeof(line), "@%s: %s\n", entries[i].author_name, text);
+		appendItem(reply, cap, used, line, l, sizeof(line));
+	}
+	finishReply(reply, cap, used);
+}
+
+void BbsEngine::renderPolls(Session& s, const UserRecord& u, char* reply, size_t cap)
+{
+	s.menu_state = MENU_POLLS;
+	const PollRecord* latest = _store->latestPoll();
+	if (!latest) {
+		safeFormat(reply, cap, tr(u.lang, STR_EMPTY));
+		return;
+	}
+	/* Show latest poll concisely in 1 packet. */
+	const PollRecord& p = *latest;
+	char question[57];
+	copyText(p.question, question, sizeof(question));
+	int n = snprintf(reply, cap, "Poll #%u: %s\n", (unsigned)p.id, question);
+	size_t used = n < 0 ? 0 : (size_t)n;
+	for (uint8_t i = 0; i < p.option_count; i++) {
+		char opt[36];
+		int l = snprintf(opt, sizeof(opt), "%u)%s(%u) ",
+				 (unsigned)(i + 1), p.options[i].label, (unsigned)p.options[i].votes);
+		appendItem(reply, cap, used, opt, l, sizeof(opt));
+	}
+	finishReply(reply, cap, used);
+}
+
+void BbsEngine::renderBulletins(Session& s, const UserRecord& u, char* reply, size_t cap)
+{
+	s.menu_state = MENU_INFO;
+	const int cnt = _store->bulletinCount();
+	if (cnt == 0) {
+		safeFormat(reply, cap, tr(u.lang, STR_EMPTY));
+		return;
+	}
+	int n = snprintf(reply, cap, "%s\n",
+			 u.lang == LANG_EN ? "Info (/info #):" : "Info (/info #):");
+	size_t used = n < 0 ? 0 : (size_t)n;
+	for (int i = 0; i < cnt; i++) {
+		char line[36];
+		const BulletinRecord* b = _store->bulletinAt(i);
+		int l = snprintf(line, sizeof(line), "%u.%s ", (unsigned)b->id, b->title);
+		appendItem(reply, cap, used, line, l, sizeof(line));
+	}
+	finishReply(reply, cap, used);
+}
+
+void BbsEngine::renderWho(Session& s, const UserRecord& u, uint16_t page, char* reply, size_t cap)
+{
+	int idxs[4];
+	int total_pages = 1;
+	int got = _store->listUsersPage(page, 4, idxs, total_pages);
+	if (page < 1) page = 1;
+	if (page > total_pages) page = (uint16_t)total_pages;
+	s.menu_state = MENU_WHO;
+	s.page = page;
+
+	if (got == 0) {
+		safeFormat(reply, cap, tr(u.lang, STR_EMPTY));
+		return;
+	}
+	int n = snprintf(reply, cap, "Who %d/%d (%d tot):\n",
+			 (int)page, total_pages, _store->countUsers());
+	size_t used = n < 0 ? 0 : (size_t)n;
+	for (int i = 0; i < got; i++) {
+		const UserRecord* rec = _store->getUser(idxs[i]);
+		if (!rec) continue;
+		char line[40];
+		int l = snprintf(line, sizeof(line), "@%s%s ",
+				 rec->handle, rec->isSysOp() ? "*" : "");
+		appendItem(reply, cap, used, line, l, sizeof(line));
+	}
+	finishReply(reply, cap, used);
+}
+
+/* ── SysOp DM Commands ──────────────────────────────────────────────── */
+
+bool BbsEngine::handleSysOpText(UserRecord& u, uint32_t now_secs, const char* args,
+				char* reply, size_t cap)
+{
+	char sub[16];
+	const char* rest = nextToken(args, sub, sizeof(sub));
+
+	if (strcmp(sub, "ban") == 0 || strcmp(sub, "unban") == 0) {
+		char target[32];
+		nextToken(rest, target, sizeof(target));
+		int tidx = _store->findUserByHandle(target);
+		if (tidx < 0) tidx = _store->findUserByHexPrefix(target);
+		if (tidx < 0) {
+			safeFormat(reply, cap, tr(u.lang, STR_USER_NOT_FOUND));
+			return true;
+		}
+		const UserRecord* tu = _store->getUser(tidx);
+		_store->setBanned(tu->pubkey, PUBKEY_LEN, strcmp(sub, "ban") == 0);
+		safeFormat(reply, cap, tr(u.lang, STR_SYSOP_OK));
+		return true;
+	}
+	if (strcmp(sub, "del") == 0 || strcmp(sub, "pin") == 0) {
+		char btok[12], stok[12];
+		const char* r2 = nextToken(rest, btok, sizeof(btok));
+		nextToken(r2, stok, sizeof(stok));
+		uint8_t bid = 0;
+		uint32_t seq = 0;
+		if (!parseId8(btok, bid) || !parseU32(stok, seq)) {
+			safeFormat(reply, cap, tr(u.lang, STR_BAD_CMD));
+			return true;
+		}
+		if (strcmp(sub, "del") == 0) {
+			safeFormat(reply, cap,
+				   _store->deletePost(bid, seq) ? tr(u.lang, STR_SYSOP_OK)
+									 : tr(u.lang, STR_POST_ERR));
+		} else {
+			bool pinned = false;
+			if (_store->togglePin(bid, seq, pinned)) {
+				int n = snprintf(reply, cap, "Pin #%u: %s", (unsigned)seq, pinned ? "ON" : "OFF");
+				finishReply(reply, cap, n < 0 ? 0 : (size_t)n);
+			} else {
+				safeFormat(reply, cap, tr(u.lang, STR_POST_ERR));
+			}
+		}
+		return true;
+	}
+	if (strcmp(sub, "board") == 0) {
+		int id = _store->addBoard(skipSpaces(rest));
+		if (id > 0) {
+			int n = snprintf(reply, cap, "Board #%d OK", id);
+			finishReply(reply, cap, n < 0 ? 0 : (size_t)n);
+		} else {
+			safeFormat(reply, cap, tr(u.lang, STR_POST_ERR));
+		}
+		return true;
+	}
+	if (strcmp(sub, "poll") == 0) {
+		/* Format: question|opt1|opt2[|opt3|opt4] */
+		char buf[140];
+		snprintf(buf, sizeof(buf), "%s", skipSpaces(rest));
+		char* parts[1 + POLL_MAX_OPTIONS] = {};
+		int count = 0;
+		char* cur = buf;
+		while (cur && count < (1 + POLL_MAX_OPTIONS)) {
+			parts[count++] = cur;
+			char* bar = strchr(cur, '|');
+			if (!bar) break;
+			*bar = '\0';
+			cur = bar + 1;
+		}
+		if (count < 3) {
+			safeFormat(reply, cap, tr(u.lang, STR_POLL_ERR));
+			return true;
+		}
+		const char* opts[POLL_MAX_OPTIONS];
+		for (int i = 1; i < count; i++) opts[i - 1] = parts[i];
+		uint32_t pid = _store->createPoll(parts[0], opts, (uint8_t)(count - 1), now_secs);
+		if (pid > 0) {
+			int n = snprintf(reply, cap, "Poll #%u OK", (unsigned)pid);
+			finishReply(reply, cap, n < 0 ? 0 : (size_t)n);
+		} else {
+			safeFormat(reply, cap, tr(u.lang, STR_POLL_ERR));
+		}
+		return true;
+	}
+	if (strcmp(sub, "bul") == 0) {
+		/* Format: key|title|body */
+		char buf[140];
+		snprintf(buf, sizeof(buf), "%s", skipSpaces(rest));
+		char* k = buf;
+		char* t = strchr(k, '|');
+		if (!t) { safeFormat(reply, cap, tr(u.lang, STR_BAD_CMD)); return true; }
+		*t++ = '\0';
+		char* b = strchr(t, '|');
+		if (!b) { safeFormat(reply, cap, tr(u.lang, STR_BAD_CMD)); return true; }
+		*b++ = '\0';
+		safeFormat(reply, cap,
+			   _store->setBulletin(k, t, b, now_secs) ? tr(u.lang, STR_SYSOP_OK)
+								  : tr(u.lang, STR_BAD_CMD));
+		return true;
+	}
+	safeFormat(reply, cap, tr(u.lang, STR_BAD_CMD));
+	return true;
+}
+
+/* ── TEXT Mode Command Router ───────────────────────────────────────── */
+
+void BbsEngine::handleText(Session& s, UserRecord& u, int user_idx, uint32_t now_secs,
+			   const char* input, const NodeSnapshot& node, bool is_sysop,
+			   char* reply, size_t cap, NotifyEvent& notify_out)
+{
+	s.mode = MODE_TEXT;
+
+	/* /pass <pw> is allowed even when private-locked. */
+	if (startsWithCi(input, "/pass ")) {
+		switch (tryPassword(s, skipSpaces(input + 6), now_secs)) {
+		case Pass::Ok:
+			safeFormat(reply, cap, tr(u.lang, STR_PASS_OK));
+			break;
+		case Pass::Bad:
+			safeFormat(reply, cap, tr(u.lang, STR_PASS_BAD));
+			break;
+		default:
+			safeFormat(reply, cap, tr(u.lang, STR_RATE_LIMIT));
+			break;
+		}
+		return;
+	}
+
+	if (_cfg->access == ACCESS_PRIVATE && !s.authed_private && !is_sysop) {
+		safeFormat(reply, cap, tr(u.lang, STR_PRIVATE_LOCK));
+		return;
+	}
+
+	/* Empty or explicit main menu */
+	if (!input[0] || strcmp(input, "/menu") == 0 || strcmp(input, "menu") == 0 ||
+	    strcmp(input, "m") == 0 || strcmp(input, "M") == 0 ||
+	    strcmp(input, "b") == 0 || strcmp(input, "B") == 0) {
+		renderMainMenu(s, u, reply, cap);
+		return;
+	}
+
+	if (strcmp(input, "?") == 0 || strcmp(input, "help") == 0 ||
+	    strcmp(input, "/help") == 0 || strcmp(input, "h") == 0) {
+		int n = snprintf(reply, cap, "%s\n%s", tr(u.lang, STR_HELP_1), tr(u.lang, STR_HELP_2));
+		finishReply(reply, cap, n < 0 ? 0 : (size_t)n);
+		return;
+	}
+
+	/* Paging inside current menu */
+	if (strcmp(input, "n") == 0 || strcmp(input, "N") == 0 ||
+	    strcmp(input, "p") == 0 || strcmp(input, "P") == 0) {
+		bool next = (input[0] == 'n' || input[0] == 'N');
+		uint16_t pg = next ? (uint16_t)(s.page + 1) : (s.page > 1 ? (uint16_t)(s.page - 1) : 1);
+		switch (s.menu_state) {
+		case MENU_BOARD_POSTS:
+			renderBoardPosts(s, u, s.active_board, pg, reply, cap);
+			return;
+		case MENU_MAIL:
+			renderInbox(s, u, pg, reply, cap);
+			return;
+		case MENU_WALL:
+			renderWall(s, u, pg, reply, cap);
+			return;
+		case MENU_WHO:
+			renderWho(s, u, pg, reply, cap);
+			return;
+		default:
+			renderMainMenu(s, u, reply, cap);
+			return;
+		}
+	}
+
+	/* Numeric choice inside root or board list */
+	uint32_t num = 0;
+	if (parseU32(input, num)) {
+		uint8_t id8 = 0;
+		const bool is_id = toId8(num, id8);
+		if (s.menu_state == MENU_BOARDS) {
+			if (is_id) {
+				renderBoardPosts(s, u, id8, 1, reply, cap);
+			} else {
+				safeFormat(reply, cap, tr(u.lang, STR_BAD_CMD));
+			}
+			return;
+		}
+		if (s.menu_state == MENU_INFO) {
+			const BulletinRecord* bul = is_id ? _store->getBulletin(id8) : nullptr;
+			if (bul) {
+				int n = snprintf(reply, cap, "[%s] %s", bul->title, bul->body);
+				finishReply(reply, cap, n < 0 ? 0 : (size_t)n);
+			} else {
+				safeFormat(reply, cap, tr(u.lang, STR_EMPTY));
+			}
+			return;
+		}
+		switch (num) {
+		case 1: renderBoards(s, u, reply, cap); return;
+		case 2: renderInbox(s, u, 1, reply, cap); return;
+		case 3: renderNode(u, node, reply, cap); return;
+		case 4: renderWall(s, u, 1, reply, cap); return;
+		case 5: safeFormat(reply, cap, tr(u.lang, STR_GAMES_MSG)); return;
+		case 6: renderBulletins(s, u, reply, cap); return;
+		case 7: safeFormat(reply, cap, tr(u.lang, STR_FEEDS_MSG)); return;
+		case 0: renderWho(s, u, 1, reply, cap); return;
+		default: break;
+		}
+	}
+
+	if (startsWithCi(input, "/boards")) {
+		renderBoards(s, u, reply, cap);
+		return;
+	}
+	if (startsWithCi(input, "/readpost ") || startsWithCi(input, "/r ")) {
+		const char* args = strchr(input, ' ');
+		char btok[12], stok[12];
+		const char* r2 = nextToken(args ? args + 1 : "", btok, sizeof(btok));
+		nextToken(r2, stok, sizeof(stok));
+		uint8_t bid = 0;
+		uint32_t seq = 0;
+		if (!parseId8(btok, bid) || !parseU32(stok, seq)) {
+			safeFormat(reply, cap, tr(u.lang, STR_BAD_CMD));
+			return;
+		}
+		BoardPost p;
+		if (_store->getPost(bid, seq, p)) {
+			int n = snprintf(reply, cap, "#%u @%s: %s", (unsigned)p.seq, p.author_name, p.text);
+			finishReply(reply, cap, n < 0 ? 0 : (size_t)n);
+		} else {
+			safeFormat(reply, cap, tr(u.lang, STR_POST_ERR));
+		}
+		return;
+	}
+	if (startsWithCi(input, "/read")) {
+		const char* args = skipSpaces(input + 5);
+		char btok[12], ptok[12];
+		const char* r2 = nextToken(args, btok, sizeof(btok));
+		nextToken(r2, ptok, sizeof(ptok));
+		uint8_t bid = 1;
+		uint32_t pg = 1;
+		if (btok[0] && !parseId8(btok, bid)) {
+			safeFormat(reply, cap, tr(u.lang, STR_BAD_CMD));
+			return;
+		}
+		if (ptok[0]) parseU32(ptok, pg);
+		renderBoardPosts(s, u, bid, (uint16_t)pg, reply, cap);
+		return;
+	}
+	if (startsWithCi(input, "/post ")) {
+		if (!canWrite(s, u, is_sysop)) {
+			safeFormat(reply, cap, tr(u.lang, STR_READ_ONLY));
+			return;
+		}
+		char btok[12];
+		const char* text = nextToken(input + 6, btok, sizeof(btok));
+		uint8_t bid = 0;
+		if (!parseId8(btok, bid) || !text[0]) {
+			safeFormat(reply, cap, tr(u.lang, STR_POST_ERR));
+			return;
+		}
+		bool ok = false;
+		uint32_t seq = _store->addPost(bid, u.pubkey, u.handle, text, now_secs, &ok);
+		if (ok) {
+			int n = snprintf(reply, cap, tr(u.lang, STR_POST_OK), (unsigned)seq);
+			finishReply(reply, cap, n < 0 ? 0 : (size_t)n);
+		} else {
+			safeFormat(reply, cap, tr(u.lang, STR_POST_ERR));
+		}
+		return;
+	}
+	if (startsWithCi(input, "/mail")) {
+		const char* args = skipSpaces(input + 5);
+		uint32_t pg = 1;
+		if (args[0]) parseU32(args, pg);
+		renderInbox(s, u, (uint16_t)pg, reply, cap);
+		return;
+	}
+	if (startsWithCi(input, "/mread ")) {
+		uint32_t id = 0;
+		if (!parseU32(skipSpaces(input + 7), id)) {
+			safeFormat(reply, cap, tr(u.lang, STR_MAIL_NOT_FOUND));
+			return;
+		}
+		MailRecord m;
+		if (_store->readMail(u.pubkey, id, m)) {
+			int n = snprintf(reply, cap, "#%u @%s: %s", (unsigned)m.id, m.from_name, m.text);
+			finishReply(reply, cap, n < 0 ? 0 : (size_t)n);
+		} else {
+			safeFormat(reply, cap, tr(u.lang, STR_MAIL_NOT_FOUND));
+		}
+		return;
+	}
+	if (startsWithCi(input, "/delmail ")) {
+		uint32_t id = 0;
+		if (!parseU32(skipSpaces(input + 9), id) || !_store->deleteMail(u.pubkey, id)) {
+			safeFormat(reply, cap, tr(u.lang, STR_MAIL_NOT_FOUND));
+			return;
+		}
+		int n = snprintf(reply, cap, tr(u.lang, STR_MAIL_DEL_OK), (unsigned)id);
+		finishReply(reply, cap, n < 0 ? 0 : (size_t)n);
+		return;
+	}
+	if (startsWithCi(input, "/send ")) {
+		if (!canWrite(s, u, is_sysop)) {
+			safeFormat(reply, cap, tr(u.lang, STR_READ_ONLY));
+			return;
+		}
+		char target[32];
+		const char* body = nextToken(input + 6, target, sizeof(target));
+		if (!target[0] || !body[0]) {
+			safeFormat(reply, cap, tr(u.lang, STR_BAD_CMD));
+			return;
+		}
+		int ridx = _store->findUserByHandle(target);
+		if (ridx < 0) ridx = _store->findUserByHexPrefix(target);
+		const UserRecord* rcpt = _store->getUser(ridx);
+		if (!rcpt) {
+			safeFormat(reply, cap, tr(u.lang, STR_USER_NOT_FOUND));
+			return;
+		}
+		MailError err;
+		uint32_t id = _store->sendMail(u.pubkey, u.handle, rcpt->pubkey, body, now_secs, &err);
+		if (id == 0) {
+			safeFormat(reply, cap, tr(u.lang, err == MailError::Quota ? STR_MAIL_QUOTA :
+					       err == MailError::Full ? STR_MAIL_FULL : STR_POST_ERR));
+			return;
+		}
+		maybeQueueMailNotify(u, ridx, now_secs, notify_out);
+		int n = snprintf(reply, cap, tr(u.lang, STR_MAIL_SENT), rcpt->handle);
+		finishReply(reply, cap, n < 0 ? 0 : (size_t)n);
+		return;
+	}
+	if (startsWithCi(input, "/node")) {
+		renderNode(u, node, reply, cap);
+		return;
+	}
+	if (startsWithCi(input, "/wall")) {
+		const char* txt = skipSpaces(input + 5);
+		if (!txt[0]) {
+			renderWall(s, u, 1, reply, cap);
+			return;
+		}
+		if (!canWrite(s, u, is_sysop)) {
+			safeFormat(reply, cap, tr(u.lang, STR_READ_ONLY));
+			return;
+		}
+		_store->addWall(u.pubkey, u.handle, txt, now_secs);
+		safeFormat(reply, cap, tr(u.lang, STR_WALL_OK));
+		return;
+	}
+	if (startsWithCi(input, "/polls")) {
+		renderPolls(s, u, reply, cap);
+		return;
+	}
+	if (startsWithCi(input, "/vote ")) {
+		if (!canWrite(s, u, is_sysop)) {
+			safeFormat(reply, cap, tr(u.lang, STR_READ_ONLY));
+			return;
+		}
+		char ptok[12], otok[12];
+		const char* r2 = nextToken(input + 6, ptok, sizeof(ptok));
+		nextToken(r2, otok, sizeof(otok));
+		uint32_t pid = 0, opt = 0;
+		if (!parseU32(ptok, pid) || !parseU32(otok, opt) || opt > 255) {
+			safeFormat(reply, cap, tr(u.lang, STR_POLL_ERR));
+			return;
+		}
+		int rc = _store->votePoll(pid, (uint8_t)opt, u.pubkey);
+		if (rc == 0) safeFormat(reply, cap, tr(u.lang, STR_POLL_VOTED));
+		else if (rc == -2) safeFormat(reply, cap, tr(u.lang, STR_POLL_DUP));
+		else if (rc == -3) safeFormat(reply, cap, tr(u.lang, STR_POLL_FULL));
+		else safeFormat(reply, cap, tr(u.lang, STR_POLL_ERR));
+		return;
+	}
+	if (startsWithCi(input, "/info")) {
+		const char* arg = skipSpaces(input + 5);
+		if (!arg[0]) {
+			renderBulletins(s, u, reply, cap);
+			return;
+		}
+		uint32_t num = 0;
+		uint8_t bid = 0;
+		const BulletinRecord* bul = !parseU32(arg, num)  ? _store->getBulletinByKey(arg)
+					    : toId8(num, bid)    ? _store->getBulletin(bid)
+								 : nullptr;
+		if (bul) {
+			int n = snprintf(reply, cap, "[%s] %s", bul->title, bul->body);
+			finishReply(reply, cap, n < 0 ? 0 : (size_t)n);
+		} else {
+			safeFormat(reply, cap, tr(u.lang, STR_EMPTY));
+		}
+		return;
+	}
+	if (startsWithCi(input, "/who")) {
+		uint32_t pg = 1;
+		const char* arg = skipSpaces(input + 4);
+		if (arg[0]) parseU32(arg, pg);
+		renderWho(s, u, (uint16_t)pg, reply, cap);
+		return;
+	}
+	if (startsWithCi(input, "/nick ")) {
+		char nick[HANDLE_MAX + 4];
+		nextToken(input + 6, nick, sizeof(nick));
+		if (_store->setHandle(user_idx, nick)) {
+			int n = snprintf(reply, cap, tr(u.lang, STR_NICK_OK), _store->getUser(user_idx)->handle);
+			finishReply(reply, cap, n < 0 ? 0 : (size_t)n);
+		} else {
+			safeFormat(reply, cap, tr(u.lang, STR_NICK_BAD));
+		}
+		return;
+	}
+	if (startsWithCi(input, "/bio ")) {
+		_store->setBio(user_idx, skipSpaces(input + 5));
+		safeFormat(reply, cap, tr(u.lang, STR_BIO_OK));
+		return;
+	}
+	if (startsWithCi(input, "/lang ")) {
+		uint8_t lang = LANG_ES;
+		if (!parseLang(skipSpaces(input + 6), lang)) {
+			safeFormat(reply, cap, tr(u.lang, STR_BAD_CMD));
+			return;
+		}
+		_store->setLang(user_idx, lang);
+		safeFormat(reply, cap, tr(lang, STR_LANG_OK));
+		return;
+	}
+	if (startsWithCi(input, "/notify ")) {
+		uint8_t on = 0;
+		if (!zcmd::parseOnOff(skipSpaces(input + 8), on)) {
+			safeFormat(reply, cap, tr(u.lang, STR_BAD_CMD));
+			return;
+		}
+		_store->setNotify(user_idx, on != 0);
+		safeFormat(reply, cap, tr(u.lang, on ? STR_NOTIFY_ON : STR_NOTIFY_OFF));
+		return;
+	}
+	if (startsWithCi(input, "/whoami")) {
+		int n = snprintf(reply, cap, "@%s lang=%s notify=%s bio=%s",
+				 u.handle, langName(u.lang), u.notifyEnabled() ? "on" : "off",
+				 u.bio[0] ? u.bio : "-");
+		finishReply(reply, cap, n < 0 ? 0 : (size_t)n);
+		return;
+	}
+	if (startsWithCi(input, "/games")) {
+		safeFormat(reply, cap, tr(u.lang, STR_GAMES_MSG));
+		return;
+	}
+	if (startsWithCi(input, "/feeds") || startsWithCi(input, "/wx") ||
+	    startsWithCi(input, "/solar")) {
+		safeFormat(reply, cap, tr(u.lang, STR_FEEDS_MSG));
+		return;
+	}
+	if (startsWithCi(input, "/sys ")) {
+		if (!is_sysop) {
+			safeFormat(reply, cap, tr(u.lang, STR_SYSOP_ONLY));
+			return;
+		}
+		handleSysOpText(u, now_secs, input + 5, reply, cap);
+		return;
+	}
+
+	safeFormat(reply, cap, tr(u.lang, STR_BAD_CMD));
+}
+
+/* ── @B1: Structured Client Protocol ────────────────────────────────── */
+
+void BbsEngine::handleClientB1(Session& s, UserRecord& u, int user_idx, uint32_t now_secs,
+			       const char* input, const NodeSnapshot& node, bool is_sysop,
+			       char* reply, size_t cap, NotifyEvent& notify_out)
+{
+	char cmd[16];
+	char seq[12];
+	const char* p = input + 4;
+	p = nextColonField(p, cmd, sizeof(cmd));
+	p = nextColonField(p, seq, sizeof(seq));
+
+	if (strcmp(cmd, "PASS") == 0) {
+		char pw[20];
+		nextColonField(p, pw, sizeof(pw));
+		switch (tryPassword(s, pw, now_secs)) {
+		case Pass::Ok:
+			formatB1Reply(reply, cap, "OK", seq, 1, 1, "authed=1");
+			break;
+		case Pass::Bad:
+			formatB1Reply(reply, cap, "ERR", seq, 0, 0, "BAD_PASS");
+			break;
+		default:
+			formatB1Reply(reply, cap, "ERR", seq, 0, 0, "RATE_LIMIT");
+			break;
+		}
+		return;
+	}
+
+	if (_cfg->access == ACCESS_PRIVATE && !s.authed_private && !is_sysop) {
+		formatB1Reply(reply, cap, "ERR", seq, 0, 0, "AUTH_REQ");
+		return;
+	}
+
+	if (strcmp(cmd, "HELLO") == 0) {
+		s.mode = MODE_CLIENT_B1;
+		uint16_t unread = _store->countUnreadMail(u.pubkey);
+		char motd_clean[48];
+		copyField(_cfg->motd, motd_clean, sizeof(motd_clean));
+		char payload[128];
+		snprintf(payload, sizeof(payload), "v=1;lang=%s;acc=%s;mail=%u;b=%d;n=%s;m=%s",
+			 langName(u.lang), accessName(_cfg->access), (unsigned)unread,
+			 _store->countBoards(), u.handle, motd_clean);
+		formatB1Reply(reply, cap, "OK", seq, 1, 1, payload);
+		return;
+	}
+
+	if (strcmp(cmd, "NODE") == 0) {
+		int snr_t = zcmd::snrTenths(node.caller_snr_x4);
+		char payload[128];
+		snprintf(payload, sizeof(payload),
+			 "n=%s;mv=%u;up=%u;nb=%u;snr=%d.%d;rssi=%d;h=%u",
+			 node.node_name, (unsigned)node.batt_mv, (unsigned)node.uptime_secs,
+			 (unsigned)node.neighbors_count, snr_t / 10,
+			 snr_t < 0 ? (-snr_t % 10) : (snr_t % 10),
+			 (int)node.caller_rssi, (unsigned)node.caller_hops);
+		formatB1Reply(reply, cap, "OK", seq, 1, 1, payload);
+		return;
+	}
+
+	if (strcmp(cmd, "LIST") == 0) {
+		char what[16], pg_tok[12];
+		p = nextColonField(p, what, sizeof(what));
+		nextColonField(p, pg_tok, sizeof(pg_tok));
+		uint32_t pg = 1;
+		if (pg_tok[0]) parseU32(pg_tok, pg);
+
+		char payload[136] = "";
+		size_t used = 0;
+		if (strcmp(what, "boards") == 0) {
+			for (int i = 0; i < MAX_BOARDS; i++) {
+				const BoardMeta* b = _store->getBoard(i);
+				if (!b) continue;
+				char name[HANDLE_MAX + 1];
+				copyField(b->name, name, sizeof(name));
+				char item[32];
+				int l = snprintf(item, sizeof(item), "%s%u:%s:%u",
+						 used ? "|" : "", (unsigned)b->id, name,
+						 (unsigned)b->post_count);
+				appendItem(payload, sizeof(payload), used, item, l, sizeof(item));
+			}
+			payload[used] = '\0';
+			formatB1Reply(reply, cap, "OK", seq, 1, 1, payload);
+			return;
+		}
+		if (strcmp(what, "mail") == 0) {
+			MailRecord mail[2];
+			int total = 0, total_pages = 1;
+			int got = _store->listInboxPage(u.pubkey, (int)pg, 2, mail, total, total_pages);
+			for (int i = 0; i < got; i++) {
+				char txt[32];
+				copyField(mail[i].text, txt, sizeof(txt));
+				char item[64];
+				int l = snprintf(item, sizeof(item), "%s%u%s%s:%s",
+						 used ? "|" : "", (unsigned)mail[i].id,
+						 mail[i].unread ? "*" : "_",
+						 mail[i].from_name, txt);
+				appendItem(payload, sizeof(payload), used, item, l, sizeof(item));
+			}
+			payload[used] = '\0';
+			formatB1Reply(reply, cap, "OK", seq, (int)pg, total_pages, payload);
+			return;
+		}
+		if (strcmp(what, "users") == 0) {
+			int idxs[4], total_pages = 1;
+			int got = _store->listUsersPage((int)pg, 4, idxs, total_pages);
+			for (int i = 0; i < got; i++) {
+				const UserRecord* rec = _store->getUser(idxs[i]);
+				if (!rec) continue;
+				char item[28];
+				int l = snprintf(item, sizeof(item), "%s%s:%c",
+						 used ? "|" : "", rec->handle,
+						 rec->isSysOp() ? 's' : '-');
+				appendItem(payload, sizeof(payload), used, item, l, sizeof(item));
+			}
+			payload[used] = '\0';
+			formatB1Reply(reply, cap, "OK", seq, (int)pg, total_pages, payload);
+			return;
+		}
+		if (strcmp(what, "wall") == 0) {
+			WallEntry entries[2];
+			int total = 0, total_pages = 1;
+			int got = _store->listWallPage((int)pg, 2, entries, total, total_pages);
+			for (int i = 0; i < got; i++) {
+				char txt[36];
+				copyField(entries[i].text, txt, sizeof(txt));
+				char item[72];
+				int l = snprintf(item, sizeof(item), "%s%u@%s:%s",
+						 used ? "|" : "", (unsigned)entries[i].id,
+						 entries[i].author_name, txt);
+				appendItem(payload, sizeof(payload), used, item, l, sizeof(item));
+			}
+			payload[used] = '\0';
+			formatB1Reply(reply, cap, "OK", seq, (int)pg, total_pages, payload);
+			return;
+		}
+		if (strcmp(what, "polls") == 0) {
+			const PollRecord* latest = _store->latestPoll();
+			if (!latest) {
+				formatB1Reply(reply, cap, "OK", seq, 1, 1, "");
+				return;
+			}
+			const int cnt = _store->pollCount();
+			const PollRecord& pr = *latest;
+			char q[44];
+			copyField(pr.question, q, sizeof(q));
+			int l = snprintf(payload, sizeof(payload), "%u:%s:", (unsigned)pr.id, q);
+			used = l > 0 ? (size_t)l : 0;
+			for (uint8_t i = 0; i < pr.option_count; i++) {
+				char label[POLL_OPT_MAX + 1];
+				copyField(pr.options[i].label, label, sizeof(label));
+				char opt[40];
+				int ol = snprintf(opt, sizeof(opt), "%s%u=%s(%u)",
+						  i ? "," : "", (unsigned)(i + 1),
+						  label, (unsigned)pr.options[i].votes);
+				appendItem(payload, sizeof(payload), used, opt, ol, sizeof(opt));
+			}
+			payload[used] = '\0';
+			formatB1Reply(reply, cap, "OK", seq, 1, cnt, payload);
+			return;
+		}
+		if (strcmp(what, "bulletins") == 0) {
+			const int cnt = _store->bulletinCount();
+			for (int i = 0; i < cnt; i++) {
+				const BulletinRecord* b = _store->bulletinAt(i);
+				char key[BULLETIN_KEY_MAX + 1], title[BULLETIN_TITLE_MAX + 1];
+				copyField(b->key, key, sizeof(key));
+				copyField(b->title, title, sizeof(title));
+				char item[48];
+				int l = snprintf(item, sizeof(item), "%s%u:%s:%s",
+						 used ? "|" : "", (unsigned)b->id, key, title);
+				appendItem(payload, sizeof(payload), used, item, l, sizeof(item));
+			}
+			payload[used] = '\0';
+			formatB1Reply(reply, cap, "OK", seq, 1, 1, payload);
+			return;
+		}
+		if (strcmp(what, "games") == 0) {
+			formatB1Reply(reply, cap, "OK", seq, 1, 1, "chess:phase2|checkers:phase2");
+			return;
+		}
+		formatB1Reply(reply, cap, "ERR", seq, 0, 0, "BAD_LIST");
+		return;
+	}
+
+	if (strcmp(cmd, "READ") == 0) {
+		char what[16], id_tok[16], sub_tok[12];
+		p = nextColonField(p, what, sizeof(what));
+		p = nextColonField(p, id_tok, sizeof(id_tok));
+		nextColonField(p, sub_tok, sizeof(sub_tok));
+		uint32_t id = 0, sub = 1;
+		if (!parseU32(id_tok, id)) {
+			formatB1Reply(reply, cap, "ERR", seq, 0, 0, "BAD_ARG");
+			return;
+		}
+		if (sub_tok[0]) parseU32(sub_tok, sub);
+
+		if (strcmp(what, "board") == 0) {
+			BoardPost posts[2];
+			int total = 0, total_pages = 1;
+			uint8_t board = 0;
+			if (!toId8(id, board)) {
+				formatB1Reply(reply, cap, "ERR", seq, 0, 0, "BAD_ARG");
+				return;
+			}
+			int got = _store->listPostsPage(board, (int)sub, 2, posts, total, total_pages);
+			char payload[136] = "";
+			size_t used = 0;
+			for (int i = 0; i < got; i++) {
+				char txt[40];
+				copyField(posts[i].text, txt, sizeof(txt));
+				char item[80];
+				int l = snprintf(item, sizeof(item), "%s%u%s@%s:%s",
+						 used ? "|" : "", (unsigned)posts[i].seq,
+						 posts[i].pinned ? "*" : "",
+						 posts[i].author_name, txt);
+				appendItem(payload, sizeof(payload), used, item, l, sizeof(item));
+			}
+			payload[used] = '\0';
+			formatB1Reply(reply, cap, "OK", seq, (int)sub, total_pages, payload);
+			return;
+		}
+		if (strcmp(what, "mail") == 0) {
+			MailRecord m;
+			if (!_store->readMail(u.pubkey, id, m)) {
+				formatB1Reply(reply, cap, "ERR", seq, 0, 0, "NOT_FOUND");
+				return;
+			}
+			char txt[108];
+			copyField(m.text, txt, sizeof(txt));
+			char payload[136];
+			snprintf(payload, sizeof(payload), "%u@%s:%s", (unsigned)m.id, m.from_name, txt);
+			formatB1Reply(reply, cap, "OK", seq, 1, 1, payload);
+			return;
+		}
+		if (strcmp(what, "bulletin") == 0) {
+			uint8_t bid = 0;
+			const BulletinRecord* bul = toId8(id, bid) ? _store->getBulletin(bid) : nullptr;
+			if (!bul) {
+				formatB1Reply(reply, cap, "ERR", seq, 0, 0, "NOT_FOUND");
+				return;
+			}
+			char title[BULLETIN_TITLE_MAX + 1], body[108];
+			copyField(bul->title, title, sizeof(title));
+			copyField(bul->body, body, sizeof(body));
+			char payload[136];
+			snprintf(payload, sizeof(payload), "%s:%s", title, body);
+			formatB1Reply(reply, cap, "OK", seq, 1, 1, payload);
+			return;
+		}
+		formatB1Reply(reply, cap, "ERR", seq, 0, 0, "BAD_ARG");
+		return;
+	}
+
+	if (strcmp(cmd, "POST") == 0) {
+		if (!canWrite(s, u, is_sysop)) {
+			formatB1Reply(reply, cap, "ERR", seq, 0, 0, "READ_ONLY");
+			return;
+		}
+		char bid_tok[12];
+		const char* text = nextColonField(p, bid_tok, sizeof(bid_tok));
+		uint8_t bid = 0;
+		if (!parseId8(bid_tok, bid) || !text[0]) {
+			formatB1Reply(reply, cap, "ERR", seq, 0, 0, "BAD_ARG");
+			return;
+		}
+		bool ok = false;
+		uint32_t pseq = _store->addPost(bid, u.pubkey, u.handle, text, now_secs, &ok);
+		if (!ok) {
+			formatB1Reply(reply, cap, "ERR", seq, 0, 0, "POST_ERR");
+			return;
+		}
+		char payload[24];
+		snprintf(payload, sizeof(payload), "seq=%u", (unsigned)pseq);
+		formatB1Reply(reply, cap, "OK", seq, 1, 1, payload);
+		return;
+	}
+
+	if (strcmp(cmd, "MAIL_SEND") == 0) {
+		if (!canWrite(s, u, is_sysop)) {
+			formatB1Reply(reply, cap, "ERR", seq, 0, 0, "READ_ONLY");
+			return;
+		}
+		char target[32];
+		const char* text = nextColonField(p, target, sizeof(target));
+		int ridx = _store->findUserByHandle(target);
+		if (ridx < 0) ridx = _store->findUserByHexPrefix(target);
+		const UserRecord* rcpt = _store->getUser(ridx);
+		if (!rcpt || !text[0]) {
+			formatB1Reply(reply, cap, "ERR", seq, 0, 0, "NOT_FOUND");
+			return;
+		}
+		MailError err;
+		uint32_t mid = _store->sendMail(u.pubkey, u.handle, rcpt->pubkey, text, now_secs, &err);
+		if (mid == 0) {
+			formatB1Reply(reply, cap, "ERR", seq, 0, 0,
+				      err == MailError::Quota ? "MAIL_QUOTA" :
+				      err == MailError::Full ? "MAIL_FULL" : "MAIL_ERR");
+			return;
+		}
+		maybeQueueMailNotify(u, ridx, now_secs, notify_out);
+		char payload[24];
+		snprintf(payload, sizeof(payload), "id=%u", (unsigned)mid);
+		formatB1Reply(reply, cap, "OK", seq, 1, 1, payload);
+		return;
+	}
+
+	if (strcmp(cmd, "MAIL_DEL") == 0) {
+		char id_tok[12];
+		nextColonField(p, id_tok, sizeof(id_tok));
+		uint32_t id = 0;
+		if (!parseU32(id_tok, id) || !_store->deleteMail(u.pubkey, id)) {
+			formatB1Reply(reply, cap, "ERR", seq, 0, 0, "NOT_FOUND");
+			return;
+		}
+		formatB1Reply(reply, cap, "OK", seq, 1, 1, "deleted");
+		return;
+	}
+
+	if (strcmp(cmd, "WALL_POST") == 0) {
+		if (!canWrite(s, u, is_sysop)) {
+			formatB1Reply(reply, cap, "ERR", seq, 0, 0, "READ_ONLY");
+			return;
+		}
+		if (!p[0]) {
+			formatB1Reply(reply, cap, "ERR", seq, 0, 0, "BAD_ARG");
+			return;
+		}
+		uint32_t wid = _store->addWall(u.pubkey, u.handle, p, now_secs);
+		char payload[24];
+		snprintf(payload, sizeof(payload), "id=%u", (unsigned)wid);
+		formatB1Reply(reply, cap, "OK", seq, 1, 1, payload);
+		return;
+	}
+
+	if (strcmp(cmd, "POLL_VOTE") == 0) {
+		if (!canWrite(s, u, is_sysop)) {
+			formatB1Reply(reply, cap, "ERR", seq, 0, 0, "READ_ONLY");
+			return;
+		}
+		char ptok[12], otok[12];
+		p = nextColonField(p, ptok, sizeof(ptok));
+		nextColonField(p, otok, sizeof(otok));
+		uint32_t pid = 0, opt = 0;
+		if (!parseU32(ptok, pid) || !parseU32(otok, opt) || opt > 255) {
+			formatB1Reply(reply, cap, "ERR", seq, 0, 0, "BAD_ARG");
+			return;
+		}
+		int rc = _store->votePoll(pid, (uint8_t)opt, u.pubkey);
+		if (rc == 0) formatB1Reply(reply, cap, "OK", seq, 1, 1, "voted");
+		else if (rc == -2) formatB1Reply(reply, cap, "ERR", seq, 0, 0, "DUP_OR_CLOSED");
+		else if (rc == -3) formatB1Reply(reply, cap, "ERR", seq, 0, 0, "POLL_FULL");
+		else formatB1Reply(reply, cap, "ERR", seq, 0, 0, "NOT_FOUND");
+		return;
+	}
+
+	if (strcmp(cmd, "PROFILE") == 0) {
+		char key[12];
+		const char* val = nextColonField(p, key, sizeof(key));
+		if (strcmp(key, "nick") == 0) {
+			formatB1Reply(reply, cap,
+				      _store->setHandle(user_idx, val) ? "OK" : "ERR",
+				      seq, 1, 1, _store->getUser(user_idx)->handle);
+			return;
+		}
+		if (strcmp(key, "bio") == 0) {
+			_store->setBio(user_idx, val);
+			formatB1Reply(reply, cap, "OK", seq, 1, 1, "bio");
+			return;
+		}
+		if (strcmp(key, "lang") == 0) {
+			uint8_t lang = LANG_ES;
+			if (!parseLang(val, lang)) {
+				formatB1Reply(reply, cap, "ERR", seq, 0, 0, "BAD_LANG");
+				return;
+			}
+			_store->setLang(user_idx, lang);
+			formatB1Reply(reply, cap, "OK", seq, 1, 1, langName(lang));
+			return;
+		}
+		if (strcmp(key, "notify") == 0) {
+			uint8_t on = 0;
+			if (!zcmd::parseOnOff(val, on)) {
+				formatB1Reply(reply, cap, "ERR", seq, 0, 0, "BAD_ARG");
+				return;
+			}
+			_store->setNotify(user_idx, on != 0);
+			formatB1Reply(reply, cap, "OK", seq, 1, 1, on ? "on" : "off");
+			return;
+		}
+		formatB1Reply(reply, cap, "ERR", seq, 0, 0, "BAD_ARG");
+		return;
+	}
+
+	if (strncmp(cmd, "GAME_", 5) == 0 || strcmp(cmd, "FEEDS") == 0 ||
+	    strncmp(cmd, "MEDIA_", 6) == 0) {
+		formatB1Reply(reply, cap, "ERR", seq, 0, 0, "NOT_READY");
+		return;
+	}
+
+	formatB1Reply(reply, cap, "ERR", seq, 0, 0, "UNKNOWN_CMD");
+}
+
+}  // namespace bbs

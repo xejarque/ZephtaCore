@@ -1,0 +1,278 @@
+# ZephCore Repeater-Native BBS Design
+
+> Architecture and phased implementation specification for running a full retro Bulletin Board System natively inside
+> `RepeaterMesh`, paired with a dual-BLE Companion modem channel and a Retro CRT Web PWA / mobile client.
+> Architectural decisions are recorded in [ztc ADR 0032](../adr/ztc/0032-repeater-native-bbs.md). System invariants and rules
+> live in [DESIGN.md](../DESIGN.md) and [AGENTS.md](../../AGENTS.md).
+
+---
+
+## 1. Vision & Ecosystem Context
+
+Community LoRa BBS projects for MeshCore and Meshtastic — including `Mesh-America/supply-drop-bbs`,
+`carsten-walther/MeshCore-BBS`, `shermozle/meshcore-bbs`, `taedryn/mesh-citadel`, `radioactive-bbs/Meshcore-BBSng`,
+`meshbbs`, and `meshboard` — all depend on an external host computer (Raspberry Pi, Linux SBC, or Docker host)
+tethered to a radio over USB, TCP, or BLE.
+
+ZephCore's repeater-native BBS runs **100% inside the repeater firmware** on capable Zephyr targets (starting with the
+16 MB flash / 2 MB PSRAM Heltec WiFi LoRa 32 V4.3 as the reference development board, gated by capability rather than
+board name):
+
+- **Zero external host**: solar and mountain-top repeaters become self-contained off-grid community hubs.
+- **No room-broadcast leaks**: unlike `RoomServerMesh` / `CONFIG_ZEPHCORE_REPEATER_ROOM`, where every post is shared
+  to all room members, the BBS uses a secondary `ADV_TYPE_CHAT` virtual identity (`_bbs_id`) over end-to-end
+  encrypted `PAYLOAD_TYPE_TXT_MSG` direct messages.
+- **Two clients, one protocol**: works out-of-the-box as an interactive retro text BBS from any unmodified MeshCore app,
+  and automatically upgrades to `@B1:` structured framing when accessed from our Retro CRT Web PWA or future mobile app
+  (supporting graphical Chess/Checkers boards and future media attachments).
+
+---
+
+## 2. System Architecture
+
+```mermaid
+flowchart TD
+    Radio["LoRa Radio (RepeaterMesh)"] -->|"Forwarding & ACL on self_id"| CoreMesh["MeshCore Engine"]
+    Radio -->|"Optional room packets"| VRoom["Virtual Room (_room_id, ADV_TYPE_ROOM)"]
+    Radio -->|"Encrypted DM to _bbs_id (ADV_TYPE_CHAT)"| BbsEng["BbsEngine (Main Thread)"]
+
+    BbsEng -->|"Session + RateLimiter + ES/EN i18n"| Router["Command & Menu Router"]
+    Router -->|"TEXT mode (<=150 B)"| TextCodec["Retro Text Renderer"]
+    Router -->|"Client mode (@B1:)"| ClientCodec["Structured Frame Codec"]
+
+    Router --> ModCore["Boards / Mail / Directory"]
+    Router --> ModNode["Node Status / Neighbors / SNR"]
+    Router --> ModSocial["Bulletins / Wall / Polls"]
+    Router --> ModGames["Door Games + Chess/Checkers"]
+    Router --> ModFeeds["FeedCache (Weather / Solar / RSS)"]
+
+    ModGames -->|"Bounded AI move search"| AIWork["Low-Priority Work Item"]
+    ModFeeds <--|"Async HTTPS fetch when WiFi up"| WifiWorker["BbsFeedWorker (ZephyrWiFiStation)"]
+
+    ModCore --> Store["BbsStore (LittleFS)"]
+    ModSocial --> Store
+    ModGames --> Store
+    ModFeeds --> Store
+    Store -->|"devicetree node bbs"| PartBBS["/bbs (4.05 MB OTA-safe)"]
+
+    Radio <-->|"LoRa Air Link"| Companion["ZephCore Companion"]
+    Companion -->|"BLE #1 (NUS)"| OfficialApp["Official MeshCore App"]
+    Companion -->|"BLE #2 (BBS Modem GATT) / Web Serial"| RetroClient["Retro CRT Web PWA / Mobile App"]
+```
+
+### Threading & Memory Rules
+
+- `BbsEngine` executes on the main loop alongside `RepeaterMesh` — **no heap allocation in the packet path** (`StaticPoolPacketManager`, fixed-size session table, fixed scratchpads).
+- Potentially longer tasks never stall LoRa RX/TX:
+  - **Bot move computation** (Chess/Checkers minimax) runs in a time-bounded `k_work` item on a low-priority workqueue and enqueues the resulting move notification back to the main loop via an event bit.
+  - **WiFi HTTPS feed polling** runs in `BbsFeedWorker` on its own thread when `ZephyrWiFiStation` signals `WIFI_READY_BIT`, writing atomic snapshots to `/bbs/feeds/`.
+
+---
+
+## 3. Flash Partition Layout & Storage Design
+
+### 3.1 Heltec V4.3 16 MB Flash Map (OTA-Safe)
+
+In `zephcore/boards/esp32/heltec_wifi_lora32_v43/partitions.overlay`, `slot0_partition` and `slot1_partition` currently
+span `0x7C6000` (~7.77 MB) each. Resizing both equal-size MCUboot slots to `0x5C0000` (5.75 MB) frees `0x40C000`
+(**4,144 KB ≈ 4.05 MB**) for `bbs_partition` while keeping `storage_partition` and `lfs_partition` at their **exact
+existing flash addresses**:
+
+| Partition | Start | Size | Purpose | Survival Across Reflash / OTA |
+|---|---|---|---|---|
+| MCUboot | `0x000000` | `64 KB` | Bootloader | Preserved |
+| `slot0_partition` | `0x010000` | `5.75 MB` (`0x5C0000`) | Active app image | Swapped on OTA |
+| `slot1_partition` | `0x5D0000` | `5.75 MB` (`0x5C0000`) | Staging OTA image | Swapped on OTA |
+| `bbs_partition` | `0xB90000` | `4.05 MB` (`0x40C000`) | Dedicated LittleFS `/bbs` | **Survives all MCUboot OTAs** |
+| `storage_partition` | `0xF9C000` | `16 KB` (`0x4000`) | BLE bond / settings NVS | Unchanged offset — preserved |
+| `lfs_partition` | `0xFA0000` | `384 KB` (`0x60000`) | Repeater identity, `prefs.json`, ACL | Unchanged offset — preserved |
+
+### 3.2 Capability Gating
+
+Per `AGENTS.md`, firmware code **never checks board or SoC names**:
+
+- `CONFIG_ZEPHCORE_REPEATER_BBS` depends on the `bbs` devicetree mount (`boards/common/bbs_filesystem.dtsi` over `bbs_partition`). A board without it has no BBS; nothing is stored under `/lfs` apart from `bbs.id`.
+- Any other 8 MB / 16 MB board that defines `bbs_partition` in its `partitions.overlay` automatically inherits the full `/bbs` volume.
+- A full `/bbs` volume can never cause `-ENOSPC` on `/lfs`, protecting repeater `prefs.json`, `self_id`, `_bbs_id`, and `acl`.
+
+### 3.3 `/bbs/` File Layout & Wear Leveling
+
+Implemented today (Phase 1). Every file starts with a 16-byte `FileHeader` (`magic`, `version` = 2, `record_size`,
+`count`, `next_id`); a file whose header or size does not match the build is never loaded or rewritten: the BBS
+does not start and the log names the file.
+
+- `/lfs/repeater/bbs.id` — `LocalIdentity` for `_bbs_id`, beside `room.id`. Once saved it is never replaced.
+- `/bbs/users.dat` — `CONFIG_ZEPHCORE_BBS_MAX_USERS` fixed `UserRecord`s: pubkey, handle, bio, SysOp/ban flags,
+  `lang`, `notify`, `last_seen`, ELO. Banned users and SysOps are never evicted.
+- `/bbs/boards.dat` — up to `CONFIG_ZEPHCORE_BBS_MAX_BOARDS` `BoardMeta` (id 1-255, name, post count, next seq).
+- `/bbs/boards/b<id>.dat` — one per board: header plus a ring of `CONFIG_ZEPHCORE_BBS_MAX_POSTS_PER_BOARD`
+  `BoardPost`s (seq, timestamp, author, text, pin flag).
+- `/bbs/mail.dat` — header plus up to `CONFIG_ZEPHCORE_BBS_MAX_MAIL` `MailRecord`s for every recipient (unread
+  flag, sender, recipient, text). Only read mail is replaced when it is full; one sender may hold `MAX_MAIL/8`
+  unread mails.
+- `/bbs/wall.dat`, `/bbs/polls.dat`, `/bbs/bulletins.dat` — the wall ring
+  (`CONFIG_ZEPHCORE_BBS_MAX_WALL`), polls with up to `POLL_MAX_VOTERS` voter hashes (`CONFIG_ZEPHCORE_BBS_MAX_POLLS`;
+  a full poll takes no more votes) and SysOp bulletins (`CONFIG_ZEPHCORE_BBS_MAX_BULLETINS`).
+
+`users.dat`, `boards.dat`, `wall.dat`, `polls.dat` and `bulletins.dat` are written whole in one atomic replace
+(temporary file, sync, rename). Posts and mail are written in place, record by record. A user record is written
+5 s after it is created or edited; `last_seen` alone at most every 10 minutes. Adverts write nothing.
+
+Planned, not implemented: `/bbs/games/` (Phase 2), `/bbs/feeds/` (Phase 3), `/bbs/media/` (Phase 4).
+
+### 3.4 Who gets an answer
+
+The BBS decrypts only messages from keys in its RAM peer table (`BbsPeer`, `CONFIG_ZEPHCORE_BBS_MAX_USERS`
+entries), which is filled from the `ADV_TYPE_CHAT` adverts it hears and is empty after a reboot. A user whose
+advert the repeater has not heard since it started gets no ACK and no reply until their app sends an advert
+again. Replies, and their ACKs, also come out of one bucket for the whole BBS (16, then one every 4 s); a message
+beyond it is left unanswered. Repeater admins are not limited.
+
+---
+
+## 4. Dual-Mode Wire Protocol (`TEXT` & `@B1:`)
+
+Every packet is an encrypted `PAYLOAD_TYPE_TXT_MSG` addressed to `_bbs_id`, keeping individual reply payloads within
+MeshCore's safe text limit (`≤150 bytes` usable per frame) and honoring **strict 1-packet-per-request pagination**.
+
+### 4.1 Text Mode (`TEXT` — Standard MeshCore Clients)
+
+- **Lightweight LRU Session Table** (`CONFIG_ZEPHCORE_BBS_MAX_SESSIONS`, e.g. 16 slots): tracks `(pubkey, mode, lang, menu_state, board_id, page_cursor, last_activity)`.
+- **Entry banner**: greeting + unread mail count + pending game-turn alert + numbered menu:
+  ```text
+  [ZephBBS] Mail:2 Turn:1!
+  1.Boards 2.Mail 3.Node
+  4.Wall/Polls 5.Games 6.Info
+  7.Feeds 0.Lang/Who (?=help)
+  ```
+- **Short menu inputs** (`1`..`7`, `n` next, `p` prev, `b` back, `r` reply) work inside the active session; **direct shortcuts** work from anywhere (`/boards`, `/read 1 2`, `/post 1 ...`, `/mail`, `/send @user ...`, `/node`, `/wall`, `/polls`, `/who`, `/info`, `/wx`, `/solar`, `/lang es|en`, `/nick <name>`, `/notify on|off`).
+- **App-only gating**: selecting Chess or Checkers from `TEXT` mode lists active matches and turn status (`Chess #4: vs @ana (Your turn) [App]`) rather than sending unreadable multi-packet ASCII boards. Text-native doors (Wordle, Hangman, Blackjack, Trivia) play directly in chat.
+
+### 4.2 Client Mode (`@B1:` — Structured Protocol for Web PWA & Mobile App)
+
+Our client initiates structured mode by sending `@B1:HELLO:<ver>:<caps>` and receives compact line/delimited records
+with explicit sequence numbers and pagination cursors so the client can render rich CRT screens and graphical boards:
+
+- **Request**: `@B1:<CMD>:<SEQ>:<ARGS>`
+  - `@B1:HELLO:1:chess,checkers,ansi` — handshake; returns node name, MOTD summary, unread mail, pending turns, enabled modules, language.
+  - `@B1:LIST:<SEQ>:boards|mail|users|games|polls|wall:<PAGE>`
+  - `@B1:READ:<SEQ>:board:<ID>:<MSG_ID>` / `@B1:POST:<SEQ>:board:<ID>:<TEXT>`
+  - `@B1:MAIL_SEND:<SEQ>:<PUBKEY_PREFIX|HANDLE>:<TEXT>`
+  - `@B1:GAME_NEW:<SEQ>:chess|checkers:<OPPONENT|BOT>:<SIDE>`
+  - `@B1:GAME_STATE:<SEQ>:<GAME_ID>` — returns compact FEN / packed Checkers board + legal/last move + turn + clocks.
+  - `@B1:GAME_MOVE:<SEQ>:<GAME_ID>:<UCI_MOVE>` (e.g. `e2e4`, `e7e8q`, `12-16`) — validated server-side; rejects illegal moves cleanly.
+  - `@B1:NODE:<SEQ>` — structured battery, I2C telemetry, GPS, caller SNR/RSSI/hops, neighbor summary.
+  - `@B1:FEEDS:<SEQ>:wx|solar|rss`
+  - *(Phase 4)* `@B1:MEDIA_GET:<SEQ>:<MEDIA_ID>:<CHUNK>`
+- **Response**: `@B1:<OK|ERR>:<SEQ>:<PAGE>/<TOTAL>:<PAYLOAD>`
+
+### 4.3 Airtime Etiquette
+
+1. **Pull-by-default**: the BBS never transmits unsolicited packets when someone posts on a board or sends mail.
+2. **Opt-in direct notifications**: users who run `/notify on` (or enable it in the PWA) receive a short 1-line alert (`[BBS] New mail from @bob` / `[BBS] Chess #4: @ana moved e2e4`) **only** when a direct route exists, subject to a per-user cooldown (default 5 minutes) and global airtime budget.
+
+---
+
+## 5. Feature Modules Specification
+
+| Module | Chat (`TEXT`) | Retro Client (`@B1:`) | Storage & Notes |
+|---|---|---|---|
+| **Boards (Forums)** | Full | Full | Configurable boards (General, Emergency, Tech, Market), SysOp pin/delete, paginated threads |
+| **Private Mail** | Full | Full | Store-and-forward inbox per pubkey, reply by `#id` or `@handle`, unread counter |
+| **Directory (`Who`/`Bio`)** | Full | Full | Auto-enrolled by pubkey, custom handle & 64 B bio, last-seen timestamp, node role |
+| **Repeater Superpowers** | Full | Full | Live battery mV/%, I2C env/power sensors (`ZephyrSensorManager`), GPS fix, neighbor list, caller RX SNR/RSSI & hop count |
+| **Bulletins & Library** | Full | Full | MOTD, emergency frequencies, repeater rules, SysOp articles stored in `/bbs/bulletins/` |
+| **Wall & Polls** | Full | Full | Global 1-line Shoutbox (FIFO ring) + SysOp/member polls with 1-vote-per-pubkey enforcement |
+| **Chess & Checkers** | Turn alerts `[App]` | **Full graphical board** | Priority 1 doors. Legal-move validator, PvP async + bounded minimax bot (`k_work`), ELO & Hall of Fame |
+| **Text Door Games** | Full | Full + CRT UI | Priority 2 doors: Wordle (ES/EN), Hangman, Blackjack, LoRa/Ham Trivia + shared Hall of Fame |
+| **WiFi Feeds** | Full (summary) | Full | Open-Meteo (repeater lat/lon), HamQSL/NOAA solar indices, RSS headlines; clean off-grid fallback |
+| **Media Hooks** | Stub/tag `[Media]` | Future Phase 4 | Attachment IDs in posts/mail backed by `/bbs/media/` (ANSI art, mini-images, Codec2 audio) |
+
+---
+
+## 6. Access Control, Moderation & CLI (`mc.bbs.*`)
+
+Mirrors `mc.room.*` (ADR 0026) in `helpers/CommonCLI.cpp` and `helpers/ZCommand.h`, with persistent config stored in
+`prefs.json` under `bbs{}` (leaving legacy `PrefsCodec` frozen):
+
+| Command | Description |
+|---|---|
+| `mc.bbs.enable [on\|off]` | Enable/disable virtual `ADV_TYPE_CHAT` BBS identity (advert staggered behind repeater/room). |
+| `mc.bbs.access [open\|readonly\|private]` | `open`: auto-enroll read/write; `readonly`: read/browse only without password; `private`: requires `mc.bbs.password`. |
+| `mc.bbs.password [<pass>\|clear]` | Set or clear private/write password (1–15 chars). |
+| `mc.bbs.motd [<text>]` | Set welcome banner (shown on entry). |
+| `mc.bbs.lang [es\|en]` | Set repeater default BBS language (`es` or `en`); users override locally with `lang es\|en`. |
+| `mc.bbs.boards` / `mc.bbs.board.add <name>` | List or create forum boards. |
+| `mc.bbs.post <board> <text>` | Post official SysOp announcement to a board. |
+| `mc.bbs.ban <pubkey_prefix>` / `mc.bbs.unban` | Ban or unban abusive pubkeys from posting/playing. |
+| `mc.bbs.del <board> <msg_id>` | Delete a board message (also available remotely to SysOp admins via DM). |
+| `mc.bbs.feeds [on\|off\|refresh]` | Enable/disable WiFi feed polling or trigger immediate refresh. |
+| `mc.bbs.advert` / `mc.bbs.advert.zerohop` | Trigger flood or zero-hop advert for `_bbs_id`. |
+| `mc.bbs.stats` | Show `/bbs` disk usage, registered users, boards/mail counts, active Chess/Checkers matches. |
+
+Anti-spam: 12 requests per 30 s per key, 4 failed passwords per 180 s per key and 16 per 180 s for the whole BBS, and the shared reply bucket of §3.4.
+
+---
+
+## 7. Companion Dual-BLE Modem & Retro Web PWA
+
+### 7.1 Companion Dual-BLE Modem
+
+Currently `zephcore/boards/common/zephcore_common.conf` sets `CONFIG_BT_MAX_CONN=1`. Under an opt-in Kconfig
+(`CONFIG_ZEPHCORE_COMPANION_BBS_BLE`, default `n`):
+
+1. Raise `CONFIG_BT_MAX_CONN=2` in `ZephyrBLE` so advertising stays active when 1 central is connected.
+2. Add a dedicated secondary **BBS Modem GATT Service** (separate UUIDs for RX/TX framed stream) alongside the
+   existing Nordic UART Service (`ZephyrBLE.cpp`), and bump `ZEPHCORE_GATT_LAYOUT_VERSION` in
+   `ble_gatt_layout.cpp` so bonded phones automatically receive `Service Changed`.
+3. In `CompanionMesh`:
+   - Outgoing writes from the BBS Modem GATT channel wrap into `CMD_SEND_TXT_MSG` / `PAYLOAD_TYPE_TXT_MSG`.
+   - Incoming `TXT_MSG` payloads starting with `@B1:` are routed exclusively to the BBS Modem GATT channel instead of
+     `CompanionMesh::queueMessage()`, preventing protocol strings from polluting the official MeshCore app's chat log
+     or racing `CMD_SYNC_NEXT_MESSAGE`.
+   - Standard unmodified Companions remain 100% compatible via normal `CMD_SEND_TXT_MSG` / `PACKET_CONTACT_MSG_V3`
+     fallback over Web Serial or Web Bluetooth.
+
+### 7.2 Retro CRT Web PWA (`tools/retro_bbs_web/` or standalone repo)
+
+Built as a static single-page PWA with **zero backend**:
+
+- **Transports**: **Web Bluetooth** (connecting to Companion BLE #2 BBS Modem GATT, or standard NUS fallback) and
+  **Web Serial** (USB-C companion).
+- **Aesthetic**: authentic 1980s CRT terminal with switchable **Green Phosphor (P31)**, **Amber (P3)**, and **CGA
+  Palette**, optional scanlines, and WebAudio synthesized **dial-up modem handshake / keyclick SFX** (muted toggle).
+- **Hybrid UX**: keyboard-driven terminal command bar + clickable retro menus + dedicated graphical panels for
+  **Chess & Checkers boards** (drag/click move entry emitting `@B1:GAME_MOVE`), **Boards/Mail reader**, and **Repeater
+  Telemetry/SNR dashboard**.
+- Serves as the live testbed for `@B1:` before wrapping the exact same protocol into a Flutter / native mobile app
+  (reusing lessons from `meshcore-open`).
+
+---
+
+## 8. Four-Phase Implementation Roadmap & Verification
+
+### Phase 1 — Repeater BBS Core & OTA-Safe Storage
+- Resize `heltec_wifi_lora32_v43/partitions.overlay` to add 4.05 MB `bbs_partition` at `0xB90000` (preserving `storage`/`lfs` offsets).
+- Add `CONFIG_ZEPHCORE_REPEATER_BBS` Kconfig (depends on the `bbs` mount), `BbsStore` on `/bbs`, `prefs.json` `bbs{}` persistence, `_bbs_id` (`ADV_TYPE_CHAT`), and `mc.bbs.*` CLI.
+- Implement `BbsEngine` (LRU sessions, ES/EN i18n, `TEXT` mode + initial `@B1:` parser, rate limiter) and core modules: **Boards, Private Mail, Directory, Repeater Status/Telemetry/Neighbors/SNR, Bulletins, Wall, Polls**, and opt-in notifications.
+- **Verification**: host unit tests in `tests/unit/ztc_bbs_tests.cpp` (`ZTC-BBS-*`: store, limits, session router, i18n, B1 fields), build + flash on Heltec V4.3, verify OTA preservation of `/bbs` and `/lfs`.
+
+### Phase 2 — Chess, Checkers, Text Doors, Retro Web PWA & Companion Dual-BLE
+- Implement Chess and Checkers engines (packed state, full legal-move validation, bounded minimax bot on `k_work`, ELO/Hall of Fame) plus Wordle/Hangman/Blackjack/Trivia.
+- Implement Companion Dual-BLE (`CONFIG_ZEPHCORE_COMPANION_BBS_BLE`, `CONFIG_BT_MAX_CONN=2`, `ZEPHCORE_GATT_LAYOUT_VERSION` bump, `@B1:` demux).
+- Build the Retro CRT Web PWA (Web Bluetooth + Web Serial + graphical Chess/Checkers).
+- **Verification**: host tests for Chess/Checkers move validation & AI bounds, BLE simultaneous dual-connection test (official MeshCore app + Web PWA), E2E match over LoRa on Heltec V4.3.
+
+### Phase 3 — Autonomous WiFi Feeds
+- Implement `BbsFeedWorker` on `ZephyrWiFiStation` (Open-Meteo JSON, HamQSL/NOAA solar XML/text, lightweight RSS XML) caching into `/bbs/feeds/` with off-grid stale-cache fallback.
+- **Verification**: host parser tests with fixture payloads + live WiFi pull on Heltec V4.3.
+
+### Phase 4 — Rich Media & Dedicated Mobile App
+- Add `/bbs/media/` chunked transfer hooks (`ANSI`/ASCII art, ultra-compressed thumbnails, Codec2 voice clips) over `@B1:` / MeshCore multipart packets.
+- Package the Retro BBS client into a dedicated mobile app using the verified `@B1:` protocol and dual-BLE Companion modem channel.
+
+### Alignment with `AGENTS.md` Invariants
+- Upstream-ported files stay untouched; new BBS code lives in dedicated `zephcore/app/bbs/` and `zephcore/helpers/bbs/` modules.
+- Zero heap allocation in the packet path; event-driven main loop; bounded work items for AI and network I/O.
+- Capability-gated (`CONFIG_ZEPHCORE_REPEATER_BBS`, `DT_NODE_EXISTS(DT_NODELABEL(bbs_partition))`), never `CONFIG_BOARD_*` / `CONFIG_SOC_*`.
+- Settings persisted strictly in `prefs.json`; legacy `PrefsCodec` binary format untouched.
