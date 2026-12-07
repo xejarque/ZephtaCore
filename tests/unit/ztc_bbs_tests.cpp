@@ -22,6 +22,7 @@ public:
 	std::map<std::string, std::vector<uint8_t>> files;
 
 	bool mounted = true;
+	std::string unwritable;
 
 	bool ensureDir(const char *) override { return mounted; }
 
@@ -43,6 +44,7 @@ public:
 	bool replaceFile(const char *rel_path, const void *head, size_t head_len,
 			 const void *body, size_t body_len) override
 	{
+		if (unwritable == rel_path) return false;
 		std::vector<uint8_t> buf((const uint8_t *)head, (const uint8_t *)head + head_len);
 		if (body_len > 0) buf.insert(buf.end(), (const uint8_t *)body, (const uint8_t *)body + body_len);
 		files[rel_path] = std::move(buf);
@@ -496,6 +498,55 @@ TEST(bbs_engine_client_b1_and_notify, "ZTC-BBS-005", "BbsEngine @B1: client prot
 	// Phase 2 GAME_STATE cleanly reports NOT_READY
 	eng.handleMessage(alice, "alice", 1075, "@B1:GAME_STATE:16:1", sampleNode(), false, reply, sizeof(reply), nev);
 	CHECK(std::string(reply) == "@B1:ERR:16:0/0:NOT_READY");
+}
+
+TEST(bbs_failed_replace, "ZTC-BBS-021", "Failed BBS writes report errors and preserve records and IDs")
+{
+	MemBackend backend;
+	bbs::BbsStore store;
+	CHECK(store.begin(&backend, bbs::LANG_EN));
+	uint8_t alice[32];
+	makePub(0xA1, alice);
+	const char *opts[] = {"yes", "no"};
+	CHECK(store.addWall(alice, "alice", "Existing entry", 100) == 1);
+	CHECK(store.createPoll("Existing poll", opts, 2, 100) == 1);
+	CHECK(store.setBulletin("local", "Original", "Original body", 100));
+
+	bbs::Config cfg;
+	bbs::init(cfg);
+	cfg.enabled = 1;
+	cfg.default_lang = bbs::LANG_EN;
+	bbs::BbsEngine eng;
+	eng.begin(&store, &cfg);
+	char reply[256];
+	bbs::NotifyEvent nev;
+	eng.handleMessage(alice, "alice", 1010, "@B1:HELLO:1:chess", sampleNode(), false, reply, sizeof(reply), nev);
+	backend.unwritable = "wall.dat";
+	eng.handleMessage(alice, "alice", 1015, "@B1:WALL_POST:2:Lost entry", sampleNode(), false, reply, sizeof(reply), nev);
+	CHECK(std::string(reply) == "@B1:ERR:2:0/0:STORE_ERR");
+	bbs::WallEntry wall[2];
+	int total, pages;
+	CHECK(store.listWallPage(1, 2, wall, total, pages) == 1);
+	CHECK(total == 1 && std::string(wall[0].text) == "Existing entry");
+
+	backend.unwritable = "polls.dat";
+	CHECK(store.createPoll("Lost poll", opts, 2, 1020) == 0);
+	CHECK(store.pollCount() == 1 && store.latestPoll()->id == 1);
+	CHECK(store.votePoll(1, 1, alice) == -4);
+	CHECK(store.latestPoll()->voter_count == 0 && store.latestPoll()->options[0].votes == 0);
+
+	backend.unwritable = "bulletins.dat";
+	CHECK(!store.setBulletin("local", "Lost update", "Lost body", 1025));
+	CHECK(std::string(store.getBulletinByKey("local")->body) == "Original body");
+	backend.unwritable.clear();
+	CHECK(store.begin(&backend, bbs::LANG_EN));
+	CHECK(store.listWallPage(1, 2, wall, total, pages) == 1);
+	CHECK(std::string(wall[0].text) == "Existing entry");
+	CHECK(store.pollCount() == 1 && store.latestPoll()->options[0].votes == 0);
+	CHECK(std::string(store.getBulletinByKey("local")->body) == "Original body");
+	CHECK(store.addWall(alice, "alice", "Next entry", 1030) == 2);
+	CHECK(store.votePoll(1, 1, alice) == 0);
+	CHECK(store.createPoll("Next poll", opts, 2, 1035) == 2);
 }
 
 TEST(bbs_prefs_and_cli_help, "ZTC-BBS-006", "prefs.json round-trips bbs{} and mc.bbs.* keys route to z.bbs.* with help under 158 bytes")

@@ -1040,6 +1040,7 @@ uint32_t BbsStore::addWall(const uint8_t* author_pub, const char* author_name,
 	}
 	if (slot < 0) slot = oldest_slot;
 
+	const WallEntry previous = _wall[slot];
 	uint32_t id = _next_wall_id++;
 	_wall[slot].clear();
 	_wall[slot].valid = 1;
@@ -1048,7 +1049,11 @@ uint32_t BbsStore::addWall(const uint8_t* author_pub, const char* author_name,
 	memcpy(_wall[slot].author_pub, author_pub, PUBKEY_LEN);
 	safeCopy(_wall[slot].author_name, sizeof(_wall[slot].author_name), author_name ? author_name : "anon");
 	safeCopy(_wall[slot].text, sizeof(_wall[slot].text), text);
-	saveWall();
+	if (!saveWall()) {
+		_wall[slot] = previous;
+		_next_wall_id = id;
+		return 0;
+	}
 	return id;
 }
 
@@ -1108,6 +1113,7 @@ uint32_t BbsStore::createPoll(const char* question, const char* const* options,
 
 	uint32_t id = _next_poll_id++;
 	PollRecord& p = _polls[slot];
+	const PollRecord previous = p;
 	p.clear();
 	p.valid = 1;
 	p.id = id;
@@ -1117,7 +1123,11 @@ uint32_t BbsStore::createPoll(const char* question, const char* const* options,
 	for (uint8_t i = 0; i < option_count; i++) {
 		safeCopy(p.options[i].label, sizeof(p.options[i].label), options[i]);
 	}
-	savePolls();
+	if (!savePolls()) {
+		p = previous;
+		_next_poll_id = id;
+		return 0;
+	}
 	return id;
 }
 
@@ -1155,9 +1165,13 @@ int BbsStore::votePoll(uint32_t poll_id, uint8_t option_1based, const uint8_t* v
 			}
 		}
 		if (p.voter_count >= POLL_MAX_VOTERS) return -3;
+		const PollRecord previous = p;
 		p.options[option_1based - 1].votes++;
 		p.voter_hashes[p.voter_count++] = h;
-		savePolls();
+		if (!savePolls()) {
+			p = previous;
+			return -4;
+		}
 		return 0;
 	}
 	return -1;
@@ -1184,6 +1198,7 @@ bool BbsStore::setBulletin(const char* key, const char* title, const char* body,
 	if (slot < 0) return false;
 
 	BulletinRecord& b = _bulletins[slot];
+	const BulletinRecord previous = b;
 	if (!b.valid) {
 		b.clear();
 		b.valid = 1;
@@ -1193,7 +1208,10 @@ bool BbsStore::setBulletin(const char* key, const char* title, const char* body,
 	safeCopy(b.key, sizeof(b.key), key);
 	safeCopy(b.title, sizeof(b.title), title);
 	safeCopy(b.body, sizeof(b.body), body);
-	saveBulletins();
+	if (!saveBulletins()) {
+		b = previous;
+		return false;
+	}
 	return true;
 }
 

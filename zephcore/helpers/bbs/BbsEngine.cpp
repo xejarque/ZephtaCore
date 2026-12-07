@@ -924,8 +924,8 @@ void BbsEngine::handleText(Session& s, UserRecord& u, int user_idx, uint32_t now
 			safeFormat(reply, cap, tr(u.lang, STR_READ_ONLY));
 			return;
 		}
-		_store->addWall(u.pubkey, u.handle, txt, now_secs);
-		safeFormat(reply, cap, tr(u.lang, STR_WALL_OK));
+		const uint32_t id = _store->addWall(u.pubkey, u.handle, txt, now_secs);
+		safeFormat(reply, cap, tr(u.lang, id ? STR_WALL_OK : STR_STORE_ERR));
 		return;
 	}
 	if (startsWithCi(input, "/polls")) {
@@ -949,6 +949,7 @@ void BbsEngine::handleText(Session& s, UserRecord& u, int user_idx, uint32_t now
 		if (rc == 0) safeFormat(reply, cap, tr(u.lang, STR_POLL_VOTED));
 		else if (rc == -2) safeFormat(reply, cap, tr(u.lang, STR_POLL_DUP));
 		else if (rc == -3) safeFormat(reply, cap, tr(u.lang, STR_POLL_FULL));
+		else if (rc == -4) safeFormat(reply, cap, tr(u.lang, STR_STORE_ERR));
 		else safeFormat(reply, cap, tr(u.lang, STR_POLL_ERR));
 		return;
 	}
@@ -1371,6 +1372,10 @@ void BbsEngine::handleClientB1(Session& s, UserRecord& u, int user_idx, uint32_t
 			return;
 		}
 		uint32_t wid = _store->addWall(u.pubkey, u.handle, p, now_secs);
+		if (!wid) {
+			formatB1Reply(reply, cap, "ERR", seq, 0, 0, "STORE_ERR");
+			return;
+		}
 		char payload[24];
 		snprintf(payload, sizeof(payload), "id=%u", (unsigned)wid);
 		formatB1Reply(reply, cap, "OK", seq, 1, 1, payload);
@@ -1394,6 +1399,7 @@ void BbsEngine::handleClientB1(Session& s, UserRecord& u, int user_idx, uint32_t
 		if (rc == 0) formatB1Reply(reply, cap, "OK", seq, 1, 1, "voted");
 		else if (rc == -2) formatB1Reply(reply, cap, "ERR", seq, 0, 0, "DUP_OR_CLOSED");
 		else if (rc == -3) formatB1Reply(reply, cap, "ERR", seq, 0, 0, "POLL_FULL");
+		else if (rc == -4) formatB1Reply(reply, cap, "ERR", seq, 0, 0, "STORE_ERR");
 		else formatB1Reply(reply, cap, "ERR", seq, 0, 0, "NOT_FOUND");
 		return;
 	}

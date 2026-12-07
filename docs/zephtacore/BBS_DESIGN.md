@@ -153,6 +153,9 @@ MeshCore's safe text limit (`≤150 bytes` usable per frame) and honoring **stri
 Our client initiates structured mode by sending `@B1:HELLO:<ver>:<caps>` and receives compact line/delimited records
 with explicit sequence numbers and pagination cursors so the client can render rich CRT screens and graphical boards:
 
+- An unsuccessful write leaves wall posts, polls, votes and bulletins unchanged. B1 returns `ERR` with
+  `STORE_ERR` for a failed `WALL_POST` or `POLL_VOTE` write.
+
 - **Request**: `@B1:<CMD>:<SEQ>:<ARGS>`
   - `@B1:HELLO:1:chess,checkers,ansi` — handshake; returns node name, MOTD summary, unread mail, pending turns, enabled modules, language.
   - `@B1:LIST:<SEQ>:boards|mail|users|games|polls|wall:<PAGE>`
