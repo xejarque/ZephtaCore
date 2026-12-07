@@ -125,7 +125,15 @@ public:
 	bool exists(const char *path) { return zephcore_fs_exists(path); }
 	bool remove(const char *path) { return zephcore_fs_remove(path); }
 	bool open_read(const char *path) { return fs_open(&_r, path, FS_O_READ) == 0; }
-	long read(uint8_t *buf, size_t len) { return (long)fs_read(&_r, buf, len); }
+	long read(uint8_t *buf, size_t len)
+	{
+		long n = (long)fs_read(&_r, buf, len);
+
+		if (n < 0 || (n > 0 && n < (long)len)) {
+			LOG_WRN("contacts: read %ld of %zu", n, len);
+		}
+		return n;
+	}
 	void close_read() { fs_close(&_r); }
 
 	/* Overwrite in place, then truncate: LittleFS keeps the old file until the sync. */
@@ -166,8 +174,14 @@ private:
 
 void ZephyrDataStore::migrateToExternalFS()
 {
+	/* ZTC: /ext chunk 0 from an earlier boot is the current copy; an internal file is stale */
+	char ext_chunk0[CONTACT_CHUNK_PATH_MAX];
+
+	contact_chunk_path(ext_chunk0, EXT_CONTACTS_FILE, 0);
+	const bool ext_had_chunks = zephcore_fs_exists(ext_chunk0);
+
 	/* Migrate contacts from internal to external if not present */
-	if (!zephcore_fs_exists(EXT_CONTACTS_FILE) && zephcore_fs_exists(INT_CONTACTS_FILE)) {
+	if (!ext_had_chunks && !zephcore_fs_exists(EXT_CONTACTS_FILE) && zephcore_fs_exists(INT_CONTACTS_FILE)) {
 		LOG_INF("Migrating contacts to external storage");
 		if (copyFile(INT_CONTACTS_FILE, EXT_CONTACTS_FILE)) {
 			zephcore_fs_remove(INT_CONTACTS_FILE);
@@ -213,7 +227,7 @@ void ZephyrDataStore::migrateToExternalFS()
 	}
 
 	/* Clean up old files on internal if they exist on external */
-	if (zephcore_fs_exists(EXT_CONTACTS_FILE) && zephcore_fs_exists(INT_CONTACTS_FILE)) {
+	if ((ext_had_chunks || zephcore_fs_exists(EXT_CONTACTS_FILE)) && zephcore_fs_exists(INT_CONTACTS_FILE)) {
 		zephcore_fs_remove(INT_CONTACTS_FILE);
 	}
 	removeContactChunks(INT_CONTACTS_FILE, EXT_CONTACTS_FILE);  /* ZTC */
@@ -586,8 +600,11 @@ void ZephyrDataStore::loadContacts(DataStoreHost *host)
 
 		record_to_contact(rec, c);
 		return host->onContactLoaded(c);
-	}, &migrated);
+	}, &migrated, &_contacts_unread);
 
+	if (_contacts_unread) {
+		LOG_ERR("loadContacts: read error under %s, contacts are not saved until a reboot", base);
+	}
 	if (migrated) {
 		LOG_INF("loadContacts: moved %s into chunk files", base);
 	}
@@ -600,6 +617,10 @@ void ZephyrDataStore::saveContacts(DataStoreHost *host)
 	ContactFs fs;
 	uint32_t saved, rewritten;
 
+	if (_contacts_unread) {
+		LOG_ERR("saveContacts: refused, %s was not read", base);
+		return;
+	}
 	if (!contact_store_save(
 		    fs, base,
 		    [host](uint32_t *cursor, uint8_t *rec) { return next_contact_record(host, cursor, rec); },
@@ -620,6 +641,9 @@ bool ZephyrDataStore::getMtKey(uint32_t node, uint8_t key[32])
 MtKeyResult ZephyrDataStore::putMtKey(uint32_t node, const uint8_t key[32], uint32_t max_keys,
 				      MtKeyKeep keep, void *ctx, MtKeyEpoch epoch)
 {
+	if (!_has_ext_fs) {
+		max_keys = MIN(max_keys, INT_MTKEYS_MAX);  /* ZTC: they share /lfs with the contacts */
+	}
 	return _mtkeys.put(mtKeysFile(), node, key, max_keys, keep, ctx, epoch);
 }
 

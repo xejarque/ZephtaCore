@@ -6,7 +6,7 @@
  * The legacy single file <base> is moved into chunks on load from its tail, a chunk at a time,
  * so the move too needs one chunk of free space.
  *
- * Fs: exists(path), remove(path), open_read(path), read(buf, len) (bytes read, <= 0 at end or
+ * Fs: exists(path), remove(path), open_read(path), read(buf, len) (bytes read, 0 at end, < 0 on
  * error), close_read(), open_write(path) (no truncation), write(buf, len), close_write(commit,
  * len) (commit: truncate to len and sync; false on any failure). One file is open for reading
  * and one for writing.
@@ -28,18 +28,28 @@ inline void contact_chunk_path(char path[CONTACT_CHUNK_PATH_MAX], const char *ba
 }
 
 /* Passes the whole records of path, up to max, to on() until it refuses one. The number passed;
- * *stopped is set when on() refused one. */
+ * *stopped is set when on() refused one, *failed when path exists and could not be read. */
 template <class Fs, class On>
-uint32_t contact_file_load(Fs &fs, const char *path, uint32_t max, On on, bool *stopped)
+uint32_t contact_file_load(Fs &fs, const char *path, uint32_t max, On on, bool *stopped, bool *failed)
 {
 	uint8_t rec[CONTACT_REC_SZ];
 	uint32_t n = 0;
 
 	*stopped = false;
-	if (!fs.exists(path) || !fs.open_read(path)) {
+	if (!fs.exists(path)) {
 		return 0;
 	}
-	while (n < max && fs.read(rec, CONTACT_REC_SZ) == (long)CONTACT_REC_SZ) {
+	if (!fs.open_read(path)) {
+		*failed = true;
+		return 0;
+	}
+	while (n < max) {
+		const long got = fs.read(rec, CONTACT_REC_SZ);
+
+		if (got != (long)CONTACT_REC_SZ) {
+			*failed = *failed || got < 0;
+			break;
+		}
 		if (!on(rec)) {
 			*stopped = true;
 			break;
@@ -52,7 +62,7 @@ uint32_t contact_file_load(Fs &fs, const char *path, uint32_t max, On on, bool *
 
 /* Chunks in order from first, up to the first one missing or not full. */
 template <class Fs, class On>
-uint32_t contact_chunks_load(Fs &fs, const char *base, On on, uint32_t first = 0, bool *stopped_out = nullptr)
+uint32_t contact_chunks_load(Fs &fs, const char *base, On on, bool *failed, uint32_t first = 0)
 {
 	char path[CONTACT_CHUNK_PATH_MAX];
 	uint32_t total = 0;
@@ -60,15 +70,12 @@ uint32_t contact_chunks_load(Fs &fs, const char *base, On on, uint32_t first = 0
 
 	for (uint32_t chunk = first; !stopped; chunk++) {
 		contact_chunk_path(path, base, chunk);
-		const uint32_t n = contact_file_load(fs, path, CONTACT_CHUNK_RECS, on, &stopped);
+		const uint32_t n = contact_file_load(fs, path, CONTACT_CHUNK_RECS, on, &stopped, failed);
 
 		total += n;
 		if (n < CONTACT_CHUNK_RECS) {
 			break;
 		}
-	}
-	if (stopped_out) {
-		*stopped_out = stopped;
 	}
 	return total;
 }
@@ -186,12 +193,15 @@ template <class Fs> bool contact_chunks_migrate(Fs &fs, const char *base, uint32
 }
 
 /* Loads the legacy file, and the chunks a cut move left past it, then moves it into chunks;
- * without a legacy file, loads the chunks. The load order is the legacy file's. */
-template <class Fs, class On> uint32_t contact_store_load(Fs &fs, const char *base, On on, bool *migrated)
+ * without a legacy file, loads the chunks. The load order is the legacy file's. *failed: a file
+ * could not be read, nothing was moved, and the caller must not save over what it did not get. */
+template <class Fs, class On>
+uint32_t contact_store_load(Fs &fs, const char *base, On on, bool *migrated, bool *failed)
 {
 	*migrated = false;
+	*failed = false;
 	if (!fs.exists(base)) {
-		return contact_chunks_load(fs, base, on);
+		return contact_chunks_load(fs, base, on, failed);
 	}
 
 	char path[CONTACT_CHUNK_PATH_MAX];
@@ -202,24 +212,33 @@ template <class Fs, class On> uint32_t contact_store_load(Fs &fs, const char *ba
 		stopped = stopped || !on(rec);
 		n += stopped ? 0 : 1;
 		return true;
-	}, &never);
+	}, &never, failed);
 
 	contact_chunk_path(path, base, recs / CONTACT_CHUNK_RECS);
 	const bool resumed = recs % CONTACT_CHUNK_RECS == 0 && fs.exists(path);
 
-	if (resumed && !stopped) {
-		n += contact_chunks_load(fs, base, on, recs / CONTACT_CHUNK_RECS);
+	if (resumed && !stopped && !*failed) {
+		n += contact_chunks_load(fs, base, on, failed, recs / CONTACT_CHUNK_RECS);
 	}
-	*migrated = contact_chunks_migrate(fs, base, recs, resumed);
+	*migrated = !*failed && contact_chunks_migrate(fs, base, recs, resumed);
 	return n;
 }
 
-/* contact_chunks_save(), refused while a legacy file is still to be moved: chunks written then
- * would be read as the tail of a cut move. */
+/* contact_chunks_save(). A legacy file still to be moved is moved first, and the save is refused
+ * if that fails: chunks written then would be read as the tail of a cut move. */
 template <class Fs, class Next>
 bool contact_store_save(Fs &fs, const char *base, Next next, uint32_t *saved, uint32_t *rewritten)
 {
 	*saved = 0;
 	*rewritten = 0;
-	return !fs.exists(base) && contact_chunks_save(fs, base, next, saved, rewritten);
+	if (fs.exists(base)) {
+		bool migrated;
+		bool failed;
+
+		contact_store_load(fs, base, [](const uint8_t *) { return true; }, &migrated, &failed);
+		if (!migrated) {
+			return false;
+		}
+	}
+	return contact_chunks_save(fs, base, next, saved, rewritten);
 }

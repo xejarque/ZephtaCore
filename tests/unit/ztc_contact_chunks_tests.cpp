@@ -14,6 +14,8 @@ public:
 	std::map<std::string, Bytes> files;
 	std::vector<std::string> writes;
 	int fail_write_at = -1;  /* open_write number that fails, -1 none */
+	bool fail_all_writes = false;
+	std::string unreadable;  /* this file's reads return an error */
 
 	bool exists(const char *p) { return files.count(p) != 0; }
 	bool remove(const char *p) { files.erase(p); return true; }
@@ -22,10 +24,12 @@ public:
 		if (!exists(p)) return false;
 		_r = files[p];
 		_rpos = 0;
+		_rfail = unreadable == p;
 		return true;
 	}
 	long read(uint8_t *buf, size_t len)
 	{
+		if (_rfail) return -5;
 		size_t n = std::min(len, _r.size() - _rpos);
 		std::copy(_r.begin() + _rpos, _r.begin() + _rpos + n, buf);
 		_rpos += n;
@@ -34,7 +38,7 @@ public:
 	void close_read() {}
 	bool open_write(const char *p)
 	{
-		_fail = fail_write_at == (int)writes.size();
+		_fail = fail_all_writes || fail_write_at == (int)writes.size();
 		writes.push_back(p);
 		_wpath = p;
 		_w = exists(p) ? files[p] : Bytes();
@@ -62,6 +66,7 @@ private:
 	size_t _rpos = 0, _wpos = 0;
 	std::string _wpath;
 	bool _fail = false;
+	bool _rfail = false;
 };
 
 Bytes record(uint32_t id)
@@ -99,16 +104,17 @@ std::vector<uint32_t> range(uint32_t from, uint32_t n)
 	return v;
 }
 
-std::vector<uint32_t> load(MemFs &fs, bool *migrated = nullptr, uint32_t accept = UINT32_MAX)
+std::vector<uint32_t> load(MemFs &fs, bool *migrated = nullptr, uint32_t accept = UINT32_MAX,
+			   bool *failed = nullptr)
 {
 	std::vector<uint32_t> got;
-	bool m;
+	bool m, f;
 	auto on = [&](const uint8_t *rec) {
 		if (got.size() >= accept) return false;
 		got.push_back(rec[0] | (rec[1] << 8));
 		return true;
 	};
-	contact_store_load(fs, "/lfs/contacts3", on, migrated ? migrated : &m);
+	contact_store_load(fs, "/lfs/contacts3", on, migrated ? migrated : &m, failed ? failed : &f);
 	return got;
 }
 
@@ -217,7 +223,10 @@ TEST(cchunk_migrate_cut, "ZTC-CCHUNK-005", "A cut move keeps every contact: the 
 		CHECK(!migrated && fs.exists("/lfs/contacts3"));
 		Host h;
 		h.ids = range(1, 61);
-		CHECK(!save(fs, h));  /* no chunk save while the move is pending */
+		fs.fail_all_writes = true;
+		CHECK(!save(fs, h));  /* no chunk save while the move cannot finish */
+		CHECK(fs.exists("/lfs/contacts3"));
+		fs.fail_all_writes = false;
 		fs.fail_write_at = -1;
 		CHECK(load(fs, &migrated) == range(1, 60));
 		CHECK(migrated && !fs.exists("/lfs/contacts3"));
@@ -232,10 +241,12 @@ TEST(cchunk_round_trip, "ZTC-CCHUNK-006", "Chunks give the same bytes in the sam
 	CHECK(save(fs, h));
 	CHECK(fs.files.size() == 20);
 	std::vector<Bytes> got;
+	bool failed = false;
 	contact_chunks_load(fs, "/lfs/contacts3", [&got](const uint8_t *rec) {
 		got.emplace_back(rec, rec + CONTACT_REC_SZ);
 		return true;
-	});
+	}, &failed);
+	CHECK(!failed);
 	Bytes flat;
 	for (auto &r : got) flat.insert(flat.end(), r.begin(), r.end());
 	CHECK(flat == legacy(h.ids));
@@ -243,4 +254,41 @@ TEST(cchunk_round_trip, "ZTC-CCHUNK-006", "Chunks give the same bytes in the sam
 	MemFs old;
 	old.files["/lfs/contacts3"] = legacy(range(1, 60));
 	CHECK(load(old, nullptr, 40) == range(1, 40));
+}
+
+TEST(cchunk_read_error, "ZTC-CCHUNK-007", "A file that cannot be read is reported and nothing is moved or removed") {
+	MemFs fs;
+	fs.files["/lfs/contacts3"] = legacy(range(1, 60));
+	fs.files[chunk(0)] = legacy(range(500, 26));
+	const auto before = fs.files;
+	fs.unreadable = "/lfs/contacts3";
+	bool migrated = true, failed = false;
+	CHECK(load(fs, &migrated, UINT32_MAX, &failed).empty());
+	CHECK(failed && !migrated && fs.files == before);
+	Host h;
+	h.ids = range(1, 3);
+	CHECK(!save(fs, h));
+	CHECK(fs.files == before);
+
+	MemFs chunks;
+	h.ids = range(1, 60);
+	CHECK(save(chunks, h));
+	chunks.unreadable = chunk(1);
+	failed = false;
+	CHECK(load(chunks, nullptr, UINT32_MAX, &failed) == range(1, 26));
+	CHECK(failed);
+}
+
+TEST(cchunk_save_finishes_move, "ZTC-CCHUNK-008", "A save finishes a move that failed at load, then writes its own contacts") {
+	MemFs fs;
+	fs.files["/lfs/contacts3"] = legacy(range(1, 60));
+	fs.fail_write_at = 0;
+	bool migrated = true;
+	CHECK(load(fs, &migrated) == range(1, 60));
+	CHECK(!migrated);
+	Host h;
+	h.ids = range(1, 61);
+	CHECK(save(fs, h));
+	CHECK(!fs.exists("/lfs/contacts3"));
+	CHECK(load(fs) == range(1, 61));
 }

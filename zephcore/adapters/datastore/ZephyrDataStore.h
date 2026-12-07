@@ -90,6 +90,7 @@ private:
 
 	/* Fallback to internal if no external */
 	static constexpr const char *INT_CONTACTS_FILE = "/lfs/contacts3";
+	static constexpr uint32_t INT_MTKEYS_MAX = 224;  /* ZTC: two 4 KB blocks of 36 B records */
 	static constexpr const char *INT_CHANNELS_FILE = "/lfs/channels2";
 	static constexpr const char *INT_MTKEYS_FILE = "/lfs/mtkeys";   /* ZTC */
 	static constexpr const char *INT_MT_REV_FILE = "/lfs/mt_rev";   /* ZTC */
@@ -119,5 +120,6 @@ private:
 	void migrateToExternalFS();
 	void migrateContactChunksToExternalFS();                          /* ZTC */
 	void removeContactChunks(const char *base, const char *kept_base); /* ZTC */
+	bool _contacts_unread = false;  /* ZTC: a contact file could not be read */
 	bool copyFile(const char *src, const char *dst);
 };

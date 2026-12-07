@@ -42,7 +42,13 @@ same twice. On a 128 KB `/lfs` (32 blocks of 4 KB, nRF52840 `nrf52_partitions_sd
 - A stale chunk set after a downgrade, together with a `contacts3` of exactly a multiple of 26 records, is taken for
   a cut move: stale contacts are added after the real ones. They are not lost ones.
 - Space on a 128 KB `/lfs` with 510 contacts, in 4 KB blocks: metadata pairs 2 (4 if the root directory splits),
-  contacts 20, channels (40 x 68 B) 1, `adv_blobs` (20 x 180 B) 1, `mtkeys` (120 x 36 B) 2, `prefs.json` 1, legacy
+  contacts 20, channels (40 x 68 B) 1, `adv_blobs` (20 x 180 B) 1, `mtkeys` 2, `prefs.json` 1, legacy
   `new_prefs` 1; identity and markers are inline in metadata; the offline queue is RAM only. 28 to 30 of 32 at rest;
   the largest single write adds 2 (`mtkeys` rewrite), a contact save 1.
-- Not tried on hardware.
+- The `mtkeys` figure holds because a companion without `/ext` keeps at most 224 Meshtastic keys (it kept up to the
+  contact limit, 5 blocks at 510). With 224 keys all belonging to contacts, a further node's key is not stored.
+- A contact file that cannot be read is neither moved nor removed, and contacts are not saved until a reboot reads it.
+  A move that fails is tried again by the next save.
+- Not handled: a board that gets `/ext` for the first time while a move on `/lfs` is half done copies the head only.
+- Hardware (T1000-E, 2026-12-08): 510 contacts stored and kept across a reboot; 350 written by a build without this
+  change moved with none lost. The read-error and failed-move paths are covered by host tests only.
