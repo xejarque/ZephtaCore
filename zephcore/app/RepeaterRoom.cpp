@@ -14,6 +14,7 @@
 #include <adapters/sensors/ZephyrSensorManager.h>
 #include <helpers/AdvertDataHelpers.h>
 #include <helpers/TxtDataHelpers.h>
+#include <helpers/UTF8Helpers.h>
 #include <helpers/VirtualRoom.h>
 #include <mesh/Utils.h>
 #include <stdio.h>
@@ -239,8 +240,10 @@ void RepeaterMesh::roomAddPost(const mesh::Identity &author, const char *postDat
 		return;
 	}
 	_room_posts[_room_next_post_idx].author = author;
-	strncpy(_room_posts[_room_next_post_idx].text, postData, MAX_POST_TEXT_LEN);
-	_room_posts[_room_next_post_idx].text[MAX_POST_TEXT_LEN] = '\0';
+	/* ZTC: cut between characters, as the standalone room */
+	size_t text_len = mesh::validUtf8PrefixLength(postData, MAX_POST_TEXT_LEN);
+	memcpy(_room_posts[_room_next_post_idx].text, postData, text_len);
+	_room_posts[_room_next_post_idx].text[text_len] = '\0';
 	_room_posts[_room_next_post_idx].post_timestamp = getRTCClock()->getCurrentTimeUnique();
 	_room_next_post_idx = (_room_next_post_idx + 1) % MAX_UNSYNCED_POSTS;
 
