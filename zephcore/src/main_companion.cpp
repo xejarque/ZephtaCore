@@ -173,6 +173,7 @@ K_TIMER_DEFINE(housekeeping_timer, housekeeping_timer_fn, NULL);
 
 #ifdef ZEPHCORE_LORA
 static CompanionMesh *companion_mesh_ptr;
+static BaseSerialInterface *contact_dump_client;  /* who asked for the running dump */
 
 /* The thread running mesh_event_loop(), once it is running. */
 static k_tid_t mesh_thread;
@@ -297,6 +298,7 @@ static void companion_session_cleanup(void)
 	companion_mesh_ptr->cancelContactIterator();
 	companion_mesh_ptr->cancelSyncPending();
 	companion_mesh_ptr->cleanupSignState();
+	contact_dump_client = nullptr;
 #endif
 }
 
@@ -336,6 +338,15 @@ static void process_link_change(void)
 		companion_session_cleanup();
 		ui_notify(UI_EVENT_APP_DISCONNECTED);
 	}
+#ifdef ZEPHCORE_LORA
+	/* The dump belongs to the client that asked: another client staying
+	 * connected does not keep it alive. */
+	if (companion_mesh_ptr && contact_dump_client != nullptr &&
+	    !companion_serial.isClientConnected(contact_dump_client)) {
+		companion_mesh_ptr->cancelContactIterator();
+		contact_dump_client = nullptr;
+	}
+#endif
 }
 
 /* A binary companion client is listening on some transport (a USB text-CLI
@@ -358,10 +369,17 @@ static void process_companion_rx(void)
 #ifdef ZEPHCORE_LORA
 		/* A contact dump survives commands in between (the app talks to us
 		 * mid-sync); only CMD_APP_START or a disconnect ends it. */
+		bool was_dumping = companion_mesh_ptr->isContactIterActive();
+
 		if (!companion_mesh_ptr->handleCmdFrame(buf, len)) {
 			LOG_DBG("rx_process: unknown cmd 0x%02x len=%u", buf[0], (unsigned)len);
 			uint8_t err_rsp[] = { 0x01, 0x01 };  /* PACKET_ERROR, ERR_UNSUPPORTED */
 			companion_serial.writeFrame(err_rsp, sizeof(err_rsp));
+		}
+		if (!companion_mesh_ptr->isContactIterActive()) {
+			contact_dump_client = nullptr;
+		} else if (!was_dumping) {
+			contact_dump_client = companion_serial.source();
 		}
 #endif
 	}
@@ -383,10 +401,29 @@ static void run_contact_iteration(void)
 	if (!companion_mesh_ptr) {
 		return;
 	}
-	while (companion_serial.isConnected() && !companion_serial.isWriteBusy()) {
+	if (!companion_mesh_ptr->isContactIterActive()) {
+		contact_dump_client = nullptr;
+		return;
+	}
+	if (!companion_serial.isClientConnected(contact_dump_client)) {
+		companion_mesh_ptr->cancelContactIterator();
+		contact_dump_client = nullptr;
+		return;
+	}
+	/* The dump follows the client that asked, not the last command's */
+	companion_serial.answer(contact_dump_client);
+	while (companion_serial.isClientConnected(contact_dump_client) &&
+	       companion_serial.isConnected() && !companion_serial.isWriteBusy()) {
 		if (!companion_mesh_ptr->continueContactIteration()) {
+			contact_dump_client = nullptr;
 			break;  /* iteration complete */
 		}
+	}
+	companion_serial.answerSource();
+	if (companion_mesh_ptr->isContactIterActive() &&
+	    !companion_serial.isClientConnected(contact_dump_client)) {
+		companion_mesh_ptr->cancelContactIterator();
+		contact_dump_client = nullptr;
 	}
 #endif
 }

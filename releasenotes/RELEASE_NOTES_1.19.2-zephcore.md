@@ -90,3 +90,10 @@ On a companion's first start, an app that opened the USB port right away could h
 start-up random-number report was printed into the same port and looked like a broken message to the app. The
 report is no longer printed on boards where the console and the app share that port.
 Thanks to [@xejarque](https://github.com/xejarque) for the report ([#138](https://github.com/liquidraver/ZephCore/issues/138)).
+
+## A contact sync stays with the app that started it
+
+With the companion reachable by two apps at once (for example BLE and USB), a command from the second app during a
+contact sync moved the remaining contacts to it, and the first app missed contacts where its link was full. The
+contact sync now stays with the app that asked for it; if that app disconnects, the sync ends instead of continuing
+to the other one.
