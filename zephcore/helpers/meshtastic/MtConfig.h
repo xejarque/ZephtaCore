@@ -202,17 +202,6 @@ inline void shortName(const char *name, char out[5])
 	out[n] = '\0';
 }
 
-/* A node number's share of the fingerprint of a set of nodes: the fingerprint is the sum of the
- * shares, so it does not depend on order and changes when one node replaces another. */
-inline uint32_t nodeSetShare(uint32_t node)
-{
-	node ^= node >> 16;
-	node *= 0x7feb352du;
-	node ^= node >> 15;
-	node *= 0x846ca68bu;
-	return node ^ (node >> 16);
-}
-
 inline bool roleSendsEarly(uint8_t role) { return role == ROLE_ROUTER; }
 
 /* The contention window a frame draws from. Origin is a frame of our own; LateHeard is a

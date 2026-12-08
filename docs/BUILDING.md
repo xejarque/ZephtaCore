@@ -144,7 +144,7 @@ Set them in a board conf or with `-DCONFIG_...=`. The full list with help texts 
 | `ZEPHCORE_DEFAULT_TX_POWER_DBM` | 22 | Initial TX power; lower on boards with an external PA |
 | `ZEPHCORE_MAX_TX_POWER_DBM` | 22 | Hard cap, enforced by the radio adapter |
 | `ZEPHCORE_LORA_RX_DUTY_CYCLE` | n | Boot default for the RX duty cycle; the runtime setting is `set rxduty` |
-| `ZEPHCORE_MAX_CONTACTS` | 350 | Companion contact slots (boards short on RAM lower it; 510, the protocol's most, on boards with external flash or a 384 KB `/lfs` and the RAM for it) |
+| `ZEPHCORE_MAX_CONTACTS` | 350 | Companion contact slots (boards short on RAM lower it; 510, the protocol's most, on boards with the RAM for it; contacts take one 4 KB block per 26, ztc ADR 0032) |
 | `ZEPHCORE_MAX_CHANNELS` | 40 | Companion channel slots |
 | `ZEPHCORE_OFFLINE_QUEUE_BYTES` | 22656 | Companion offline message queue, in bytes (128 full frames) |
 | `ZEPHCORE_BLE_PASSKEY` | 123456 | BLE pairing PIN |

@@ -17,8 +17,10 @@ target_sources(zephcore_unit PRIVATE
   unit/region_pages_tests.cpp
   unit/vroom_tests.cpp
   unit/ztc_chat_tests.cpp
+  unit/ztc_contact_chunks_tests.cpp
   unit/ztc_dispatcher_tests.cpp
   unit/ztc_lora_timing_tests.cpp
+  unit/ztc_mt_contact_key_tests.cpp
   unit/ztc_policy_tests.cpp
   unit/ztc_prefs_json_tests.cpp
   unit/ztc_radio_tests.cpp
@@ -41,4 +43,5 @@ target_compile_definitions(zephcore_unit PRIVATE
 target_include_directories(zephcore_unit PRIVATE
   ${PRODUCTION}/helpers/meshtastic
   ${PRODUCTION}/helpers/ui
+  ${PRODUCTION}/adapters/datastore
 )

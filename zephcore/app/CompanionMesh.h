@@ -25,6 +25,8 @@
 #include <helpers/meshtastic/MtBridge.h>
 #include "MtRelayPort.h"
 #include <helpers/meshtastic/MtPolicy.h>
+#include <helpers/meshtastic/MtContactKey.h>
+#include <helpers/meshtastic/MtKeyCache.h>
 #endif
 
 /* Push notification codes */
@@ -366,6 +368,8 @@ private:
 	MtSource _mt_source{*this};
 	MtKey _mt_keys[MT_KEY_CACHE] = {};
 	uint8_t _mt_key_next = 0;
+	/* Public keys of nodes that are not contacts yet; a contact keeps its own (MtContactKey.h). */
+	mt::KeyCache<8> _mt_loose_keys;
 	/* Seeds the contact keys of Meshtastic nodes; derived from our private key (mtDeriveNodeSecret). */
 	uint8_t _mt_node_secret[32] = {};
 	bool _mt_ready = false;
@@ -435,9 +439,13 @@ private:
 	/* The packet id of the first try of the direct text (node, timestamp), 0 when it is not kept. */
 	uint32_t mtDirectId(uint32_t node, uint32_t timestamp) const;
 	void mtNoteDirect(uint32_t node, uint32_t timestamp, uint32_t id);
+	/* The Meshtastic contact of a node, null when there is none. */
+	ContactInfo *mtContactOf(uint32_t node);
+	/* The node's X25519 public key, from its contact or among the loose keys. */
+	bool mtPeerKey(uint32_t node, uint8_t key[32]);
 	void mtStoreKey(uint32_t node, const uint8_t key[32]);
-	bool mtKeyInUse(uint32_t node);
-	uint32_t mtKeyUsers();
+	/* A contact that is this node by its derived key: its number, no path, and its loose key. */
+	void mtAdoptContact(ContactInfo &c, uint32_t node);
 	/* The ACK of request_id to to, with the hop limit given, in the origin window. */
 	void mtSendAck(uint32_t to, uint32_t request_id, uint8_t hop_limit);
 	/* Our NodeInfo to a node on a channel (kNoChannel: the first one), asking for
@@ -581,6 +589,18 @@ public:
 	void clearJoystickAdminTag()           { _pending_joystick_admin_tag = 0; }
 	/* The joystick UI clears a stale out_path_len on its fallback flood. */
 	void markContactsDirtyPublic() { markContactsDirty(); }
+	/* ZTC: such a contact has no MeshCore path: its path field holds its key (MtContactKey.h). */
+	bool isMeshtasticContact(const ContactInfo &c)
+	{
+#if IS_ENABLED(CONFIG_ZEPHTACORE_MESHTASTIC)
+		uint32_t node;
+
+		return mtNodeOf(c, node);
+#else
+		(void)c;
+		return false;
+#endif
+	}
 private:
 #endif
 
