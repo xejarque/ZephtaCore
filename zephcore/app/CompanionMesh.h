@@ -589,6 +589,18 @@ public:
 	void clearJoystickAdminTag()           { _pending_joystick_admin_tag = 0; }
 	/* The joystick UI clears a stale out_path_len on its fallback flood. */
 	void markContactsDirtyPublic() { markContactsDirty(); }
+	/* ZTC: such a contact has no MeshCore path: its path field holds its key (MtContactKey.h). */
+	bool isMeshtasticContact(const ContactInfo &c)
+	{
+#if IS_ENABLED(CONFIG_ZEPHTACORE_MESHTASTIC)
+		uint32_t node;
+
+		return mtNodeOf(c, node);
+#else
+		(void)c;
+		return false;
+#endif
+	}
 private:
 #endif
 
