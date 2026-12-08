@@ -13,7 +13,6 @@
 #include <NodePrefs.h>
 #include <ContactInfo.h>
 #include <ChannelDetails.h>
-#include "MtKeyFile.h"             /* ZTC */
 #include <zephyr/sys/util_macro.h> /* ZTC */
 
 class DataStoreHost {
@@ -35,11 +34,6 @@ public:
 	bool savePrefs(const NodePrefs &prefs);  /* ZTC */
 	void loadContacts(DataStoreHost *host);
 	void saveContacts(DataStoreHost *host);
-	/* ZTC: Meshtastic node public keys (Zephtacore PKI), see MtKeyFile. */
-	bool getMtKey(uint32_t node, uint8_t key[32]);
-	MtKeyResult putMtKey(uint32_t node, const uint8_t key[32], uint32_t max_keys, MtKeyKeep keep,
-			     void *ctx, MtKeyEpoch epoch);
-	bool removeMtKey(uint32_t node);
 
 	void loadChannels(DataStoreHost *host);
 	void saveChannels(DataStoreHost *host);
@@ -97,12 +91,9 @@ private:
 
 	mesh::RTCClock *_clock;
 	bool _has_ext_fs;
-	/* ZTC: only builds with the Meshtastic bridge look keys up. */
-	MtKeyFile<IS_ENABLED(CONFIG_ZEPHTACORE_MESHTASTIC) ? 4 : 1> _mtkeys;
 
 	/* Get path based on external availability */
 	const char *contactsFile() const { return _has_ext_fs ? EXT_CONTACTS_FILE : INT_CONTACTS_FILE; }
-	const char *mtKeysFile() const { return _has_ext_fs ? EXT_MTKEYS_FILE : INT_MTKEYS_FILE; }    /* ZTC */
 	const char *mtRevFile() const { return _has_ext_fs ? EXT_MT_REV_FILE : INT_MT_REV_FILE; }       /* ZTC */
 	const char *channelsFile() const { return _has_ext_fs ? EXT_CHANNELS_FILE : INT_CHANNELS_FILE; }
 	const char *advBlobsFile() const { return _has_ext_fs ? EXT_ADV_BLOBS_FILE : INT_ADV_BLOBS_FILE; }
@@ -117,5 +108,9 @@ private:
 	bool prefsRadioImplausible() const;
 	bool hasOldSettingsFile() const;
 	void migrateToExternalFS();
+	void removeLegacyContactFiles();                                  /* ZTC */
+	void migrateContactChunksToExternalFS();                          /* ZTC */
+	void removeContactChunks(const char *base, const char *kept_base); /* ZTC */
+	bool _contacts_unread = false;  /* ZTC: a contact file could not be read */
 	bool copyFile(const char *src, const char *dst);
 };

@@ -211,8 +211,11 @@ int ContactsScreen::buildSubmenuItems(const char *items[], char text[][48], int 
 		if (n < max_items) { _idx_repeater_admin = n; items[n++] = "[>] Admin"; }
 	}
 
-	if (n < max_items) { _idx_edit_path = n; items[n++] = "[~] Edit path"; }
-	if (n < max_items) { _idx_reset_path = n; items[n++] = "[>] Reset path"; }
+	/* ZTC: a Meshtastic contact has no path to edit; its path field holds its key */
+	CompanionMesh *companion = static_cast<CompanionMesh *>(_task->getMesh());
+	bool has_path = !(companion && companion->isMeshtasticContact(_active_contact));
+	if (has_path && n < max_items) { _idx_edit_path = n; items[n++] = "[~] Edit path"; }
+	if (has_path && n < max_items) { _idx_reset_path = n; items[n++] = "[>] Reset path"; }
 	if (n < max_items) {
 		_idx_favorite = n;
 		snprintf(text[n], 48, "[~] Favourite: %s", (_active_contact.flags & 0x01) ? "yes" : "no");

@@ -23,3 +23,4 @@ Fork-specific ADRs for ZephtaCore. Upstream ZephCore ADRs live in [../README.md]
 | [0028](0028-meshtastic-origin-window-from-channel-utilisation.md) | Own Meshtastic frame contention window sized from Meshtastic channel utilisation alone |
 | [0030](0030-offline-queue-in-bytes.md) | Companion offline message queue sized in bytes (128 full frames default) |
 | [0031](0031-upstream-sync-and-fork-seams.md) | Upstream sync workflow, Thin-Seam & Sidecar architecture, and Upstream-First policy |
+| [0032](0032-contacts-in-chunk-files.md) | Companion contacts in one-block chunk files; a save rewrites only what changed |

@@ -2504,9 +2504,12 @@ bool CompanionMesh::handleCmdAddUpdateContact(const uint8_t *data, size_t len)
 		bool mt_known = existing && mtNodeOf(*existing, mt_node);
 
 		/* The app does not carry sync_since: keep the node number of a
-		 * Meshtastic contact or an edit would turn it into a MeshCore one. */
+		 * Meshtastic contact or an edit would turn it into a MeshCore one.
+		 * Its path field holds the node's key (MtContactKey.h). */
 		if (mt_known) {
 			c.sync_since = mt_node;
+			c.out_path_len = existing->out_path_len;
+			memcpy(c.out_path, existing->out_path, sizeof(c.out_path));
 		}
 		/* Marking a Meshtastic node a favourite asks it, once, for its NodeInfo. */
 		bool mt_asks = mt_known && mtFavouriteAsks(*existing, c.flags, mt_node);
