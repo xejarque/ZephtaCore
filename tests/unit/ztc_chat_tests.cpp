@@ -38,6 +38,11 @@ struct ChatMesh : BaseChatMesh {
     void onContactResponse(const ContactInfo&, const uint8_t*, uint8_t) override {}
     bool forward = false;
     bool allowPacketForward(const mesh::Packet*) override { return forward; }
+    bool overwrite = false;
+    int overwritten = 0;
+    bool shouldOverwriteWhenFull() const override { return overwrite; }
+    bool isForeignContact(const ContactInfo& c) const override { return c.sync_since != 0; }
+    void onContactOverwrite(const uint8_t*) override { overwritten++; }
 };
 struct ChatFixture {
     test_support::Clock clock;
@@ -58,7 +63,46 @@ struct DualMesh : mesh::Mesh {
     int searchSecondaryPeersByHash(const uint8_t*) override { return 1; }
     void getSecondaryPeerSharedSecret(uint8_t* s, int) override { memset(s, 2, PUB_KEY_SIZE); }
 };
+ContactInfo numbered(int n, uint32_t heard, uint32_t mt_node = 0, uint8_t flags = 0) {
+    ContactInfo c{};
+    c.id.pub_key[0] = uint8_t(n);
+    c.id.pub_key[1] = uint8_t(n >> 8);
+    c.id.pub_key[2] = 0x5C;
+    c.type = ADV_TYPE_CHAT;
+    c.lastmod = heard;
+    c.sync_since = mt_node;
+    c.flags = flags;
+    return c;
+}
+bool holds(ChatMesh &mesh, int n) {
+    return mesh.lookupContactByPubKey(numbered(n, 0).id.pub_key, PUB_KEY_SIZE) != nullptr;
+}
 }  // namespace
+
+TEST(full_table_foreign_first, "ZTC-CHAT-006", "A full table drops the bridge contact heard longest ago, overwrite off included, and never a favourite") {
+    ChatFixture f;
+    CHECK(f.mesh.addContact(numbered(1, 10)));              // oldest of all, MeshCore
+    CHECK(f.mesh.addContact(numbered(2, 20, 7, 0x01)));     // oldest bridge contact, a favourite
+    CHECK(f.mesh.addContact(numbered(3, 40, 8)));
+    CHECK(f.mesh.addContact(numbered(4, 30, 9)));
+    for (int i = 5; i <= MAX_CONTACTS; ++i) CHECK(f.mesh.addContact(numbered(i, 100)));
+    CHECK(f.mesh.addContact(numbered(900, 200)));
+    CHECK(!holds(f.mesh, 4) && holds(f.mesh, 900));
+    CHECK(f.mesh.addContact(numbered(901, 200, 11)));       // a new bridge contact does the same
+    CHECK(!holds(f.mesh, 3) && holds(f.mesh, 901));
+    CHECK(holds(f.mesh, 1) && holds(f.mesh, 2));
+    CHECK(f.mesh.overwritten == 2 && f.mesh.getNumContacts() == MAX_CONTACTS);
+}
+
+TEST(full_table_no_foreign, "ZTC-CHAT-007", "With no bridge contact to drop, a full table behaves as upstream: refused, or the oldest with overwrite on") {
+    ChatFixture f;
+    for (int i = 1; i <= MAX_CONTACTS; ++i) CHECK(f.mesh.addContact(numbered(i, 100 + i)));
+    CHECK(!f.mesh.addContact(numbered(900, 500)));
+    CHECK(f.mesh.overwritten == 0);
+    f.mesh.overwrite = true;
+    CHECK(f.mesh.addContact(numbered(900, 500)));
+    CHECK(!holds(f.mesh, 1) && holds(f.mesh, 900) && f.mesh.overwritten == 1);
+}
 
 TEST(flood_full_path, "ZTC-CHAT-002", "A flood that already carries 63 one-byte hops is not forwarded") {
     ChatFixture f; f.mesh.forward = true;

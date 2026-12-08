@@ -77,12 +77,34 @@ void BaseChatMesh::bootstrapRTCfromContacts() {
   }
 }
 
+// ZEPHCORE: the bridge contact, not a favourite, heard longest ago; -1 if there is none (ztc ADR 0033)
+int BaseChatMesh::oldestForeignContact() const {
+  int oldest = -1;
+  for (int i = 0; i < num_contacts; i++) {
+    const ContactInfo& c = contacts[i];
+    if ((c.flags & 0x01) == 0 && isForeignContact(c) && (oldest < 0 || c.lastmod < contacts[oldest].lastmod)) {
+      oldest = i;
+    }
+  }
+  return oldest;
+}
+// ZEPHCORE: end
+
 ContactInfo* BaseChatMesh::allocateContactSlot(bool transient_only) {
   // ZEPHCORE: anon (ADV_TYPE_NONE) slots are interspersed with real contacts
   // instead of reserved at the front (upstream 07648e33's restructure was not
   // adopted, see devdocs/UPSTREAM_TRACKER.md); eviction never takes a
   // favourite or an anon slot.
   int max_slots = transient_only ? (MAX_CONTACTS + MAX_ANON_CONTACTS) : MAX_CONTACTS;
+  // ZEPHCORE: a full table first drops a bridge's contact, overwrite off included (ztc ADR 0033)
+  if (!transient_only && num_contacts >= max_slots) {
+    int idx = oldestForeignContact();
+    if (idx >= 0) {
+      onContactOverwrite(contacts[idx].id.pub_key);
+      return &contacts[idx];
+    }
+  }
+  // ZEPHCORE: end
   if (num_contacts < max_slots) {
     return &contacts[num_contacts++];
   } else if (transient_only || shouldOverwriteWhenFull()) {

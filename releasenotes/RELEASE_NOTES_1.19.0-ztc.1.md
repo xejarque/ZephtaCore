@@ -10,6 +10,7 @@ Based on **[ZephCore 1.19.0](RELEASE_NOTES_1.19.0-zephcore.md)** (`0076c921`).
 - **Repeater permissions:** `set ro.password` configures a read-only login. Admin, guest, and read-only passwords must differ. Guest login no longer lowers an existing higher role, a full admin-only ACL refuses a new key, and `setperm` rejects empty and one-character keys.
 - **Validation:** Room requests are deduplicated; malformed UTF-8 messages and commands are dropped; the GPS guard reports out-of-range coordinates as `rej coord`. Repeater and room receive stats report malformed text with flag `0x100`.
 - **SX1262:** The adjacent-channel receiver fix previously enabled on some boards now defaults on for all SX1262 boards.
+- **Full contact list (companion):** a new contact now takes the place of the Meshtastic node heard longest ago, even with "overwrite oldest" off. Favourites are never removed; with no Meshtastic node left, the list behaves as before.
 
 ## Fixes on top of 1.19.0
 
