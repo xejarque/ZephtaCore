@@ -14,7 +14,6 @@ public:
 	std::map<std::string, Bytes> files;
 	std::vector<std::string> writes;
 	int fail_write_at = -1;  /* open_write number that fails, -1 none */
-	bool fail_all_writes = false;
 	std::string unreadable;  /* this file's reads return an error */
 
 	bool exists(const char *p) { return files.count(p) != 0; }
@@ -38,7 +37,7 @@ public:
 	void close_read() {}
 	bool open_write(const char *p)
 	{
-		_fail = fail_all_writes || fail_write_at == (int)writes.size();
+		_fail = fail_write_at == (int)writes.size();
 		writes.push_back(p);
 		_wpath = p;
 		_w = exists(p) ? files[p] : Bytes();
@@ -104,29 +103,28 @@ std::vector<uint32_t> range(uint32_t from, uint32_t n)
 	return v;
 }
 
-std::vector<uint32_t> load(MemFs &fs, bool *migrated = nullptr, uint32_t accept = UINT32_MAX,
-			   bool *failed = nullptr)
+std::vector<uint32_t> load(MemFs &fs, uint32_t accept = UINT32_MAX, bool *failed = nullptr)
 {
 	std::vector<uint32_t> got;
-	bool m, f;
+	bool f = false;
 	auto on = [&](const uint8_t *rec) {
 		if (got.size() >= accept) return false;
 		got.push_back(rec[0] | (rec[1] << 8));
 		return true;
 	};
-	contact_store_load(fs, "/lfs/contacts3", on, migrated ? migrated : &m, failed ? failed : &f);
+	contact_chunks_load(fs, "/lfs/contacts3", on, failed ? failed : &f);
 	return got;
 }
 
 bool save(MemFs &fs, Host &h, uint32_t *rewritten = nullptr)
 {
 	uint32_t saved, rw;
-	bool ok = contact_store_save(fs, "/lfs/contacts3", h.next(), &saved, &rw);
+	bool ok = contact_chunks_save(fs, "/lfs/contacts3", h.next(), &saved, &rw);
 	if (rewritten) *rewritten = rw;
 	return ok;
 }
 
-Bytes legacy(const std::vector<uint32_t> &ids)
+Bytes flat_records(const std::vector<uint32_t> &ids)
 {
 	Bytes f;
 	for (uint32_t id : ids) {
@@ -151,7 +149,7 @@ TEST(cchunk_layout, "ZTC-CCHUNK-001", "Contacts go to <base>.0.. in chunks of 26
 	CHECK(fs.files[chunk(0)].size() == 26 * CONTACT_REC_SZ);
 	CHECK(fs.files[chunk(1)].size() == 26 * CONTACT_REC_SZ);
 	CHECK(fs.files[chunk(2)].size() == 8 * CONTACT_REC_SZ);
-	CHECK(fs.files[chunk(0)] == legacy(range(1, 26)));
+	CHECK(fs.files[chunk(0)] == flat_records(range(1, 26)));
 	CHECK(load(fs) == range(1, 60));
 }
 
@@ -193,48 +191,27 @@ TEST(cchunk_shrink, "ZTC-CCHUNK-003", "A shrink removes the chunks past the last
 	CHECK(load(fs).empty());
 }
 
-TEST(cchunk_migrate, "ZTC-CCHUNK-004", "The legacy contacts3 file loads in order, moves into chunks and is removed; stale chunks go") {
+TEST(cchunk_failed_write, "ZTC-CCHUNK-004", "A chunk write that fails reports the save failed and leaves that chunk as it was") {
 	MemFs fs;
-	fs.files["/lfs/contacts3"] = legacy(range(1, 60));
-	fs.files[chunk(0)] = legacy(range(500, 26));  /* stale chunks from before a downgrade */
-	fs.files[chunk(1)] = legacy(range(600, 26));
-	fs.files[chunk(2)] = legacy(range(700, 26));
-	fs.files[chunk(3)] = legacy(range(800, 5));
-	bool migrated = false;
-	CHECK(load(fs, &migrated) == range(1, 60));
-	CHECK(migrated);
-	CHECK(!fs.exists("/lfs/contacts3") && !fs.exists(chunk(3).c_str()));
-	CHECK(fs.files.size() == 3);
-	CHECK(fs.files[chunk(2)] == legacy(range(53, 8)));
-	CHECK(load(fs) == range(1, 60));
 	Host h;
 	h.ids = range(1, 60);
-	uint32_t rw;
-	CHECK(save(fs, h, &rw) && rw == 0);
+	CHECK(save(fs, h));
+	h.ids[30] = 999;
+	fs.fail_write_at = (int)fs.writes.size();
+	CHECK(!save(fs, h));
+	CHECK(load(fs) == range(1, 60));
+	fs.fail_write_at = -1;
+	CHECK(save(fs, h));
+	CHECK(load(fs) == h.ids);
 }
 
-TEST(cchunk_migrate_cut, "ZTC-CCHUNK-005", "A cut move keeps every contact: the legacy file holds the head, chunks the tail, and the next load finishes it") {
-	for (int cut = 0; cut < 6; cut++) {
-		MemFs fs;
-		fs.files["/lfs/contacts3"] = legacy(range(1, 60));
-		fs.fail_write_at = cut;
-		bool migrated = true;
-		CHECK(load(fs, &migrated) == range(1, 60));
-		CHECK(!migrated && fs.exists("/lfs/contacts3"));
-		Host h;
-		h.ids = range(1, 61);
-		fs.fail_all_writes = true;
-		CHECK(!save(fs, h));  /* no chunk save while the move cannot finish */
-		CHECK(fs.exists("/lfs/contacts3"));
-		fs.fail_all_writes = false;
-		fs.fail_write_at = -1;
-		CHECK(load(fs, &migrated) == range(1, 60));
-		CHECK(migrated && !fs.exists("/lfs/contacts3"));
-		CHECK(load(fs) == range(1, 60));
-	}
+TEST(cchunk_legacy_ignored, "ZTC-CCHUNK-005", "The single contacts3 file is not read") {
+	MemFs fs;
+	fs.files["/lfs/contacts3"] = flat_records(range(1, 60));
+	CHECK(load(fs).empty());
 }
 
-TEST(cchunk_round_trip, "ZTC-CCHUNK-006", "Chunks give the same bytes in the same order as the legacy file; a full host stops the load there") {
+TEST(cchunk_round_trip, "ZTC-CCHUNK-006", "Chunks give the records' bytes in order; a full host stops the load there") {
 	MemFs fs;
 	Host h;
 	h.ids = range(1, 510);
@@ -249,46 +226,17 @@ TEST(cchunk_round_trip, "ZTC-CCHUNK-006", "Chunks give the same bytes in the sam
 	CHECK(!failed);
 	Bytes flat;
 	for (auto &r : got) flat.insert(flat.end(), r.begin(), r.end());
-	CHECK(flat == legacy(h.ids));
-	CHECK(load(fs, nullptr, 100) == range(1, 100));
-	MemFs old;
-	old.files["/lfs/contacts3"] = legacy(range(1, 60));
-	CHECK(load(old, nullptr, 40) == range(1, 40));
+	CHECK(flat == flat_records(h.ids));
+	CHECK(load(fs, 100) == range(1, 100));
 }
 
-TEST(cchunk_read_error, "ZTC-CCHUNK-007", "A file that cannot be read is reported and nothing is moved or removed") {
+TEST(cchunk_read_error, "ZTC-CCHUNK-007", "A chunk that cannot be read is reported and the load stops there") {
 	MemFs fs;
-	fs.files["/lfs/contacts3"] = legacy(range(1, 60));
-	fs.files[chunk(0)] = legacy(range(500, 26));
-	const auto before = fs.files;
-	fs.unreadable = "/lfs/contacts3";
-	bool migrated = true, failed = false;
-	CHECK(load(fs, &migrated, UINT32_MAX, &failed).empty());
-	CHECK(failed && !migrated && fs.files == before);
 	Host h;
-	h.ids = range(1, 3);
-	CHECK(!save(fs, h));
-	CHECK(fs.files == before);
-
-	MemFs chunks;
 	h.ids = range(1, 60);
-	CHECK(save(chunks, h));
-	chunks.unreadable = chunk(1);
-	failed = false;
-	CHECK(load(chunks, nullptr, UINT32_MAX, &failed) == range(1, 26));
-	CHECK(failed);
-}
-
-TEST(cchunk_save_finishes_move, "ZTC-CCHUNK-008", "A save finishes a move that failed at load, then writes its own contacts") {
-	MemFs fs;
-	fs.files["/lfs/contacts3"] = legacy(range(1, 60));
-	fs.fail_write_at = 0;
-	bool migrated = true;
-	CHECK(load(fs, &migrated) == range(1, 60));
-	CHECK(!migrated);
-	Host h;
-	h.ids = range(1, 61);
 	CHECK(save(fs, h));
-	CHECK(!fs.exists("/lfs/contacts3"));
-	CHECK(load(fs) == range(1, 61));
+	fs.unreadable = chunk(1);
+	bool failed = false;
+	CHECK(load(fs, UINT32_MAX, &failed) == range(1, 26));
+	CHECK(failed);
 }

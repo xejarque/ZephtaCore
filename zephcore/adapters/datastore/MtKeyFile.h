@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: MIT
  * Meshtastic node public keys (Zephtacore PKI) in a file of 36 byte records, node (u32 LE)
- * then the X25519 key, appended as learned. Shared by every role's store.
+ * then the X25519 key, appended as learned. A repeater's store; a companion keeps keys in contacts.
  */
 
 #pragma once

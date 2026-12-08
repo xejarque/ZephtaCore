@@ -174,21 +174,8 @@ private:
 
 void ZephyrDataStore::migrateToExternalFS()
 {
-	/* ZTC: /ext chunk 0 from an earlier boot is the current copy; an internal file is stale */
-	char ext_chunk0[CONTACT_CHUNK_PATH_MAX];
-
-	contact_chunk_path(ext_chunk0, EXT_CONTACTS_FILE, 0);
-	const bool ext_had_chunks = zephcore_fs_exists(ext_chunk0);
-
-	/* Migrate contacts from internal to external if not present */
-	if (!ext_had_chunks && !zephcore_fs_exists(EXT_CONTACTS_FILE) && zephcore_fs_exists(INT_CONTACTS_FILE)) {
-		LOG_INF("Migrating contacts to external storage");
-		if (copyFile(INT_CONTACTS_FILE, EXT_CONTACTS_FILE)) {
-			zephcore_fs_remove(INT_CONTACTS_FILE);
-		}
-	}
-
-	/* ZTC: contact chunks, last first, so /ext chunk 0 means every chunk was copied */
+	/* ZTC: contact chunks, last first, so /ext chunk 0 means every chunk was copied. The single
+	 * contacts3 file is not carried over (ztc ADR 0032). */
 	migrateContactChunksToExternalFS();
 
 	/* Migrate channels */
@@ -218,24 +205,10 @@ void ZephyrDataStore::migrateToExternalFS()
 		}
 	}
 
-	/* ZTC: migrate the Meshtastic node keys: mtKeysFile() follows /ext */
-	if (!zephcore_fs_exists(EXT_MTKEYS_FILE) && zephcore_fs_exists(INT_MTKEYS_FILE)) {
-		LOG_INF("Migrating mtkeys to QSPI");
-		if (copyFile(INT_MTKEYS_FILE, EXT_MTKEYS_FILE)) {
-			zephcore_fs_remove(INT_MTKEYS_FILE);
-		}
-	}
-
 	/* Clean up old files on internal if they exist on external */
-	if ((ext_had_chunks || zephcore_fs_exists(EXT_CONTACTS_FILE)) && zephcore_fs_exists(INT_CONTACTS_FILE)) {
-		zephcore_fs_remove(INT_CONTACTS_FILE);
-	}
 	removeContactChunks(INT_CONTACTS_FILE, EXT_CONTACTS_FILE);  /* ZTC */
 	if (zephcore_fs_exists(EXT_CHANNELS_FILE) && zephcore_fs_exists(INT_CHANNELS_FILE)) {
 		zephcore_fs_remove(INT_CHANNELS_FILE);
-	}
-	if (zephcore_fs_exists(EXT_MTKEYS_FILE) && zephcore_fs_exists(INT_MTKEYS_FILE)) {  /* ZTC */
-		zephcore_fs_remove(INT_MTKEYS_FILE);
 	}
 	if (zephcore_fs_exists(EXT_ADV_BLOBS_FILE) && zephcore_fs_exists(INT_ADV_BLOBS_FILE)) {
 		zephcore_fs_remove(INT_ADV_BLOBS_FILE);
@@ -318,7 +291,6 @@ bool ZephyrDataStore::formatFileSystem()
 
 	lfs_mounted = mounted;
 	ext_lfs_mounted = ext_mounted;
-	_mtkeys.forget();  /* ZTC */
 
 	LOG_INF("formatFileSystem: mount() returned %d", mounted ? 1 : 0);
 	return mounted;
@@ -590,23 +562,38 @@ static bool next_contact_record(DataStoreHost *host, uint32_t *cursor, uint8_t r
 	return false;
 }
 
+/* ZTC: the single contact file and the companion's key file of earlier firmware are not read
+ * (ztc ADR 0032): their space is needed. */
+void ZephyrDataStore::removeLegacyContactFiles()
+{
+	static const char *const legacy[] = {INT_CONTACTS_FILE, INT_MTKEYS_FILE, EXT_CONTACTS_FILE,
+					     EXT_MTKEYS_FILE};
+	const size_t present = _has_ext_fs ? ARRAY_SIZE(legacy) : 2;
+
+	for (size_t i = 0; i < present; i++) {
+		if (zephcore_fs_exists(legacy[i])) {
+			LOG_INF("removing %s", legacy[i]);
+			zephcore_fs_remove(legacy[i]);
+		}
+	}
+}
+
 void ZephyrDataStore::loadContacts(DataStoreHost *host)
 {
 	const char *base = contactsFile();
 	ContactFs fs;
-	bool migrated;
-	uint32_t count = contact_store_load(fs, base, [host](const uint8_t *rec) {
+
+	removeLegacyContactFiles();
+	_contacts_unread = false;
+	uint32_t count = contact_chunks_load(fs, base, [host](const uint8_t *rec) {
 		ContactInfo c;
 
 		record_to_contact(rec, c);
 		return host->onContactLoaded(c);
-	}, &migrated, &_contacts_unread);
+	}, &_contacts_unread);
 
 	if (_contacts_unread) {
 		LOG_ERR("loadContacts: read error under %s, contacts are not saved until a reboot", base);
-	}
-	if (migrated) {
-		LOG_INF("loadContacts: moved %s into chunk files", base);
 	}
 	LOG_INF("loadContacts: loaded %u contacts from %s", count, base);
 }
@@ -621,7 +608,7 @@ void ZephyrDataStore::saveContacts(DataStoreHost *host)
 		LOG_ERR("saveContacts: refused, %s was not read", base);
 		return;
 	}
-	if (!contact_store_save(
+	if (!contact_chunks_save(
 		    fs, base,
 		    [host](uint32_t *cursor, uint8_t *rec) { return next_contact_record(host, cursor, rec); },
 		    &saved, &rewritten)) {
@@ -629,30 +616,6 @@ void ZephyrDataStore::saveContacts(DataStoreHost *host)
 		return;
 	}
 	LOG_INF("saveContacts: saved %u contacts to %s.*, %u chunks rewritten", saved, base, rewritten);
-}
-
-/* ── ZTC: Meshtastic node keys: mtkeys (36B records) ──────────────── */
-
-bool ZephyrDataStore::getMtKey(uint32_t node, uint8_t key[32])
-{
-	return _mtkeys.get(mtKeysFile(), node, key);
-}
-
-MtKeyResult ZephyrDataStore::putMtKey(uint32_t node, const uint8_t key[32], uint32_t max_keys,
-				      MtKeyKeep keep, void *ctx, MtKeyEpoch epoch)
-{
-	struct fs_statvfs lfs;
-
-	/* ZTC: on a small internal volume they share it with the contacts */
-	if (!_has_ext_fs && fs_statvfs("/lfs", &lfs) == 0 && lfs.f_frsize * lfs.f_blocks <= SMALL_LFS_BYTES) {
-		max_keys = MIN(max_keys, INT_MTKEYS_MAX);
-	}
-	return _mtkeys.put(mtKeysFile(), node, key, max_keys, keep, ctx, epoch);
-}
-
-bool ZephyrDataStore::removeMtKey(uint32_t node)
-{
-	return _mtkeys.remove(mtKeysFile(), node);
 }
 
 /* ── Channels ──────────────────────────────────────────────────────── */

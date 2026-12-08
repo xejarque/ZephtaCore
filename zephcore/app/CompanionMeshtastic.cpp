@@ -13,7 +13,7 @@
  *   - A direct message to such a contact goes out as a Meshtastic PKI message
  *     (X25519 with the key from the node's NodeInfo, AES-256-CCM); a PKI
  *     message addressed to us reaches the app as a message of that contact.
- *     The keys are kept in the "mtkeys" file.
+ *     The contact keeps that key (helpers/meshtastic/MtContactKey.h).
  * Nothing here enters the MeshCore routing path.
  */
 
@@ -495,6 +495,7 @@ void CompanionMesh::mtUpsertContact(uint32_t node, const char *name, bool create
 	} else {
 		snapshotAdvertPrev(c);
 	}
+	mtAdoptContact(*c, node);
 	if (name && name[0]) {
 		mtContactName(c->name, sizeof(c->name), name);
 	}
@@ -737,7 +738,7 @@ bool CompanionMesh::MtSource::position(mt::Position &pos)
 
 bool CompanionMesh::MtSink::peerKey(uint32_t node, uint8_t key[32])
 {
-	return m._store && m._store->getMtKey(node, key);
+	return m.mtPeerKey(node, key);
 }
 
 void CompanionMesh::MtSink::onDirectText(uint32_t from, uint32_t id, uint32_t reply_id,
@@ -957,7 +958,7 @@ bool CompanionMesh::mtSendDirectText(const ContactInfo &contact, uint32_t timest
 		mtSetup();
 	}
 	/* Without the node's public key there is nothing a Meshtastic node would accept. */
-	if (!_store || !_store->getMtKey(node, key)) {
+	if (!mtPeerKey(node, key)) {
 		return true;
 	}
 	uint8_t frame[mt::kMaxTxFrame];
@@ -1011,53 +1012,62 @@ int CompanionMesh::mtContactIndex(const ContactInfo &contact)
 	return -1;
 }
 
-/* A contact keeps its key while some contact holds its node number. */
-bool CompanionMesh::mtKeyInUse(uint32_t node)
+ContactInfo *CompanionMesh::mtContactOf(uint32_t node)
 {
-	ContactInfo c;
+	uint8_t key[PUB_KEY_SIZE];
 
-	for (int i = 0; i < getNumContacts(); i++) {
-		if (getContactByIdx((uint32_t)i, c) && c.sync_since == node) {
-			return true;
-		}
-	}
-	return false;
+	return mtKeyFor(node, key) ? lookupContactByPubKey(key, PUB_KEY_SIZE) : nullptr;
 }
 
-/* Fingerprint of the node numbers the contacts hold: what mtKeyInUse() answers from. */
-uint32_t CompanionMesh::mtKeyUsers()
+bool CompanionMesh::mtPeerKey(uint32_t node, uint8_t key[32])
 {
-	ContactInfo c;
-	uint32_t sum = 0;
+	const ContactInfo *c = mtContactOf(node);
 
-	for (int i = 0; i < getNumContacts(); i++) {
-		if (getContactByIdx((uint32_t)i, c)) {
-			sum += mt::nodeSetShare(c.sync_since);
-		}
+	if (c && c->sync_since == node && mt::contactKeyGet(c->out_path, key)) {
+		return true;
 	}
-	return sum;
+	return _mt_loose_keys.get(node, key);
 }
 
 void CompanionMesh::mtStoreKey(uint32_t node, const uint8_t key[32])
 {
-	if (!_store) {
-		return;
-	}
-	auto in_use = [](uint32_t n, void *self) { return static_cast<CompanionMesh *>(self)->mtKeyInUse(n); };
-	auto users = [](void *self) { return static_cast<CompanionMesh *>(self)->mtKeyUsers(); };
+	ContactInfo *c = mtContactOf(node);
+	uint8_t have[32];
+	mt::ContactKey result = mt::ContactKey::Same;
 
-	switch (_store->putMtKey(node, key, MAX_CONTACTS, in_use, this, users)) {
-	case MTKEY_STORED:
+	if (c && c->sync_since == node) {
+		result = mt::contactKeyPut(c->out_path, key);
+		if (result == mt::ContactKey::Stored) {
+			markContactsDirty();
+		}
+	} else if (!_mt_loose_keys.get(node, have)) {
+		_mt_loose_keys.put(node, key);
+		result = mt::ContactKey::Stored;
+	} else if (memcmp(have, key, sizeof(have)) != 0) {
+		result = mt::ContactKey::Conflict;
+	}
+	if (result == mt::ContactKey::Stored) {
 		LOG_INF("mt: key of %08x stored", (unsigned)node);
-		break;
-	case MTKEY_CONFLICT:
+	} else if (result == mt::ContactKey::Conflict) {
 		LOG_WRN("mt: node %08x sent another key, keeping the first", (unsigned)node);
-		break;
-	case MTKEY_FAILED:
-		LOG_WRN("mt: key of %08x not stored", (unsigned)node);
-		break;
-	default:
-		break;
+	}
+}
+
+/* The app does not carry the node number: a contact it restored has none, and its path bytes are
+ * not a key. */
+void CompanionMesh::mtAdoptContact(ContactInfo &c, uint32_t node)
+{
+	uint8_t key[32];
+
+	if (c.sync_since != node) {
+		c.sync_since = node;
+		c.out_path_len = OUT_PATH_UNKNOWN;
+		memset(c.out_path, 0, sizeof(c.out_path));
+		markContactsDirty();
+	}
+	if (_mt_loose_keys.get(node, key) && mt::contactKeyPut(c.out_path, key) == mt::ContactKey::Stored) {
+		_mt_loose_keys.remove(node);
+		markContactsDirty();
 	}
 }
 
@@ -1065,7 +1075,7 @@ void CompanionMesh::mtSendAck(uint32_t to, uint32_t request_id, uint8_t hop_limi
 {
 	uint8_t key[32];
 
-	if (_store && _store->getMtKey(to, key)) {
+	if (mtPeerKey(to, key)) {
 		_mtport.sendAck(to, request_id, key, hop_limit);
 	}
 }
@@ -1092,18 +1102,19 @@ bool CompanionMesh::mtFavouriteAsks(const ContactInfo &existing, uint8_t new_fla
 	char base[32];
 	uint8_t key[32];
 	bool has_name = mtContactBase(existing.name, base, sizeof(base)) && base[0] != '!';
-	bool has_key = _store && _store->getMtKey(node, key);
+	bool has_key = mtPeerKey(node, key);
 
 	return mt::favouriteAsksNodeInfo(existing.isFav(), (new_flags & 0x01) != 0, has_name, has_key);
 }
 
-/* An app-removed contact takes its key with it, so a node that changed key can be learned again. */
+/* An app-removed contact's key goes with it; a loose one too, so a node that changed key can be
+ * learned again. */
 void CompanionMesh::mtForgetContact(const ContactInfo &contact)
 {
 	uint32_t node;
 
-	if (_store && mtNodeOf(contact, node)) {
-		_store->removeMtKey(node);
+	if (mtNodeOf(contact, node)) {
+		_mt_loose_keys.remove(node);
 	}
 }
 

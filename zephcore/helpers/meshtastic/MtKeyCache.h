@@ -1,8 +1,9 @@
 /*
  * SPDX-License-Identifier: MIT
- * The last few node keys read from or written to the mtkeys file, so the
- * nodes we talk to are not looked up in flash on every frame. Pure code, host
- * tested.
+ * The last few node keys: of a repeater, those read from or written to its
+ * mtkeys file, so the nodes it talks to are not looked up in flash on every
+ * frame; of a companion, those of nodes that are not contacts yet. Pure code,
+ * host tested.
  */
 
 #pragma once
@@ -37,6 +38,15 @@ public:
 		slot->used = true;
 		slot->node = node;
 		memcpy(slot->key, key, 32);
+	}
+
+	void remove(uint32_t node)
+	{
+		Entry *slot = find(node);
+
+		if (slot) {
+			slot->used = false;
+		}
 	}
 
 	void clear()
