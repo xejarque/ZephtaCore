@@ -45,5 +45,8 @@ keys, twice that while rewritten.
   later chunk) can leave the later chunks from before the save: a contact may load twice or come back.
 - Space on a 128 KB `/lfs` with 510 contacts: 27 of 32 blocks with metadata, channels, `adv_blobs`, `prefs.json` and a
   legacy `new_prefs` (host run of the pinned LittleFS: 4000 random saves without a failure).
+- Hardware (T1000-E and ThinkNode M1, 2026-12-09): 510 contacts stored and a change kept across a reboot; Meshtastic
+  direct messages with ACK both ways, also after an app edit, a path reset and a reboot (the LR1110 of the T1000-E
+  lost some frames at close range).
 - A chunk that cannot be read stops the load there, and contacts are not saved until a reboot reads it; one that stays
   unreadable (flash damage) stops contact saves until a factory reset.

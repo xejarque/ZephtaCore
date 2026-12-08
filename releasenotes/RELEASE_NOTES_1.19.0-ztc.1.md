@@ -2,6 +2,8 @@
 
 Based on **[ZephCore 1.19.0](RELEASE_NOTES_1.19.0-zephcore.md)** (`0076c921`).
 
+Republished on 2026-12-09: this build replaces the first 1.19.0-ztc.1 (`e93f5bd`), which lost contact changes above about 320 contacts on nRF52 boards without external flash.
+
 ## What's new
 
 - **MeshCore direct messages:** Companions keep recently proven paths, can recover a lost ACK with a one-time flooded ACK on repeat, and wait longer for replies to flooded messages. Repeaters prioritize flooded ACKs and path replies. The on-air format is unchanged.
