@@ -14,7 +14,7 @@ heard later never becomes one; with it on, MeshCore contacts leave for passing M
   overwrite option says and whatever the newcomer is.
 - With no such contact, upstream's rule applies unchanged.
 - A Meshtastic contact is a chat contact with a node number and the `(MT)` mark (`BaseChatMesh::isForeignContact`).
-- A direct text from it counts as heard. Loading the stored contacts never drops one. The app is told of each removal.
+- A direct text from it, or to it, counts as heard. Loading the stored contacts never drops one. The app is told of each removal.
 
 ## Left out
 
@@ -24,4 +24,6 @@ and the clock is not known to be valid from every time source.
 ## Consequences
 
 A Meshtastic contact the user wants to keep should be a favourite. On a table full of Meshtastic nodes each new
-contact removes one.
+contact removes one, and each removal is a contact save (flash wear) where a refused node wrote nothing. A removed
+contact may still have messages waiting for the app. A full table can drop a contact while a cleared anonymous slot
+is free.

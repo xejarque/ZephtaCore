@@ -982,6 +982,13 @@ bool CompanionMesh::mtSendDirectText(const ContactInfo &contact, uint32_t timest
 		/* The packet id is what the node's ACK answers: the app's ack code. */
 		sent = _mtport.send(frame, n);
 		if (sent) {
+			/* in use: not the next to leave a full table (ztc ADR 0033) */
+			ContactInfo *used = lookupContactByPubKey(contact.id.pub_key, PUB_KEY_SIZE);
+
+			if (used) {
+				used->lastmod = getRTCClock()->getCurrentTime();
+				markContactsDirty(false);
+			}
 			if (retry_id == 0) {
 				addPendingAck(h.id, mtContactIndex(contact));
 				mtNoteDirect(node, timestamp, h.id);
