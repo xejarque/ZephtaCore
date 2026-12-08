@@ -112,7 +112,7 @@ void CompanionMesh::vcontactQueueText(const char *text)
 	} else {
 		LOG_INF("msgwait: suppressed (hold=%d hidden=%d), %d queued",
 			(int)_vcontact_hold_msgwait, (int)_vcontact_app_hidden,
-			_offline_queue.count());
+			_offline_queue.count());  /* ZTC */
 	}
 }
 

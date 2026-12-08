@@ -64,7 +64,7 @@ LOG_MODULE_REGISTER(zephcore_main, CONFIG_ZEPHCORE_MAIN_LOG_LEVEL);
 #ifdef ZEPHCORE_LORA
 #include <app/CompanionMesh.h>
 #include <helpers/CommonCLI.h>
-#include <helpers/ZCommand.h>
+#include <helpers/ZCommand.h>  /* ZTC */
 #include <helpers/pm_sleep_guard.h>
 #include <helpers/StatsFormatHelper.h>
 #include <app/CompanionCLI.h>
@@ -397,7 +397,12 @@ static void mesh_event_loop(void)
 
 		/* TX-idle resumes both the retained reply and commands left in RX.
 		 * Housekeeping is a fallback if a transport loses its drain kick. */
-		companion_serial.retry();
+		if (companion_serial.retry()) {
+#ifdef ZEPHCORE_LORA
+			/* It may have been a queued message: keep it for the next sync */
+			companion_mesh_ptr->cancelSyncPending();
+#endif
+		}
 
 		if (events & MESH_EVENT_LINK) {
 			process_link_change();
@@ -575,10 +580,10 @@ static mesh::ZephyrRNG zephyr_rng;
 static SimpleMeshTables mesh_tables;
 static StaticPoolPacketManager packet_mgr;
 /* A WiFi companion on a PSRAM board keeps this object (its contacts table and
- * offline queue are ~110 KB) in PSRAM, so WiFi and BLE fit in internal DRAM.
+ * offline queue, its largest parts) in PSRAM, so WiFi and BLE fit in internal DRAM.
  * Safe: only the main thread touches it, never an ISR or a flash operation,
  * and the SoC boot zeroes .ext_ram.bss before any constructor runs. */
-#if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_WIFI) && IS_ENABLED(CONFIG_ESP_SPIRAM)
+#if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_WIFI) && IS_ENABLED(CONFIG_SOC_FAMILY_ESPRESSIF_SPIRAM)
 #define COMPANION_MESH_SECTION __attribute__((section(".ext_ram.bss.companion_mesh")))
 #else
 #define COMPANION_MESH_SECTION
@@ -695,9 +700,8 @@ static void power_policy_tick(void)
 static bool handle_vcontact_cli(const char *line, char *reply)
 {
 	if (strcmp(line, "help") == 0 || strcmp(line, "?") == 0) {
+		/* ZTC: Short: the whole reply must fit one companion frame. */
 		strcpy(reply,
-		/* Short: the whole reply must fit one companion frame (the
-		 * padded table this replaced lost its last line). */
 		       "get/set:\r\n"
 #if ZEPHCORE_HAS_AUTO_SHUTDOWN
 		       " autoshutdown <mV>|0\r\n"
@@ -824,7 +828,7 @@ static void companion_cli_run(const char *line)
 	zephcore_usb_companion_write_text("\r\n", 2);
 }
 
-/* A line nobody asked for, on a text console session only: never inside an app's frames. */
+/* ZTC: A line nobody asked for, on a text console session only: never inside an app's frames. */
 static void companion_console_notice(const char *line)
 {
 	if (!zephcore_usb_companion_is_text_session()) {
@@ -863,6 +867,11 @@ static void gps_enable_callback(bool enabled)
 static void gps_event_callback(void)
 {
 	k_event_post(&mesh_events, MESH_EVENT_GPS_ACTION);
+}
+
+static uint32_t rtc_now(void)
+{
+	return rtc_clock.getCurrentTime();
 }
 
 /* A validated fix (main thread, from gps_process_event()): set the clock and
@@ -939,7 +948,7 @@ int main(void)
 {
 	zephyr_board.clearBootloaderMagic();
 
-	/* Before anything registers a callback that posts to it: k_event_init()
+	/* ZTC: Before anything registers a callback that posts to it: k_event_init()
 	 * clears the pending bits, so a post in the boot window would be lost. */
 	k_event_init(&mesh_events);
 
@@ -1016,6 +1025,7 @@ int main(void)
 		gps_set_enable_callback(gps_enable_callback);
 		gps_set_fix_callback(gps_fix_callback);
 		gps_set_event_callback(gps_event_callback);
+		gps_set_clock_source(rtc_now);
 	}
 
 	if (env_sensors_available()) {
@@ -1048,6 +1058,7 @@ int main(void)
 		zephcore_ble_set_passkey(companion_mesh.prefs.ble_pin);
 		LOG_INF("BLE passkey loaded from prefs: %06u", companion_mesh.prefs.ble_pin);
 	}
+	zephcore_ble_set_custom_name(companion_mesh.prefs.ble_name);
 #endif
 
 	/* The radio reads its preset through this from Radio::begin() on. */
@@ -1069,8 +1080,8 @@ int main(void)
 	}
 
 #if IS_ENABLED(CONFIG_ZEPHTACORE_MESHTASTIC)
-	/* The first boot on a firmware with a new defaults revision adds the default
-	 * channels that are missing; later boots leave the list as the user has it. */
+	/* ZTC: The first boot on a firmware with a new defaults revision adds the
+	 * default channels that are missing; later boots leave the list as is. */
 	{
 		if (companion_mesh.prefs.mt.defaults_rev == 0) {
 			companion_mesh.prefs.mt.defaults_rev = data_store.loadLegacyMtDefaultsRev();
@@ -1175,6 +1186,16 @@ int main(void)
 	/* The GPS is powered at boot: match its power to prefs, then start the
 	 * state machine if enabled. */
 	if (gps_is_available()) {
+#ifdef CONFIG_ZEPHCORE_GPS_GUARD
+		/* No reference on a companion: its lat/lon follows the GPS. */
+		gps_guard_set_enabled(companion_mesh.prefs.gps_guard != 0);
+		if (companion_mesh.prefs.gps_fence >= 0) {
+			gps_guard_set_fence((uint32_t)companion_mesh.prefs.gps_fence);
+		}
+#endif
+		if (companion_mesh.prefs.gps_first_fix >= 0) {
+			gps_set_first_fix_timeout_sec((uint32_t)companion_mesh.prefs.gps_first_fix);
+		}
 		gps_set_poll_interval_sec(companion_mesh.prefs.gps_interval);
 		gps_set_standby_max_sec(companion_mesh.prefs.gps_standby_max);
 		gps_ensure_power_state(companion_mesh.prefs.gps_enabled);
@@ -1235,7 +1256,7 @@ int main(void)
 	zephcore_usb_companion_init(&link_cbs);
 	/* The text CLI starts when the first byte is not '<'. */
 	zephcore_usb_companion_set_cli_line_cb(companion_cli_dispatch);
-	companion_mesh.setConsoleNotice(companion_console_notice);
+	companion_mesh.setConsoleNotice(companion_console_notice);  /* ZTC */
 	interface_manager.addInterface(InterfaceType::USB, &usb_interface);
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_TRANSPORT_TCP)

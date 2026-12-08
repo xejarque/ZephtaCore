@@ -12,19 +12,23 @@
 #include <helpers/ClientACL.h>
 #include <helpers/RegionMap.h>
 #include <helpers/SensorManager.h>
-#include <helpers/ZInfo.h>
-#include <helpers/RxStats.h>
+#include <helpers/ZInfo.h>    /* ZTC */
+#include <helpers/RxStats.h>  /* ZTC */
 #include "NodePrefs.h"
-#include "cli_reply.h"
+#include "cli_reply.h"        /* ZTC */
 
 class MeshTimeSync;
 
 /* A local caller's reply buffer (sender_timestamp 0) */
-#define CLI_REPLY_SIZE cli_reply::LOCAL_REPLY_SIZE
+#define CLI_REPLY_SIZE cli_reply::LOCAL_REPLY_SIZE  /* ZTC */
+
+/* Longest `tempradio` window: the revert deadline (2 s + minutes) has to stay
+ * under 2^31 ms ahead for the 32-bit millisecond clock. About 24 days. */
+#define ZC_TEMPRADIO_MAX_MINS 35000
 
 /* A remote reply rides in the caller's packet buffer, temp[5 + this] with the
  * text at offset 5; see replyCap(). */
-#define CLI_REMOTE_REPLY_SIZE cli_reply::REMOTE_REPLY_SIZE
+#define CLI_REMOTE_REPLY_SIZE cli_reply::REMOTE_REPLY_SIZE  /* ZTC */
 
 /* Deferred reboot types */
 #define REBOOT_NONE       0
@@ -35,8 +39,7 @@ class MeshTimeSync;
 
 class CommonCLICallbacks {
 public:
-	/* False when the datastore could not write the prefs: the change is live
-	 * in RAM only and reverts at the next reboot. */
+	/* ZTC: false when the datastore could not write the prefs: change is live in RAM only. */
 	virtual bool savePrefs() = 0;
 	virtual const char* getFirmwareVer() = 0;
 	virtual const char* getBuildDate() = 0;
@@ -59,7 +62,7 @@ public:
 		(void)sfs; (void)num; return false;
 	}
 	/* Repeater only; other roles answer "not available". */
-	virtual void formatNeighborsReply(char* reply, size_t cap) { (void)cap; strcpy(reply, "not available"); }
+	virtual void formatNeighborsReply(char* reply, size_t cap) { (void)cap; strcpy(reply, "not available"); }  /* ZTC: cap */
 	virtual void removeNeighbor(const uint8_t* pubkey, int key_len) {
 		(void)pubkey; (void)key_len;
 	}
@@ -70,36 +73,29 @@ public:
 	virtual void formatStatsReply(char* reply)           { strcpy(reply, "not available"); }
 	virtual void formatRadioStatsReply(char* reply)      { strcpy(reply, "not available"); }
 	virtual void formatPacketStatsReply(char* reply)     { strcpy(reply, "not available"); }
-
-	/* Zephtacore "z.mt." commands: standalone = the node has a channel of its own
-	 * (repeater); the role applies the settings after a change. */
-	virtual ping::Stats* pingStats() { return nullptr; }  /* null: the role has no ping bot */
+	/* ZTC: ZephtaCore extension CLI callbacks */
+	virtual ping::Stats* pingStats() { return nullptr; }
 	virtual void onPingPrefsChanged() {}
-	virtual rxstats::Observer* rxStats(bool meshtastic) { (void)meshtastic; return nullptr; }  /* null: the role keeps none */
-	virtual fw::Firewall* firewall(bool meshtastic) { (void)meshtastic; return nullptr; }  /* null: the role has no receive limits */
+	virtual rxstats::Observer* rxStats(bool meshtastic) { (void)meshtastic; return nullptr; }
+	virtual fw::Firewall* firewall(bool meshtastic) { (void)meshtastic; return nullptr; }
 	virtual bool mtStandalone() const { return false; }
 	virtual void onMtPrefsChanged() {}
 	virtual const char* sendMtNodeInfo() { return "Error: not available in this role"; }
-	/* False when the app has no room for the channel just added. */
 	virtual bool onMtChannelAdded(const char* slot) { (void)slot; return true; }
 	virtual void onMtChannelRemoved(const char* slot) { (void)slot; }
 	virtual void formatMtStatsReply(char* reply, size_t cap) { (void)cap; strcpy(reply, "not available"); }
-	/* "set z.mt.trace <node>" and "get z.mt.trace": our traceroute and its route. */
 	virtual void startMtTrace(const char* target, char* reply, size_t cap) { (void)target; (void)cap; strcpy(reply, "not available"); }
 	virtual void formatMtTrace(char* reply, size_t cap) { (void)cap; strcpy(reply, "not available"); }
-	/* "get z.info" and "get z.stats": the role fills what it has (storage and contacts; the counters). */
 	virtual void fillZInfo(zinfo::Info& info) { (void)info; }
 	virtual void fillZStats(zinfo::Stats& stats) { (void)stats; }
-	/* "get z.rescue": a server's rescue copy of its identity, prefs and regions. */
 	virtual void formatRescueReply(char* reply, size_t cap) { snprintf(reply, cap, "Error: not available in this role"); }
-	/* Virtual Room Server inside Repeater ("z.room.*") and derived-name advert refresh. */
 	virtual bool handleVRoomCommand(uint32_t sender_timestamp, const char* command, char* reply) {
 		(void)sender_timestamp; (void)command; (void)reply; return false;
 	}
 	virtual void onNodeNameChanged() {}
-	/* "get z.mc.neighbors [page]" and "get z.mt.neighbors [page]": nodes heard directly, best SNR first. */
 	virtual void formatMcNeighbours(char* reply, size_t cap, size_t page, bool recent) { (void)cap; (void)page; (void)recent; strcpy(reply, "not available"); }
 	virtual void formatMtNeighbours(char* reply, size_t cap, size_t page, bool recent) { (void)cap; (void)page; (void)recent; strcpy(reply, "not available"); }
+	virtual int formatTxStallStatus(char* buf, int cap) { (void)buf; (void)cap; return 0; }
 	virtual mesh::LocalIdentity& getSelfId() = 0;
 	virtual void saveIdentity(const mesh::LocalIdentity& new_id) = 0;
 	virtual void clearStats() = 0;
@@ -120,17 +116,16 @@ public:
 	virtual bool isOffgridActive() const { return false; }
 	virtual void setOffgridMode(bool on, char* reply) { (void)on; (void)reply; }
 
-	// Adaptive contention window
+	// Contention estimate and the LBT slot window it sizes
 	virtual float getContentionEstimate() const { return -1.0f; }
-	virtual float getFloodDelayFactor() const { return 0.5f; }
-	virtual void setBackoffMultiplier(float m) { (void)m; }
+	virtual uint32_t getLbtWindowSlots() const { return 0; }
 
 	// Duty-cycle preamble false-positive counter (SX126x only)
 	virtual uint32_t getDutyCycleTimeoutRestarts() const { return 0; }
 	virtual void resetDutyCycleTimeoutRestarts() {}
 
-	// Times TX was blocked for getCADFailMaxDuration(), per cause
-	virtual int formatTxStallStatus(char* buf, int cap) { (void)buf; (void)cap; return 0; }
+	// Damaged flood copies not forwarded (repeater twin guard)
+	virtual uint32_t getTwinsRefused() const { return 0; }
 
 	// Adaptive CAD (LBT detPeak calibration)
 	virtual int formatCadStatus(char* buf, int cap) { (void)buf; (void)cap; return 0; }
@@ -139,6 +134,11 @@ public:
 	virtual int formatFreqErrorStatus(char* buf, int cap) { (void)buf; (void)cap; return 0; }
 	virtual void applyCadPrefs() {}
 	virtual void resetCadStats() {}
+	/* `get lbt.stats`: refusal streaks plus per-attempt LBT outcomes. */
+	virtual int formatLbtStats(char* buf, int cap) { (void)buf; (void)cap; return 0; }
+	/* `get/set lbt.cadsym` (LBT-logging builds): LBT CAD length, RAM only. */
+	virtual uint8_t getLbtCadSymbols() { return 0; }
+	virtual bool setLbtCadSymbols(uint8_t n) { (void)n; return false; }
 
 	// Mesh time sync (all roles wire one; nullptr = not compiled/available)
 	virtual MeshTimeSync* getMeshTimeSync() { return nullptr; }
@@ -166,24 +166,22 @@ class CommonCLI {
 	static void rebootWorkHandler(struct k_work *work);
 
 	uint8_t _reply_hdr_used;  /* see setReplyHeaderUsed() */
-	/* Set by savePrefs() when the callback could not write: the reply in hand
-	 * must not report the change as stored. */
-	bool _save_failed;
+	bool _save_failed;        /* ZTC: set by savePrefs() on write failure */
 
 	mesh::RTCClock* getRTCClock() { return _rtc; }
-	bool savePrefs();
-	/* Replace a success reply with an error when the save behind it failed. */
-	void replyIfUnsaved(char* reply);
+	bool savePrefs();         /* ZTC */
+	void replyIfUnsaved(char* reply);  /* ZTC */
 	void scheduleReboot(uint8_t type);
 	bool handleRadioCmd(uint32_t sender_timestamp, const char* command, char* reply);
-	bool handleMtCmd(uint32_t sender_timestamp, const char* command, char* reply);
-	void handleExtension(uint32_t sender_timestamp, const char *command, char *reply);
-	bool handleZCmd(uint32_t sender_timestamp, const char* command, char* reply);
+	bool handleGpsCmd(uint32_t sender_timestamp, const char* command, char* reply);
+	bool handleMtCmd(uint32_t sender_timestamp, const char* command, char* reply);      /* ZTC */
+	void handleExtension(uint32_t sender_timestamp, const char* command, char* reply);  /* ZTC */
+	bool handleZCmd(uint32_t sender_timestamp, const char* command, char* reply);       /* ZTC */
 #ifndef ZEPHCORE_COMPANION
-	bool replyRegionPage(uint32_t sender_timestamp, const char* command, char* reply);
+	bool replyRegionPage(uint32_t sender_timestamp, const char* command, char* reply);  /* ZTC */
 #endif
-	void replyZInfo(size_t cap, char* reply);
-	void replyZStats(size_t cap, char* reply);
+	void replyZInfo(size_t cap, char* reply);   /* ZTC */
+	void replyZStats(size_t cap, char* reply);  /* ZTC */
 	void handleGetCmd(uint32_t sender_timestamp, const char* command, char* reply);
 	void handleSetCmd(uint32_t sender_timestamp, const char* command, char* reply);
 	void handleRegionCmd(uint32_t sender_timestamp, char* command, char* reply);
@@ -195,7 +193,7 @@ public:
 		: _board(&board), _rtc(&rtc), _sensors(&sensors), _region_map(region_map), _acl(acl),
 		  _prefs(prefs), _callbacks(callbacks),
 		  _pending_reboot(REBOOT_NONE), _reboot_deadline_ms(0), _reply_hdr_used(0),
-		  _save_failed(false)
+		  _save_failed(false)  /* ZTC */
 	{
 		k_work_init_delayable(&_reboot_work, rebootWorkHandler);
 	}
@@ -204,9 +202,7 @@ public:
 	 * prefix). Set on every dispatch, 0 when none. */
 	void setReplyHeaderUsed(uint8_t n) { _reply_hdr_used = n; }
 
-	/* Bytes a handler may write at `reply`, terminator included: the whole
-	 * local buffer, or what is left of a remote one after the caller's header.
-	 * Public for the role dispatchers' own reply writers. */
+	/* ZTC: public for role dispatchers and CommonCLI_ztc.cpp */
 	size_t replyCap(uint32_t sender_timestamp) const {
 		return cli_reply::capFor(sender_timestamp, _reply_hdr_used);
 	}

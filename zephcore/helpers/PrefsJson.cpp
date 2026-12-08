@@ -4,6 +4,7 @@
  */
 
 #include "PrefsJson.h"
+#include "PrefsJson_ztc.h"  /* ZTC */
 
 namespace {
 
@@ -45,6 +46,11 @@ protected:
 		def("en", _p->gps_enabled);
 		def("int", _p->gps_interval);
 		def("adv_loc", _p->advert_loc_policy);
+		def("ffix", _p->gps_first_fix);
+#ifdef CONFIG_ZEPHCORE_GPS_GUARD
+		def("fence", _p->gps_fence);
+		def("guard", _p->gps_guard);
+#endif
 	}
 
 public:
@@ -69,98 +75,18 @@ protected:
 		def("cad_base", _p->cad_base);
 		def("probe_int", _p->probe_interval);
 		def("busycap", _p->cad_busycap);
+		def("cad_ceil", _p->cad_ceiling);
 		def("xsf", (void *)_p->extra_sf, EXTRA_SF_MAX);
 		def("disp_rot", _p->display_rotate);
 		def("in_rot", _p->input_rotate);
 		def("pwr_sav_set", _p->powersaving_set);
 		def("gps_stby", _p->gps_standby_max);
-		def("ping_mc_en", _p->ping.mc.enable);
-		def("ping_mc_trig", _p->ping.mc.trigger, sizeof(_p->ping.mc.trigger));
-		def("ping_mt_en", _p->ping.mt.enable);
-		def("ping_mt_trig", _p->ping.mt.trigger, sizeof(_p->ping.mt.trigger));
-		def("ping_rssi", _p->ping.rssi);
-		def("ping_snr", _p->ping.snr);
-		def("ping_nd", _p->ping.ignore_direct);
-		def("ping_nr", _p->ping.ignore_remote);
-		def("fw_drop", _p->fw.drop);
-		def("fw_gap", _p->fw.advert_gap_min);
-		def("fw_rate", _p->fw.hop_rate);
-		def("mfw_drop", _p->mtfw.drop);
-		def("mfw_gap", _p->mtfw.advert_gap_min);
-		def("mfw_rate", _p->mtfw.hop_rate);
+		ZTC_COMMON_JSON_FIELDS(def, _p);  /* ZTC */
 	}
 
 public:
 	explicit ZcCommonJson(NodePrefs *p) : _p(p) {}
 };
-
-#ifdef CONFIG_ZEPHTACORE_MESHTASTIC
-/* One channel of the companion's table: a value of prefs.json is at most
- * CONFIG_MAX_TOKEN_LEN long, so the table is an object per entry. */
-class MtChannelJson : public ConfigSerializer {
-	mt::ChannelEntry *_e;
-
-protected:
-	void structure() override
-	{
-		def("n", _e->name, sizeof(_e->name));
-		def("l", _e->psk_len);
-		def("k", (void *)_e->psk, sizeof(_e->psk));
-	}
-
-public:
-	explicit MtChannelJson(mt::ChannelEntry *e) : _e(e) {}
-};
-
-class MtChannelsJson : public ConfigSerializer {
-	NodePrefs *_p;
-
-protected:
-	void structure() override
-	{
-		for (int i = 0; i < mt::kTableMax; i++) {
-			if (_context->op() == WRITE && _p->mt.channels[i].name[0] == '\0') {
-				continue;  /* an empty slot is the default: not written */
-			}
-			char key[3] = {'c', (char)('0' + i), '\0'};
-			MtChannelJson e(&_p->mt.channels[i]);
-
-			def(key, e);
-		}
-	}
-
-public:
-	explicit MtChannelsJson(NodePrefs *p) : _p(p) {}
-};
-
-/* mt{}: the Meshtastic side of both roles. */
-class MtJson : public ConfigSerializer {
-	NodePrefs *_p;
-	MtChannelsJson _chs;
-
-protected:
-	void structure() override
-	{
-		def("en", _p->mt.enable);
-		def("role", _p->mt.role);
-		def("hops", _p->mt.hops);
-		def("relay", _p->mt.relay);
-		def("opaque", _p->mt.relay_opaque);
-		def("zh", _p->mt.zerohop);
-		def("zh_nodes", (void *)_p->mt.zerohop_nodes, sizeof(_p->mt.zerohop_nodes));
-		def("ni_s", _p->mt.nodeinfo_s);
-		def("tel_s", _p->mt.telemetry_s);
-		def("ch", _p->mt.channel, sizeof(_p->mt.channel));
-		def("psk_len", _p->mt.psk_len);
-		def("psk", (void *)_p->mt.psk, sizeof(_p->mt.psk));
-		def("chs", _chs);
-		def("dr", _p->mt.defaults_rev);
-	}
-
-public:
-	explicit MtJson(NodePrefs *p) : _p(p), _chs(p) {}
-};
-#endif
 
 /* ── Companion: upstream examples/companion_radio/NodePrefs.h ──────── */
 
@@ -182,6 +108,7 @@ protected:
 		def("defs_nm", _p->default_scope_name, sizeof(_p->default_scope_name));
 		def("defs_key", (void *)_p->default_scope_key, sizeof(_p->default_scope_key));
 		def("pin", _p->ble_pin);
+		def("ble_name", _p->ble_name, sizeof(_p->ble_name));
 		def("buzz_q", _p->buzzer_quiet);
 		def("auto_add", _p->autoadd_config);
 		def("man_add", _p->manual_add_contacts);
@@ -242,7 +169,7 @@ class CompanionJson : public ConfigSerializer {
 	WifiJson _wifi;
 	ZcCompanionJson _zc;
 #ifdef CONFIG_ZEPHTACORE_MESHTASTIC
-	MtJson _mt;
+	MtJson _mt;  /* ZTC */
 #endif
 
 protected:
@@ -258,7 +185,7 @@ protected:
 		def("wifi", _wifi);
 		def("zc", _zc);
 #ifdef CONFIG_ZEPHTACORE_MESHTASTIC
-		def("mt", _mt);
+		def("mt", _mt);  /* ZTC */
 #endif
 	}
 
@@ -266,7 +193,7 @@ public:
 	explicit CompanionJson(NodePrefs *p)
 		: _p(p), _radio(p), _gps(p), _comp(p), _wifi(p), _zc(p)
 #ifdef CONFIG_ZEPHTACORE_MESHTASTIC
-		, _mt(p)
+		, _mt(p)  /* ZTC */
 #endif
 	{
 		/* upstream: repeat.disable; ours: client_repeat (1 = forward) */
@@ -312,21 +239,6 @@ public:
 	explicit RoomJson(NodePrefs *p) : _p(p) {}
 };
 
-class VRoomJson : public ConfigSerializer {
-	NodePrefs *_p;
-
-protected:
-	void structure() override
-	{
-		def("enabled", _p->vroom.enabled);
-		def("access", _p->vroom.access);
-		def("pass", _p->vroom.password, sizeof(_p->vroom.password));
-	}
-
-public:
-	explicit VRoomJson(NodePrefs *p) : _p(p) {}
-};
-
 class PowerJson : public ConfigSerializer {
 	NodePrefs *_p;
 
@@ -348,12 +260,11 @@ protected:
 		ZcCommonJson::structure();
 		def("tz_offset", _p->tz_offset);
 		def("backoff", _p->backoff_multiplier);
-		def("buzz_q", _p->buzzer_quiet);
 		def("disc_ts", _p->discovery_mod_timestamp);
 		def("gps_set", _p->gps_enabled_set);
-		/* `set z.autoshutdown`. The companion's aoff_set marks its 3300 mV
-		 * migration, which a server never had. */
-		def("auto_off_mv", _p->auto_shutdown_mv);
+		def("twin", _p->twin_guard);
+		def("buzz_q", _p->buzzer_quiet);          /* ZTC */
+		def("auto_off_mv", _p->auto_shutdown_mv); /* ZTC */
 	}
 
 public:
@@ -366,11 +277,11 @@ class ServerJson : public ConfigSerializer {
 	GpsJson _gps;
 	RepeatJson _repeat;
 	RoomJson _room;
-	VRoomJson _vroom;
+	VRoomJson _vroom;  /* ZTC */
 	PowerJson _power;
 	ZcServerJson _zc;
 #ifdef CONFIG_ZEPHTACORE_MESHTASTIC
-	MtJson _mt;
+	MtJson _mt;        /* ZTC */
 #endif
 
 protected:
@@ -379,6 +290,7 @@ protected:
 		def("name", _p->node_name, sizeof(_p->node_name));
 		def("pass", _p->password, sizeof(_p->password));
 		def("guest", _p->guest_password, sizeof(_p->guest_password));
+		def("ro_pass", _p->ro_password, sizeof(_p->ro_password));
 		def("owner", _p->owner_info, sizeof(_p->owner_info));
 		def("adv_int", _p->advert_interval);
 		def("f_adv_int", _p->flood_advert_interval);
@@ -388,11 +300,11 @@ protected:
 		def("gps", _gps);
 		def("repeat", _repeat);
 		def("room", _room);
-		def("z_room", _vroom);
+		def("z_room", _vroom);  /* ZTC */
 		def("power", _power);
 		def("zc", _zc);
 #ifdef CONFIG_ZEPHTACORE_MESHTASTIC
-		def("mt", _mt);
+		def("mt", _mt);         /* ZTC */
 #endif
 	}
 
@@ -410,12 +322,10 @@ public:
 
 void saneRadio(NodePrefs &p)
 {
-	/* Written as "not inside": every comparison against NaN is false, so a
-	 * `freq: nan` from a corrupted file would pass a plain range test and
-	 * reach the radio. */
+	/* ZTC: "not inside" catches NaN (every comparison against NaN is false). */
 	if (!(p.freq >= ZC_RADIO_FREQ_MIN_MHZ && p.freq <= ZC_RADIO_FREQ_MAX_MHZ) ||
-	    !(p.bw >= ZC_RADIO_BW_MIN_KHZ && p.bw <= ZC_RADIO_BW_MAX_KHZ) ||
-	    p.sf < 5 || p.sf > 12) {
+	    p.sf < 5 || p.sf > 12 ||
+	    !zcRadioBwValid(p.bw)) {
 		p.freq = mesh::LoRaConfig::FREQ_MHZ;
 		p.bw = mesh::LoRaConfig::BANDWIDTH_KHZ;
 		p.sf = mesh::LoRaConfig::SPREADING_FACTOR;

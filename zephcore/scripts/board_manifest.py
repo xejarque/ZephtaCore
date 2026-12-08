@@ -20,7 +20,7 @@ native-Linux preset boards/linux_native/<preset>.conf carries a sibling
                                      # companion built with --sysbuild)
     release:                         # absent = not published (bring-up)
       roles: [companion, repeater]   # REQUIRED in release
-      variants:                      # extra builds; only `zephtacore` is published
+      variants:                      # extra builds; only `zephtacore` is published (ZTC)
         - id: noscreen               # artifact infix
           conf: no_display.conf      # relative to the board dir
           subtitle: No screen        # catalog role-row subtitle
@@ -172,6 +172,7 @@ def check(boards, makers=None):
     return errors
 
 
+# ZTC: fork release builds only ship the `zephtacore` variant
 PUBLISHED_VARIANT = "zephtacore"
 
 
@@ -191,6 +192,7 @@ def matrix(boards, group, role_filter=None):
             continue
         sb = {True: "sysbuild", False: "no-sysbuild", None: ""}[b.sysbuild]
         base_confs = [b.conf] if b.conf else []
+        # ZTC: only emit published_variants(b) instead of bare base build + non-ztc variants
         builds = []
         for v in published_variants(b):
             rel = os.path.relpath(os.path.join(b.board_dir, v["conf"]), APP_DIR).replace(os.sep, "/")
@@ -221,7 +223,7 @@ def summary(boards):
     rows = ["| Platform | Boards | With published firmware |", "|---|---|---|"]
     for platform, label in SUMMARY_GROUPS:
         group = [b for b in boards if b.platform == platform]
-        # A board counts as published only when its Zephtacore variant exists:
+        # ZTC: A board counts as published only when its Zephtacore variant exists:
         # that is the one build this fork ships (see published_variants()).
         rows.append("| %s | %d | %d |" % (label, len(group),
                                          sum(1 for b in group

@@ -1,14 +1,8 @@
 #include "test.h"
-#include <NodePrefs.h>
-#include <cmath>
 #include <zephyr/drivers/lora/zc_lora_timing.h>
 #include <lr11xx_cad_peak.h>
-
-// Same derivation as the production call site: floor(2^sf * 1e6 / bw_hz).
-static uint32_t sym_us_for(uint8_t sf, uint32_t bw_hz)
-{
-    return (uint32_t)(((uint64_t)(1U << sf) * 1000000ULL) / bw_hz);
-}
+#include <cmath>
+#include "NodePrefs.h"
 
 TEST(lora_grace, "UNIT-LORATIME-001", "Preamble grace is (preamble+8) symbols rounded up with an unconfigured default") {
     CHECK(zc_lora_preamble_grace_ms(7, 62500, 32) == 82);      // 40 * 2^7 / 62.5 kHz = 81.92 ms
@@ -38,67 +32,45 @@ TEST(lora_steps24, "UNIT-LORATIME-003", "Chip timer conversion saturates at 24 b
     CHECK(zc_lora_ms_to_steps24(0xFFFFFFFFu, 64000) == 0x00FFFFFFu); // no 32-bit overflow on the way
     CHECK(zc_lora_ms_to_steps24(0, 32768) == 0);
 }
-TEST(lora_duty_window, "UNIT-LORATIME-006", "RX duty window at SF7 and SF8 on 62.5 kHz sleeps 44 and 46 percent") {
-    // P32 D8 margin 5% wake 1500: the operating point S1/S2 pins.
-    auto sf7 = zc_lora_rx_duty_window(7, 62500, 32, 8, 5, 1500);
-    CHECK(sf7.reason == ZC_LORA_RX_DUTY_OK);
-    CHECK(sf7.rx_us == 33262);
-    CHECK(sf7.sleep_us == 27684);
-    CHECK(sf7.trans_us == 1500);
-    auto sf8 = zc_lora_rx_duty_window(8, 62500, 32, 8, 5, 1500);
-    CHECK(sf8.reason == ZC_LORA_RX_DUTY_OK);
-    CHECK(sf8.rx_us == 65774);
-    CHECK(sf8.sleep_us == 56868);
-    // The cycle and the sleep fraction the boot line reports.
-    CHECK(sf7.rx_us + sf7.sleep_us + sf7.trans_us == 62446);
-    CHECK((uint64_t)sf7.sleep_us * 100 / (sf7.rx_us + sf7.sleep_us + sf7.trans_us) == 44);
-    CHECK((uint64_t)sf8.sleep_us * 100 / (sf8.rx_us + sf8.sleep_us + sf8.trans_us) == 45);
-}
-TEST(lora_duty_window_sf6, "UNIT-LORATIME-007", "SF6 needs 12 detect symbols, engages on 62.5 kHz and falls back on 125 kHz") {
-    auto sf6 = zc_lora_rx_duty_window(6, 62500, 32, 12, 5, 1500);
-    CHECK(sf6.reason == ZC_LORA_RX_DUTY_OK);
-    CHECK(sf6.rx_us == 20897);
-    CHECK(sf6.sleep_us == 5310);
-    // 7 symbols of catch budget at 512 us, derated 5%, is 3405 us: under
-    // the 3500 us the 1500 us wake plus its 2000 us floor needs.
-    auto sf6_125 = zc_lora_rx_duty_window(6, 125000, 32, 12, 5, 1500);
-    CHECK(sf6_125.reason == ZC_LORA_RX_DUTY_WAKE_TOO_LONG);
-    CHECK(sf6_125.deaf_us == 3405);
-}
-TEST(lora_duty_window_fallback, "UNIT-LORATIME-008", "A short preamble or an unconfigured bandwidth rejects instead of dividing") {
-    // SF9 keeps the 32 symbol preamble; its catch reserve (2D+1) outgrows a
-    // 16 symbol one, so a Meshtastic-forced P16 falls back to continuous RX.
-    CHECK(zc_lora_rx_duty_window(9, 62500, 16, 8, 5, 1500).reason == ZC_LORA_RX_DUTY_PREAMBLE_SHORT);
-    CHECK(zc_lora_rx_duty_window(9, 62500, 17, 8, 5, 1500).reason == ZC_LORA_RX_DUTY_PREAMBLE_SHORT);
-    CHECK(zc_lora_rx_duty_window(9, 62500, 18, 8, 5, 1500).reason == ZC_LORA_RX_DUTY_OK);
-    CHECK(zc_lora_rx_duty_window(7, 0, 32, 8, 5, 1500).reason == ZC_LORA_RX_DUTY_PREAMBLE_SHORT);
-    // The rejection carries no window for a caller to arm.
-    auto rejected = zc_lora_rx_duty_window(9, 62500, 16, 8, 5, 1500);
-    CHECK(rejected.rx_us == 0 && rejected.sleep_us == 0 && rejected.trans_us == 1500);
-}
-TEST(lora_duty_window_complete, "UNIT-LORATIME-009", "Every viable window meets 2R + S >= (P+14) symbols, the DS 13.1.7 completion rule") {
-    // A future tuning that grows the sleep fraction by shrinking rx breaks
-    // this and gets caught here, not on the air.
-    for (uint8_t sf = 5; sf <= 12; ++sf)
-        for (uint16_t preamble : {16, 32, 64, 255})
-            for (uint16_t detect : {8, 12})
-                for (uint32_t margin : {0, 5, 15, 40}) {
-                    auto w = zc_lora_rx_duty_window(sf, 62500, preamble, detect, margin, 1500);
-                    if (w.reason != ZC_LORA_RX_DUTY_OK) {
-                        continue;
-                    }
-                    uint32_t sym = sym_us_for(sf, 62500);
-                    CHECK((uint64_t)2 * w.rx_us + w.sleep_us >= (uint64_t)(preamble + 14) * sym);
-                    CHECK(w.rx_us >= (uint32_t)(detect + 1) * sym);          // detection floor
-                    CHECK((uint64_t)w.sleep_us + 1500 <= (uint64_t)(preamble - 2 * detect - 1) * sym); // catch
-                }
-    // Only the 1500 us wake and a 0 % derate reach this across the presets.
-    for (uint8_t sf = 5; sf <= 12; ++sf) {
-        uint32_t sym = sym_us_for(sf, 62500);
-        auto w = zc_lora_rx_duty_window(sf, 62500, 32, 8, 0, 1500);
-        CHECK(w.reason == ZC_LORA_RX_DUTY_OK);
-        CHECK((uint64_t)2 * w.rx_us + w.sleep_us == (uint64_t)46 * sym);
+TEST(lora_ldro, "UNIT-LORATIME-005", "LDRO follows the true symbol time on every SF and bandwidth") {
+    // True bandwidths as exact fractions: 500 kHz / 2^n, and 125 kHz / (3 * 2^m).
+    // The chip time 1e6 / BW is then a whole number of us, and Tsym = 2^SF chips.
+    struct { uint16_t khz; uint32_t us_per_chip; } bws[] = {
+        {500, 2}, {250, 4}, {125, 8}, {62, 16}, {31, 32}, {15, 64}, {7, 128},
+        {41, 24}, {20, 48}, {10, 96},
+    };
+    for (auto &b : bws) {
+        uint32_t hz = zc_lora_bw_hz(b.khz);
+        // BW * chip time = 1e6 exactly; the table may be off by rounding to 1 Hz, not to 10 Hz.
+        CHECK((uint64_t)hz * b.us_per_chip >= 999900u && (uint64_t)hz * b.us_per_chip <= 1000100u);
+        for (uint8_t sf = 5; sf <= 12; ++sf) {
+            bool want = ((uint32_t)b.us_per_chip << sf) > 16380u;
+            CHECK(zc_lora_ldro(sf, hz) == want);
+        }
     }
+    // The pairs that sit exactly on 16.384 ms; SF8/BW15.6 read 16378 us with 15630 Hz.
+    CHECK(zc_lora_ldro(7, zc_lora_bw_hz(7)) && zc_lora_ldro(8, zc_lora_bw_hz(15)));
+    CHECK(zc_lora_ldro(9, zc_lora_bw_hz(31)) && zc_lora_ldro(10, zc_lora_bw_hz(62)));
+    CHECK(zc_lora_ldro(11, zc_lora_bw_hz(125)) && zc_lora_ldro(12, zc_lora_bw_hz(250)));
+    CHECK(!zc_lora_ldro(8, 15630));                            // the rounded figure, for the record
+    CHECK(!zc_lora_ldro(7, zc_lora_bw_hz(15)) && !zc_lora_ldro(10, zc_lora_bw_hz(125)));
+    CHECK(!zc_lora_ldro(12, zc_lora_bw_hz(500)) && !zc_lora_ldro(12, zc_lora_bw_hz(1000)));
+    CHECK(zc_lora_bw_hz(200) == 203000 && zc_lora_bw_hz(400) == 406000 && zc_lora_bw_hz(800) == 812000);
+    CHECK(zc_lora_bw_hz(13) == 0 && !zc_lora_ldro(8, 0) && !zc_lora_ldro(13, 125000));
+}
+TEST(radio_bw_valid, "UNIT-LORATIME-006", "Only LoRa bandwidths pass the radio bandwidth check") {
+    for (float ok : {7.8f, 7.81f, 10.4f, 10.42f, 15.6f, 15.63f, 20.8f, 31.25f, 41.7f, 41.67f, 62.5f, 125.0f, 250.0f, 500.0f})
+        CHECK(zcRadioBwValid(ok));
+    // In range but not a LoRa bandwidth: these used to be accepted and run at 125 kHz.
+    for (float bad : {8.0f, 16.0f, 21.0f, 42.0f, 63.0f, 100.0f, 126.0f, 200.0f, 499.0f})
+        CHECK(!zcRadioBwValid(bad));
+    for (float out : {0.0f, -62.5f, 6.9f, 501.0f, 1000.0f, NAN})
+        CHECK(!zcRadioBwValid(out));
+}
+TEST(duty_percent, "UNIT-LORATIME-007", "Duty-cycle percent from the airtime factor is never 0") {
+    CHECK(zcDutyCyclePercent(0.0f) == 100 && zcDutyCyclePercent(1.0f) == 50 && zcDutyCyclePercent(9.0f) == 10);
+    CHECK(zcDutyCyclePercent(199.0f) == 1 && zcDutyCyclePercent(200.0f) == 1);
+    CHECK(zcDutyCyclePercent(4294967.0f) == 1 && zcDutyCyclePercent(-5.0f) == 1 && zcDutyCyclePercent(NAN) == 1);
 }
 TEST(lr11xx_cad_peak, "UNIT-LORATIME-004", "LR11xx detPeak base table cells symbol adjustment and clamp headroom") {
     CHECK(lr11xx_cad_detect_peak(7, 62, 4) == 44);             // default preset, sub-125 row
@@ -112,10 +84,4 @@ TEST(lr11xx_cad_peak, "UNIT-LORATIME-004", "LR11xx detPeak base table cells symb
                 uint8_t p = lr11xx_cad_detect_peak(sf, bw, symb);
                 CHECK(p >= LR11XX_CAD_PEAK_MIN && p <= LR11XX_CAD_PEAK_MAX);
             }
-}
-
-TEST(duty_percent, "UNIT-LORATIME-005", "Duty-cycle percent from the airtime factor is never 0") {
-    CHECK(zcDutyCyclePercent(0.0f) == 100 && zcDutyCyclePercent(1.0f) == 50 && zcDutyCyclePercent(9.0f) == 10);
-    CHECK(zcDutyCyclePercent(199.0f) == 1 && zcDutyCyclePercent(200.0f) == 1);
-    CHECK(zcDutyCyclePercent(4294967.0f) == 1 && zcDutyCyclePercent(-5.0f) == 1 && zcDutyCyclePercent(NAN) == 1);
 }

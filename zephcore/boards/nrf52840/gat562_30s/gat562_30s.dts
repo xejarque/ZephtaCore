@@ -148,7 +148,7 @@
 	zephyr,user {
 		io-channels = <&adc 3>;
 		vbat-mv-multiplier = <6259>;	/* 1.73:1 divider, 3.6V ref; corrected from Arduino 3.0V AREF + nRF SAADC gain */
-                battery-wake-mv = <3380>;	/* lowest wake measured with &comp below */
+		battery-wake-mv = <3380>;	/* ZTC: lowest wake measured with &comp below */
 	};
 };
 
@@ -205,8 +205,8 @@
 	 * down for low-power operation. */
 };
 
-/* Battery wake from a low-battery System OFF: LPCOMP on the same divider as
- * the ADC (AIN3, Vpin = VBAT / 1.73) against 5/8 of VDD. Measured on the
+/* ZTC: Battery wake from a low-battery System OFF: LPCOMP on the same divider
+ * as the ADC (AIN3, Vpin = VBAT / 1.73) against 5/8 of VDD. Measured on the
  * bench: wakes at 3.38 to 3.40 V (battery-wake-mv above). */
 &comp {
 	compatible = "nordic,nrf-lpcomp";

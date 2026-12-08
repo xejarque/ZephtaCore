@@ -90,8 +90,8 @@ coordinación.
   nodo.
 - **ZephCore** metió el CAD **dentro del driver** (Zephyr), como parte de la propia operación de envío: transición
   atómica del estado del driver de RX a TX, CAD, y si está ocupado, vuelta a RX en el mismo driver. La aplicación nunca
-  ve un estado intermedio. También tiene una recuperación acotada: si lleva 4 s sin poder transmitir, reinicia la
-  recepción.
+  ve un estado intermedio. También tiene una recuperación acotada: si lleva 10 s (o 3 paquetes de longitud máxima) sin
+  que termine una recepción, la reinicia.
 
 En resumen: el CAD de hardware es mejor detector, y que se cuelgue o no depende de quién controla el estado de la radio y
 de si el CAD es una operación atómica.
@@ -115,25 +115,25 @@ Al repetir, el tamaño de la ventana depende del SNR con que se recibió el paqu
 slots). **Con SNR bajo la ventana es pequeña**: el nodo más lejano del emisor repite antes, que es el que más terreno
 nuevo cubre. Los nodos cliente esperan además `2 × 8` slots fijos para dejar paso primero a los routers.
 
-### ZephCore: ventana adaptativa y espera extra por duplicados
+### ZephCore: ventana de slots LBT según la contención
 
 - **Ventana adaptativa**: el nodo cuenta cuántos duplicados oye de los paquetes que repite y mantiene una media móvil.
-  Con pocos vecinos la ventana se estrecha (menos latencia); con muchos se ensancha sola. Topes: 6 airtimes y 2 s.
-- **Espera extra por duplicado (MeshCore)**: si mientras un flood está en cola oye a otro nodo repetirlo y su turno aún
-  no ha llegado, lo retrasa `backoff_multiplier × airtime` cada vez, hasta un tope de `min(2 s, 12 airtimes)`. **No cancela.**
+  La ventana es de `2 × media + 2` slots, entre 10 y 64 (10 hasta tener datos); un slot es un CAD más el paso de RX a
+  TX, unos 12 ms en SF7/62,5 kHz. Cada repetición sortea un número entero de slots, contados desde el fin de la
+  recepción (`LbtBackoff.h`, upstream 1.18.3).
+- **Un duplicado solo se cuenta**: desde 1.18.3 no mueve el envío pendiente (se retiró `backoff_multiplier`). **No cancela.**
 
 ### Qué pasa si el turno llega con el canal ocupado
 
 Es el caso que más importa en una zona densa. Si varios nodos esperan y otro está transmitiendo, y todos salen justo al
 terminar esa trama, todos hacen el CAD en el mismo instante, lo ven libre y colisionan: la ventana no ha servido de nada.
 
-Por eso, en ZephCore, un paquete retenido por una trama **no sale al acabar esa trama: vuelve a sortear su espera**. La regla
-es común y cada protocolo sortea en su propia ventana:
+Por eso, en ZephCore, un paquete retenido por una trama **no sale al acabar esa trama: vuelve a sortear su espera**. Cada
+protocolo sortea en su propia ventana:
 
 | Envío | Ventana del nuevo sorteo |
 |---|---|
-| MeshCore, flood repetido | Ventana adaptativa |
-| MeshCore, flood propio, direct, ACK y respuestas | Ventana corta: `20 ms + rand(airtime × 0,25…0,40)` |
+| MeshCore, cualquier envío | La ventana de slots LBT, contada desde el fin de la recepción que lo retuvo (upstream 1.18.3) |
 | Meshtastic, frame propio | 0 a 7 slots |
 | Meshtastic, cliente y repetidor | 16 slots + `rand(2^CW)`, con CW por SNR |
 | Meshtastic, router | `rand(2 × CW)` slots |
@@ -141,7 +141,7 @@ es común y cada protocolo sortea en su propia ventana:
 | Respuesta de un ping bot | La de una repetición de su protocolo: varios bots contestan a la vez al mismo mensaje |
 
 En Meshtastic el sorteo se repite tras **cada** trama oída o enviada, aunque el turno no haya llegado, porque así lo hace el
-original y así los routers siguen saliendo antes que los clientes. En MeshCore solo se repite si el turno ya ha vencido.
+original y así los routers siguen saliendo antes que los clientes. En MeshCore solo se repite cuando el CAD o una recepción lo retienen.
 
 ### Por qué no cancelar al oír el eco
 
@@ -150,7 +150,7 @@ vecinos también lo han oído. En una topología en cadena o en estrella (un nod
 y el mensaje se pierde sin que nadie se entere. Se ahorra airtime a cambio de fiabilidad, y en LoRa perder un mensaje es
 peor que gastar unos milisegundos de aire.
 
-La espera extra de ZephCore consigue lo importante (apartarse del duplicado que acaba de sonar para no pisarlo) sin
+La ventana de ZephCore, que crece con los duplicados oídos, y el nuevo sorteo tras una recepción apartan los envíos sin
 renunciar a repetir. meshtacore lo resolvió de otra forma: la cancelación se puede activar o desactivar.
 
 ## 6. Qué usa Zephtacore
@@ -158,7 +158,7 @@ renunciar a repetir. meshtacore lo resolvió de otra forma: la cancelación se p
 | Pieza | Elección | Motivo |
 |---|---|---|
 | CAD, bloqueo de RX, recuperación | Los de ZephCore | CAD de hardware siempre activo, umbral adaptativo, operación atómica en el driver |
-| Repetición de floods MeshCore | La de ZephCore | Ventana adaptativa, espera extra por duplicados y nuevo sorteo si el canal estaba ocupado |
+| Repetición de floods MeshCore | La de ZephCore (upstream 1.18.3) | Ventana de slots LBT según la contención y nuevo sorteo si el canal estaba ocupado |
 | Repetición de floods Meshtastic | Ventana en slots ponderada por SNR, como Meshtastic, que se vuelve a sortear tras cada trama, sin cancelar | Coordinarse con los repetidores Meshtastic de alrededor sin perder mensajes en topologías débiles |
 | Frames Meshtastic propios (NodeInfo, texto, respuestas del ping bot) | Entre 0 y 7 slots de espera antes del CAD (la ventana mínima de Meshtastic, 2³) | Si varios nodos contestan al mismo mensaje, sin espera todos llegan al CAD en el mismo instante y lo ven libre |
 | Preámbulo de los frames Meshtastic | 16 símbolos, el de Meshtastic, en SX126x, LR11xx y LR20xx | Con SF≤8 MeshCore usa 32: enviar los frames Meshtastic con 32 solo gastaba aire |

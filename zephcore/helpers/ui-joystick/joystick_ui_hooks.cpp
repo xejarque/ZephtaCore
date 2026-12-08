@@ -218,12 +218,12 @@ extern "C" void ui_set_radio_runtime(uint8_t sync_word,
 	(void)in_rx; (void)tx_active;
 }
 
-extern "C" void ui_set_dashboard(const struct ui_dash *d)
+extern "C" void ui_set_dashboard(const struct ui_dash *d)  /* ZTC */
 {
 	(void)d;
 }
 
-extern "C" bool ui_has_dashboard(void)
+extern "C" bool ui_has_dashboard(void)  /* ZTC */
 {
 	return false;
 }

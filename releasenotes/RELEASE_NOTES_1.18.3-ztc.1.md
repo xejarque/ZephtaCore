@@ -1,0 +1,33 @@
+# ZephtaCore 1.18.3-ztc.1
+
+Built on **ZephCore `1.18.3-zephcore`** (`c6e4958c`) and Zephyr `add26c03`.
+
+## Upstream ZephCore `1.18.3` Changes Included
+
+- **LoRa & LBT contention:** Adopts upstream `1.18.3` `LbtBackoff` (`lbtBackoffSlots`, reception-end counting, retry on RX end), `cad.ceiling` (5–59 s, default 15 s, without interrupting an active reception), and `lbt.stats`. Retires `backoff.multiplier` and legacy reactive per-dupe backoff on MeshCore frames; Meshtastic frames keep their dedicated `mt::TxWindow` re-contention (`Dispatcher::recontendForeign()`, ADR 0028).
+- **Shared radio core & drivers:** Built on `lora_radio_zc` shared operation handling across SX126x, LR11xx, and LR20xx; LR20xx driver v2.1.0 + PRAM `0x16` + TX power tables; retained Heltec `0x08B5` RX workaround across sleep.
+- **Mesh, security & roles:** Repeater `twin.guard` (default on), `MacFailThrottle` per-source decryption rate limit, `Identity::isSmallOrder()` rejection, login/replay hardening, and upstream `forwarder` two-radio role (compile-tested in CI; excluded from release binaries).
+- **Clock, GPS & companion:** Backward clock steps slew at 11/12 speed (`ADR 0013`) instead of blocking; adds `advert.loc`, `gps firstfix`, `ble.name`, deferred BLE OTA UI notifications, and route resend fix.
+- **Hardware & build:** T-Impulse Plus charger/GPS/USB fixes, RAK slot power cut, sensecap_solar PWM LED, Wi-Fi station reconnect backoff, KISS v2 capabilities, catalog-free self-registering host test runner (`TEST(...)`), and Zephyr `add26c03` devicetree flash-size handling (`MMU_PAGE_SIZE=0x10000` in Kconfig, removing the obsolete `CONFIG_ESPTOOLPY_FLASHSIZE_*` guard test).
+
+## ZephtaCore Features Preserved
+
+- **Meshtastic Bridge (Companion & Repeater):** Dual-sync-word reception and queuing on the shared radio (`Packet::FOREIGN_HEADER` + `ForeignTail`), PKI DMs (`mtkeys`), NodeInfo/Position/Telemetry/Traceroute (`mt.trace`), `mt.zerohop`, `#mt-*` channels in the companion app, `mt.neighbors` / `mc.neighbors`, `mt.fw.*` / `mc.fw.*` receive limits, and `#bot`/`Bots` ping bot.
+- **Virtual Room Server (`mc.room.*`) & Extension CLI (`mt.*`, `mc.*`, `zc.*`):** Secondary room identity/ACL on repeaters and structured `help` tree.
+- **Reliability & Hardware:** Settings NVS rescue copy (`zc.rescue`, ADR 0021), atomic `ZephyrFS` writes, LPCOMP battery-wake low-battery shutdown (`gat562_30s`, `promicro_sx1262`, ADR 0017), 510 contacts on capable boards, byte-budget companion offline queue (`CONFIG_ZEPHCORE_OFFLINE_QUEUE_BYTES`, ADR 0030), e-paper MeshCore/Meshtastic dashboard, and ZephtaCore Web Builder & Flasher (`custom_builder_web/`).
+
+## What changes for users of 1.18.2-ztc.4
+
+- **Busy channel, MeshCore packets:** they now follow upstream's listen-before-talk retry (`LbtBackoff`, `cad.ceiling`)
+  instead of the fork's re-draw of ztc ADR 0019, which now applies to Meshtastic frames only. `get/set backoff.multiplier`
+  is gone and a saved value is ignored.
+- **Receive limits (`mc.fw.*`):** a flood REQ, RESPONSE, TXT_MSG, PATH or ANON_REQ addressed to this repeater, or to its
+  virtual room, is no longer screened: upstream keeps every packet for this node before any filter runs.
+- **Virtual room login:** a password login only raises a known client's role, never lowers it, as upstream's room server
+  does. A client is lowered by `mc.room.access readonly|private`, not by logging in with a weaker password.
+- **510 contacts:** going back to a firmware with fewer contacts keeps only the first ones it loads; the rest are lost at
+  its next save.
+
+## Sync Architecture (ADR 0031)
+
+- Rebuilt onto `1.18.3-zephcore` with a Thin-Seam & Sidecar layout (`zephcore/zephtacore.cmake`, `tests/CMakeLists.ztc.cmake`, `docs/adr/ztc/`, `docs/zephtacore/UPSTREAM_SYNC.md`) leaving upstream MeshCore-ported files and upstream unit test suites free of fork feature bloat.

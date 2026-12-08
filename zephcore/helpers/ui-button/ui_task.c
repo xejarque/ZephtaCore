@@ -148,9 +148,9 @@ static struct k_work_delayable render_work;
 static struct k_work_delayable splash_work;
 /* Deferred zero-hop advert — waits for possible double-press upgrade to flood */
 static struct k_work_delayable advert_defer_work;
-static struct k_work_delayable dash_refresh_work;
+static struct k_work_delayable dash_refresh_work;  /* ZTC */
 
-/* The dashboard page on an e-paper panel: redrawn on its own once an hour,
+/* ZTC: The dashboard page on an e-paper panel: redrawn on its own once an hour,
  * and whenever the page is opened or a button is pressed. */
 #define DASH_REFRESH_MIN 60
 
@@ -181,7 +181,7 @@ static void render_work_handler(struct k_work *work)
 #endif
 }
 
-static void dash_refresh_handler(struct k_work *work)
+static void dash_refresh_handler(struct k_work *work)  /* ZTC */
 {
 	ARG_UNUSED(work);
 #ifdef CONFIG_ZEPHCORE_UI_DISPLAY
@@ -204,9 +204,9 @@ static void splash_work_handler(struct k_work *work)
 	mc_display_epd_full_reset();
 
 	/* Transition from splash to home page (first active page for this role) */
-	ui_pages_set(ui_pages_home());
+	ui_pages_set(ui_pages_home());  /* ZTC */
 	k_work_reschedule(&render_work, K_NO_WAIT);
-	if (ui_pages_has_dashboard()) {
+	if (ui_pages_has_dashboard()) {  /* ZTC */
 		k_work_reschedule(&dash_refresh_work, K_MINUTES(DASH_REFRESH_MIN));
 	}
 #endif
@@ -502,8 +502,11 @@ static void action_ble_toggle(void)
 static void action_enter_dfu(void)
 {
 	if (IS_ENABLED(CONFIG_ZEPHCORE_BLE_OTA)) {
-		/* ESP32: open the BLE OTA window; the node keeps running. */
-		LOG_INF("BLE OTA window: %s", mesh_ble_ota_open() ? "open" : "failed");
+		/* ESP32: open the BLE OTA window; the node keeps running.
+		 * Deferred to the mesh thread (see mesh_ble_ota_open()) --
+		 * the render loop already polls mesh_ble_ota_remaining_s()
+		 * every tick, so the screen catches up on its own. */
+		mesh_ble_ota_open();
 		get_state()->dfu_confirm_time = 0;
 		schedule_render();
 		return;
@@ -762,7 +765,7 @@ int ui_init(void)
 	k_work_init_delayable(&render_work, render_work_handler);
 	k_work_init_delayable(&splash_work, splash_work_handler);
 	k_work_init_delayable(&advert_defer_work, advert_defer_handler);
-	k_work_init_delayable(&dash_refresh_work, dash_refresh_handler);
+	k_work_init_delayable(&dash_refresh_work, dash_refresh_handler);  /* ZTC */
 
 	/* Initialize buzzer (optional - may not be present) */
 #ifdef CONFIG_ZEPHCORE_UI_BUZZER
@@ -994,7 +997,7 @@ void ui_set_radio_runtime(uint8_t sync_word,
 	}
 }
 
-void ui_set_dashboard(const struct ui_dash *d)
+void ui_set_dashboard(const struct ui_dash *d)  /* ZTC */
 {
 #if defined(CONFIG_ZEPHTACORE_MESHTASTIC) && !defined(ZEPHCORE_REPEATER)
 	get_state()->dash = *d;
@@ -1003,7 +1006,7 @@ void ui_set_dashboard(const struct ui_dash *d)
 #endif
 }
 
-bool ui_has_dashboard(void)
+bool ui_has_dashboard(void)  /* ZTC */
 {
 #ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 	return ui_pages_has_dashboard();

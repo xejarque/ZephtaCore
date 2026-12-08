@@ -1,4 +1,5 @@
 #include <mesh/Mesh.h>
+#include <mesh/LbtBackoff.h>  // ZEPHCORE: post-busy retry delay
 //#include <Arduino.h>
 
 // ZEPHCORE: log module backing MESH_DEBUG_PRINTLN (see MeshCore.h).
@@ -15,7 +16,7 @@ void Mesh::loop() {
   Dispatcher::loop();
 }
 
-// ZEPHCORE: deadline-driven maintenance and the adaptive contention window.
+// ZEPHCORE: deadline-driven maintenance and the contention estimate.
 void Mesh::maintenanceLoop() {
   Dispatcher::maintenanceLoop();
   _contention.tick((uint32_t)_ms->getMillis());
@@ -26,30 +27,26 @@ uint32_t Mesh::msUntilNextMaintenance() {
                            _contention.msUntilNextTick((uint32_t)_ms->getMillis()));
 }
 
-// ZEPHCORE: a duplicate of a flood we are about to retransmit was heard: defer our copy
-// by one backoff_multiplier x airtime window per dupe, from its own slot, within
-// the per-packet reactive headroom. Only a slot still ahead moves.
-void Mesh::extendPendingRetransmit(uint32_t hash32) {
-  uint32_t now = (uint32_t)_ms->getMillis();
-  int total = _mgr->getOutboundTotal();
-  for (int i = 0; i < total; i++) {
-    Packet* pkt = _mgr->getOutboundByIdx(i);
-    if (pkt && pkt->isRouteFlood() && ContentionTracker::computePacketHash32(pkt) == hash32) {
-      uint32_t airtime = _radio->getEstAirtimeFor(pkt->getRawLength());
-      uint32_t slot = _mgr->getOutboundSchedule(i);
-      if ((int32_t)(slot - now) <= 0) break;  // already due: Dispatcher::recontend() draws it again
-      uint16_t delay = _contention.getReactiveHeadroom(hash32, airtime);
-      if (delay == 0) break;
-      uint32_t at = slot + delay;
-      _mgr->rescheduleOutbound(i, at);
-      _contention.addReactiveExtension(hash32, delay);
-      notifyTxQueued(at - now);
-      break;
-    }
-  }
+// ZEPHCORE: a forward is released by the reception that carried it, together
+// with every node that heard it end, so it draws the same LBT slot window as a
+// post-busy retry, counted from that end (LLD 02 §21). At least 1 ms, so the
+// queue always schedules a wake.
+uint32_t Mesh::computeForwardDelay() {
+  uint32_t d = getCADFailRetryDelay();
+  uint32_t lag = msSinceRxEnd((uint32_t)_ms->getMillis());
+  return d > lag ? d - lag : 1;
 }
 
-// ZEPHCORE: see Mesh.h.
+uint32_t Mesh::lbtWindowSlots() const {
+  return lbtBackoffSlots(_contention.isWarmedUp() ? _contention.getContentionEstimate() : -1.0f);
+}
+
+// ZTC: see Mesh.h.
+uint32_t Mesh::originFloodDelay(Packet* packet) {
+  if (!_flood_is_reply) return getInitialFloodJitter(packet);
+  return computeForwardDelay();
+}
+
 void Mesh::moveForeignWindow(const uint8_t* raw, int len, uint8_t from, uint8_t to) {
   int i = findForeignQueued(ContentionTracker::computeForeignHash32(raw, len));
   if (i < 0) return;
@@ -57,7 +54,6 @@ void Mesh::moveForeignWindow(const uint8_t* raw, int len, uint8_t from, uint8_t 
   if (pkt->tx_window == from) pkt->tx_window = to;
 }
 
-// ZEPHCORE: index in the outbound queue of the foreign frame with this hash, or -1.
 int Mesh::findForeignQueued(uint32_t hash32) const {
   int total = _mgr->getOutboundTotal();
   for (int i = 0; i < total; i++) {
@@ -67,7 +63,6 @@ int Mesh::findForeignQueued(uint32_t hash32) const {
   return -1;
 }
 
-// ZEPHCORE: see Mesh.h.
 bool Mesh::foreignWaiting(const uint8_t* frame, size_t len) const {
   uint32_t hash = ContentionTracker::computeForeignHash32(frame, (int)len);
   const Packet* on_air = getOutboundInFlight();
@@ -75,47 +70,10 @@ bool Mesh::foreignWaiting(const uint8_t* frame, size_t len) const {
          (on_air && on_air->isForeign() && ContentionTracker::computePacketHash32(on_air) == hash);
 }
 
-// ZEPHCORE: see Mesh.h.
 bool Mesh::relayForeign(const uint8_t* frame, size_t len, uint32_t delay_ms, uint8_t tx_window, int8_t snr_x4) {
   if (foreignWaiting(frame, len)) return true;
   if (getForeignQueued() >= FOREIGN_RELAY_MAX) return false;
   return sendForeign(frame, (int)len, FOREIGN_RELAY_PRIORITY, delay_ms, tx_window, snr_x4);
-}
-
-// Adaptive flood jitter: 5 x airtime x EMA factor, capped at 6 airtimes and
-// 2000 ms absolute; +20 ms floor so downstream nodes are back in RX first.
-uint32_t Mesh::computeAdaptiveFloodDelay(const Packet* packet) {
-  float factor = getContentionTracker().getFloodDelayFactor();
-  uint32_t airtime = _radio->getEstAirtimeFor(packet->getPathByteLen() + packet->payload_len + 2);
-  uint32_t max_jitter = (uint32_t)(5 * airtime * factor);
-  uint32_t airtime_cap = 6 * airtime;
-  if (max_jitter > airtime_cap) max_jitter = airtime_cap;
-  if (max_jitter > 2000) max_jitter = 2000;
-  return 20 + _rng->nextInt(0, max_jitter + 1);
-}
-
-// ZEPHCORE: see Mesh.h.
-uint32_t Mesh::getContentionDelay(const Packet* packet) {
-  if (packet->isForeign()) return getForeignContentionDelay(packet);
-  if (packet->isRouteFlood() && (packet->getPathHashCount() > 0 || packet->tx_window == Packet::TX_WINDOW_FLOOD)) {
-    return computeAdaptiveFloodDelay(packet);
-  }
-  return computeAdaptiveDirectDelay(packet);
-}
-
-// ZEPHCORE: see Mesh.h.
-uint32_t Mesh::originFloodDelay(Packet* packet) {
-  if (!_flood_is_reply) return getInitialFloodJitter(packet);
-  packet->tx_window = Packet::TX_WINDOW_FLOOD;
-  return computeAdaptiveFloodDelay(packet);
-}
-
-// Direct: jitter around upstream's 0.3 factor, per-packet in [0.25, 0.40]; +20 ms floor.
-uint32_t Mesh::computeAdaptiveDirectDelay(const Packet* packet) {
-  uint32_t airtime = _radio->getEstAirtimeFor(packet->getPathByteLen() + packet->payload_len + 2);
-  uint32_t factor_milli = (uint32_t)_rng->nextInt(250, 401);
-  uint32_t max_jitter = (airtime * factor_milli) / 1000;
-  return 20 + _rng->nextInt(0, max_jitter + 1);
 }
 
 bool Mesh::allowPacketForward(const mesh::Packet* packet) { 
@@ -134,7 +92,22 @@ uint8_t Mesh::getExtraAckTransmitCount() const {
 }
 
 uint32_t Mesh::getCADFailRetryDelay() const {
-  return _rng->nextInt(1, 4)*120;
+  // ZEPHCORE: random slot in a window sized from the contention estimate
+  // (mesh/LbtBackoff.h); upstream: _rng->nextInt(1, 4)*120.
+  uint32_t slot = _radio->getLbtSlotMs();
+  if (slot == 0) slot = LBT_BACKOFF_SLOT_FALLBACK_MS;
+  return lbtBackoffDelayMs(slot * lbtWindowSlots(), slot, _rng->nextInt(0, 0xFFFFFFFFu));
+}
+
+// ZEPHCORE: a TRACE whose hash list names this node more than TRACE_MAX_VISITS times
+// is not forwarded (LLD 02).
+#define TRACE_MAX_VISITS  4
+static bool traceVisitsOk(const LocalIdentity& self, const uint8_t* list, uint8_t len, uint8_t sz) {
+  int visits = 0;
+  for (int k = 0; k + sz <= len; k += sz) {
+    if (self.isHashMatch(&list[k], sz) && ++visits > TRACE_MAX_VISITS) return false;
+  }
+  return true;
 }
 
 int Mesh::searchPeersByHash(const uint8_t* hash) {
@@ -164,7 +137,9 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
         onTraceRecv(pkt, trace_tag, auth_code, flags, pkt->path, &pkt->payload[i], len);
       } else if (offset + (1 << path_sz) > len) {
         // ZEPHCORE: the next hash entry must be whole
-      } else if (self_id.isHashMatch(&pkt->payload[i + offset], 1 << path_sz) && allowPacketForward(pkt) && !_tables->wasSeen(pkt)) {
+      } else if (self_id.isHashMatch(&pkt->payload[i + offset], 1 << path_sz) && allowPacketForward(pkt)
+                 && traceVisitsOk(self_id, &pkt->payload[i], len, 1 << path_sz)  // ZEPHCORE
+                 && !_tables->wasSeen(pkt)) {
         _tables->markSeen(pkt);
         // append SNR (Not hash!)
         pkt->path[pkt->path_len++] = (int8_t) (pkt->getSNR()*4);
@@ -220,13 +195,11 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
 
   if (pkt->isRouteFlood() && filterRecvFloodPacket(pkt)) return ACTION_RELEASE;
 
-  // ZEPHCORE: record dupes for contention tracking + reactive backoff; on nodes
-  // that don't relay, track first hearings so the EMA still reflects contention.
+  // ZEPHCORE: count dupes for the contention EMA; on nodes that don't relay,
+  // track first hearings so the EMA still reflects contention.
   if (pkt->isRouteFlood()) {
     uint32_t h = ContentionTracker::computePacketHash32(pkt);
-    if (_contention.recordDupeIfTracked(h, (uint32_t)_ms->getMillis())) {
-      extendPendingRetransmit(h);
-    } else if (passivelyTrackFloods()) {
+    if (!_contention.recordDupeIfTracked(h, (uint32_t)_ms->getMillis()) && passivelyTrackFloods()) {
       _contention.trackRetransmit(h, (uint32_t)_ms->getMillis());
     }
   }
@@ -264,10 +237,12 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
         //       For flood mode, the path may not be the 'best' in terms of hops.
         // FUTURE: could send back multiple paths, using createPathReturn(), and let sender choose which to use(?)
 
-        bool handled = false;  // ZEPHCORE: track primary match for secondary fallback
+        bool handled = false;  // ZTC: track primary match for secondary fallback
+        bool mac_failed = false;  // ZTC: one MAC failure per packet
         if (self_id.isHashMatch(&dest_hash)) {
           // scan contacts DB, for all matching hashes of 'src_hash' (max 4 matches supported ATM)
-          int num = searchPeersByHash(&src_hash);
+          // ZEPHCORE: a source hash over its failure budget is not decrypted (LLD 02 §31).
+          int num = macFails().blocked(src_hash, (uint32_t)_ms->getMillis()) ? 0 : searchPeersByHash(&src_hash);
           // for each matching contact, try to decrypt data
           bool found = false;
           for (int j = 0; j < num; j++) {
@@ -293,6 +268,12 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
                 }
                 uint8_t* path = &data[k]; k += hash_size*hash_count;
                 uint8_t extra_type = data[k++] & 0x0F;   // upper 4 bits reserved for future use
+                // ZEPHCORE: the extra is a RESPONSE, an ACK or the 0xFF filler; a text or
+                // request relabelled as a path return has another byte here (LLD 02).
+                if (data[k - 1] != PAYLOAD_TYPE_RESPONSE && data[k - 1] != PAYLOAD_TYPE_ACK && data[k - 1] != 0xFF) {
+                  MESH_DEBUG_PRINTLN("%s PAYLOAD_TYPE_PATH, bad extra type: %u", getLogDateTime(), (uint32_t)data[k - 1]);
+                  break;
+                }
                 uint8_t* extra = &data[k];
                 uint8_t extra_len = len - k;   // remainder of packet (may be padded with zeroes!)
                 if (onPeerPathRecv(pkt, j, secret, path, path_len, extra_type, extra, extra_len)) {
@@ -311,15 +292,18 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
           }
           if (found) {
             pkt->markDoNotRetransmit();  // packet was for this node, so don't retransmit
-            handled = true;  // ZEPHCORE
+            handled = true;  // ZTC
           } else {
             MESH_DEBUG_PRINTLN("%s recv matches no peers, src_hash=%02X", getLogDateTime(), (uint32_t)src_hash);
+            if (num > 0) macFails().fail(src_hash, (uint32_t)_ms->getMillis());  // ZEPHCORE: LLD 02 §31
+            mac_failed = num > 0;  // ZTC
           }
         }
-        // ZEPHCORE: secondary virtual identity dispatch (no forwarding impact).
+        // ZTC: secondary virtual identity dispatch (inherits MacFailThrottle and extra_type check).
         const LocalIdentity* sec = getSecondaryIdentity();
         if (!handled && sec && sec->isHashMatch(&dest_hash)) {
-          int num = searchSecondaryPeersByHash(&src_hash);
+          bool blocked = !mac_failed && macFails().blocked(src_hash, (uint32_t)_ms->getMillis());
+          int num = blocked ? 0 : searchSecondaryPeersByHash(&src_hash);
           bool found = false;
           for (int j = 0; j < num; j++) {
             uint8_t secret[PUB_KEY_SIZE];
@@ -343,6 +327,10 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
                 }
                 uint8_t* path = &data[k]; k += hash_size*hash_count;
                 uint8_t extra_type = data[k++] & 0x0F;
+                if (data[k - 1] != PAYLOAD_TYPE_RESPONSE && data[k - 1] != PAYLOAD_TYPE_ACK && data[k - 1] != 0xFF) {
+                  MESH_DEBUG_PRINTLN("%s PAYLOAD_TYPE_PATH, bad extra type: %u", getLogDateTime(), (uint32_t)data[k - 1]);
+                  break;
+                }
                 uint8_t* extra = &data[k];
                 uint8_t extra_len = len - k;
                 if (onSecondaryPeerPathRecv(pkt, j, secret, path, path_len, extra_type, extra, extra_len)) {
@@ -360,6 +348,8 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
           }
           if (found) {
             pkt->markDoNotRetransmit();
+          } else if (num > 0 && !mac_failed) {
+            macFails().fail(src_hash, (uint32_t)_ms->getMillis());
           }
         }
         action = routeRecvPacket(pkt);
@@ -376,8 +366,9 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
         MESH_DEBUG_PRINTLN("%s Mesh::onRecvPacket(): incomplete data packet", getLogDateTime());
       } else if (!_tables->wasSeen(pkt)) {
         _tables->markSeen(pkt);
-        bool handled = false;  // ZEPHCORE
-        if (self_id.isHashMatch(&dest_hash)) {
+        // ZEPHCORE: a small-order sender key gives an all-zero secret; dropped like a bad MAC.
+        bool handled = false;  // ZTC
+        if (self_id.isHashMatch(&dest_hash) && !Identity::isSmallOrder(sender_pub_key)) {
           Identity sender(sender_pub_key);
 
           uint8_t secret[PUB_KEY_SIZE];
@@ -389,12 +380,12 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
           if (len > 0) {  // success!
             onAnonDataRecv(pkt, secret, sender, data, len);
             pkt->markDoNotRetransmit();
-            handled = true;  // ZEPHCORE
+            handled = true;  // ZTC
           }
         }
-        // ZEPHCORE: secondary virtual identity anonymous request.
+        // ZTC: secondary virtual identity anonymous request (inherits isSmallOrder check).
         const LocalIdentity* sec = getSecondaryIdentity();
-        if (!handled && sec && sec->isHashMatch(&dest_hash)) {
+        if (!handled && sec && sec->isHashMatch(&dest_hash) && !Identity::isSmallOrder(sender_pub_key)) {
           Identity sender(sender_pub_key);
 
           uint8_t secret[PUB_KEY_SIZE];
@@ -450,7 +441,7 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
       if (i > pkt->payload_len) {
         MESH_DEBUG_PRINTLN("%s Mesh::onRecvPacket(): incomplete advertisement packet", getLogDateTime());
       } else if (self_id.matches(id.pub_key) ||
-                 (getSecondaryIdentity() && getSecondaryIdentity()->matches(id.pub_key))) {  // ZEPHCORE: skip secondary self advert
+                 (getSecondaryIdentity() && getSecondaryIdentity()->matches(id.pub_key))) {  // ZTC: skip secondary self advert
         MESH_DEBUG_PRINTLN("%s Mesh::onRecvPacket(): receiving SELF advert packet", getLogDateTime());
       } else if (!_tables->wasSeen(pkt)) {
         _tables->markSeen(pkt);
@@ -534,7 +525,7 @@ void Mesh::removeSelfFromPath(Packet* pkt) {
 
 DispatcherAction Mesh::routeRecvPacket(Packet* packet) {
   uint8_t n = packet->getPathHashCount();
-  // ZEPHCORE: the hop count is six bits; a 64th hop would spill into the hash-size bits.
+  // ZTC: the hop count is 6 bits; a 64th hop would spill into the hash-size bits.
   if (packet->isRouteFlood() && !packet->isMarkedDoNotRetransmit()
     && n < 63 && (n + 1)*packet->getPathHashSize() <= MAX_PATH_SIZE && allowPacketForward(packet)) {
     // append this node's hash to 'path'
@@ -545,6 +536,10 @@ DispatcherAction Mesh::routeRecvPacket(Packet* packet) {
     _contention.trackRetransmit(ContentionTracker::computePacketHash32(packet), (uint32_t)_ms->getMillis());
 
     uint32_t d = getRetransmitDelay(packet);
+    // ZEPHCORE: a flooded ACK or path return goes before other floods already due, as direct traffic does (LLD 02)
+    if (packet->getPayloadType() == PAYLOAD_TYPE_ACK || packet->getPayloadType() == PAYLOAD_TYPE_PATH) {
+      return ACTION_RETRANSMIT_DELAYED(0, d);
+    }
     // as this propagates outwards, give it lower and lower priority
     return ACTION_RETRANSMIT_DELAYED(packet->getPathHashCount(), d);   // give priority to closer sources, than ones further away
   }
@@ -639,21 +634,21 @@ Packet* Mesh::createAdvert(const LocalIdentity& id, const uint8_t* app_data, siz
 #define MAX_COMBINED_PATH  (MAX_PACKET_PAYLOAD - 2 - CIPHER_BLOCK_SIZE)
 
 Packet* Mesh::createPathReturn(const Identity& dest, const uint8_t* secret, const uint8_t* path, uint8_t path_len, uint8_t extra_type, const uint8_t*extra, size_t extra_len) {
-  return createPathReturnFrom(self_id, dest, secret, path, path_len, extra_type, extra, extra_len);  // ZEPHCORE
+  return createPathReturnFrom(self_id, dest, secret, path, path_len, extra_type, extra, extra_len);  // ZTC
 }
 
 Packet* Mesh::createPathReturn(const uint8_t* dest_hash, const uint8_t* secret, const uint8_t* path, uint8_t path_len, uint8_t extra_type, const uint8_t*extra, size_t extra_len) {
-  return createPathReturnFrom(self_id, dest_hash, secret, path, path_len, extra_type, extra, extra_len);  // ZEPHCORE
+  return createPathReturnFrom(self_id, dest_hash, secret, path, path_len, extra_type, extra, extra_len);  // ZTC
 }
 
-// ZEPHCORE: source-identity variants for secondary virtual identities.
+// ZTC: source-identity variants for secondary virtual identities.
 Packet* Mesh::createPathReturnFrom(const LocalIdentity& from, const Identity& dest, const uint8_t* secret, const uint8_t* path, uint8_t path_len, uint8_t extra_type, const uint8_t*extra, size_t extra_len) {
   uint8_t dest_hash[PATH_HASH_SIZE];
   dest.copyHashTo(dest_hash);
-  return createPathReturnFrom(from, dest_hash, secret, path, path_len, extra_type, extra, extra_len);  // ZEPHCORE: was createPathReturn
+  return createPathReturnFrom(from, dest_hash, secret, path, path_len, extra_type, extra, extra_len);
 }
 
-Packet* Mesh::createPathReturnFrom(const LocalIdentity& from, const uint8_t* dest_hash, const uint8_t* secret, const uint8_t* path, uint8_t path_len, uint8_t extra_type, const uint8_t*extra, size_t extra_len) {  // ZEPHCORE: was createPathReturn
+Packet* Mesh::createPathReturnFrom(const LocalIdentity& from, const uint8_t* dest_hash, const uint8_t* secret, const uint8_t* path, uint8_t path_len, uint8_t extra_type, const uint8_t*extra, size_t extra_len) {
   uint8_t path_hash_size = (path_len >> 6) + 1;
   uint8_t path_hash_count = path_len & 63;
 
@@ -668,7 +663,7 @@ Packet* Mesh::createPathReturnFrom(const LocalIdentity& from, const uint8_t* des
 
   int len = 0;
   memcpy(&packet->payload[len], dest_hash, PATH_HASH_SIZE); len += PATH_HASH_SIZE;  // dest hash
-  len += from.copyHashTo(&packet->payload[len]);  // src hash  // ZEPHCORE: was self_id
+  len += from.copyHashTo(&packet->payload[len]);  // src hash  // ZTC: was self_id
 
   {
     int data_len = 0;
@@ -694,10 +689,10 @@ Packet* Mesh::createPathReturnFrom(const LocalIdentity& from, const uint8_t* des
 }
 
 Packet* Mesh::createDatagram(uint8_t type, const Identity& dest, const uint8_t* secret, const uint8_t* data, size_t data_len) {
-  return createDatagramFrom(self_id, type, dest, secret, data, data_len);  // ZEPHCORE
+  return createDatagramFrom(self_id, type, dest, secret, data, data_len);  // ZTC
 }
 
-// ZEPHCORE: source-identity variant for secondary virtual identities.
+// ZTC: source-identity variant for secondary virtual identities.
 Packet* Mesh::createDatagramFrom(const LocalIdentity& from, uint8_t type, const Identity& dest, const uint8_t* secret, const uint8_t* data, size_t data_len) {
   if (type == PAYLOAD_TYPE_TXT_MSG || type == PAYLOAD_TYPE_REQ || type == PAYLOAD_TYPE_RESPONSE) {
     if (data_len + CIPHER_MAC_SIZE + CIPHER_BLOCK_SIZE-1 > MAX_PACKET_PAYLOAD) return NULL;
@@ -714,7 +709,7 @@ Packet* Mesh::createDatagramFrom(const LocalIdentity& from, uint8_t type, const 
 
   int len = 0;
   len += dest.copyHashTo(&packet->payload[len]);  // dest hash
-  len += from.copyHashTo(&packet->payload[len]);  // src hash  // ZEPHCORE: was self_id
+  len += from.copyHashTo(&packet->payload[len]);  // src hash  // ZTC: was self_id
   len += Utils::encryptThenMAC(secret, &packet->payload[len], data, data_len);
 
   packet->payload_len = len;
@@ -875,7 +870,7 @@ void Mesh::sendFlood(Packet* packet, uint32_t delay_millis, uint8_t path_hash_si
   } else {
     pri = 1;
   }
-  sendPacket(packet, pri, delay_millis + originFloodDelay(packet));  // ZEPHCORE: initial-flood jitter
+  sendPacket(packet, pri, delay_millis + originFloodDelay(packet));  // ZEPHCORE: initial-flood jitter (ZTC: originFloodDelay)
 }
 
 void Mesh::sendFlood(Packet* packet, uint16_t* transport_codes, uint32_t delay_millis, uint8_t path_hash_size) {
@@ -906,7 +901,7 @@ void Mesh::sendFlood(Packet* packet, uint16_t* transport_codes, uint32_t delay_m
   } else {
     pri = 1;
   }
-  sendPacket(packet, pri, delay_millis + originFloodDelay(packet));  // ZEPHCORE: initial-flood jitter
+  sendPacket(packet, pri, delay_millis + originFloodDelay(packet));  // ZEPHCORE: initial-flood jitter (ZTC: originFloodDelay)
 }
 
 void Mesh::sendDirect(Packet* packet, const uint8_t* path, uint8_t path_len, uint32_t delay_millis) {

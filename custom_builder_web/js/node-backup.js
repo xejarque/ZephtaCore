@@ -70,6 +70,14 @@
     set: (v) => [`set z.room.password ${v || "clear"}`]
   };
 
+  const GUEST_PASSWORD = { ...plain("guest.password"), secret: true };
+
+  const READ_ONLY_PASSWORD = {
+    ...plain("ro.password"),
+    secret: true,
+    set: (v) => [v === "" ? "set ro.password" : `set ro.password ${v}`]
+  };
+
   // In the order they are set again: the radio before its CAD values, which a new radio resets, a ping
   // bot's command before it is switched on, the room's access and password before the room.
   // What belongs to the board rather than to the node (battery calibration, LEDs, buzzer, rotations,
@@ -77,7 +85,8 @@
   const SETTINGS = [
     plain("name"),
     plain("owner.info"),
-    { ...plain("guest.password"), secret: true },
+    GUEST_PASSWORD,
+    READ_ONLY_PASSWORD,
     plain("radio"),
     plain("tx"),
     gain("radio.rxgain"),
@@ -88,23 +97,25 @@
     plain("cad.auto"),
     plain("cad.offset"),
     read("cad.busycap", /^> (\d+)/),
+    plain("cad.ceiling"),
     plain("probe.interval"),
     // Without any, the reply is a sentence, and there is nothing to set again.
     { key: "extra.sf", get: "get extra.sf", parse: word(/^(\d+(?:,\d+)*)$/), set: (v) => [`set extra.sf ${v.replace(/,/g, " ")}`] },
     plain("rxduty"),
     plain("lat"),
     plain("lon"),
-    { key: "gps", get: "gps", parse: word(/^(on|off)\b/), set: (v) => [`gps ${v}`] },
+    { key: "gps", get: "gps", parse: word(/^(?:> )?(on|off)\b/), set: (v) => [`gps ${v}`] },
     { key: "gps.advert", get: "gps advert", parse: value, set: (v) => [`gps advert ${v}`] },
     { key: "gps.duty", get: "get gps duty", parse: word(/^> (?:always on \()?(\d+)\)?$/), set: (v) => [`set gps duty ${v}`] },
     { key: "gps.standby", get: "get gps standby", parse: word(/^> (\d+)$/), set: (v) => [`set gps standby ${v}`] },
+    { key: "gps.firstfix", get: "gps firstfix", parse: word(/^> (\d+)\b/), set: (v) => [`gps firstfix ${v}`] },
     plain("repeat"),
     plain("advert.interval"),
     plain("flood.advert.interval"),
     plain("flood.max"),
     plain("flood.max.unscoped"),
     plain("flood.max.advert"),
-    plain("backoff.multiplier"),
+    read("twin.guard", /^> (on|off)\b/),
     plain("loop.detect"),
     plain("path.hash.mode"),
     plain("allow.read.only"),
@@ -190,6 +201,7 @@
 
     const settings = {};
     for (const s of SETTINGS) {
+      if (s === READ_ONLY_PASSWORD && role !== "repeater") continue;
       const { reply, refused } = await ask(wireCommand(s.get, legacy), { secret: s.secret });
       const v = refused ? null : s.parse(reply);
       if (v !== null) settings[s.key] = v;
@@ -265,13 +277,27 @@
     }));
   }
 
-  // The commands that put a backup on a node, in order: the settings, the regions, the password and
-  // the identity, and then what has to be last before the reboot.
-  function restoreSteps(backup, legacy = false) {
+  const PASSWORDS = [GUEST_PASSWORD, READ_ONLY_PASSWORD];
+
+  // The node refuses a password equal to another it holds: the shared ones are cleared first, then the
+  // admin one is set, then they are.
+  function passwordSteps(backup, legacy, nodeRole) {
+    const bothRepeaters = backup.role === "repeater" && nodeRole === "repeater";
+    const shared = PASSWORDS.filter((s) => backup.settings[s.key] !== undefined &&
+      (s !== READ_ONLY_PASSWORD || bothRepeaters));
+    const cleared = Object.fromEntries(shared.map((s) => [s.key, ""]));
     return [
-      ...settingSteps(backup.settings, SETTINGS.filter((s) => !s.last), legacy),
-      ...(backup.regions ? regionSteps(backup.regions) : []),
+      ...settingSteps(cleared, shared, legacy),
       ...(backup.password ? [secretStep("password", backup.password)] : []),
+      ...settingSteps(backup.settings, shared.filter((s) => backup.settings[s.key] !== ""), legacy)
+    ];
+  }
+
+  function restoreSteps(backup, legacy = false, nodeRole = backup.role) {
+    return [
+      ...settingSteps(backup.settings, SETTINGS.filter((s) => !s.last && !PASSWORDS.includes(s)), legacy),
+      ...(backup.regions ? regionSteps(backup.regions) : []),
+      ...passwordSteps(backup, legacy, nodeRole),
       secretStep("set prv.key", backup.identity.prv),
       ...settingSteps(backup.settings, SETTINGS.filter((s) => s.last), legacy),
       step("reboot", false)
@@ -282,9 +308,9 @@
 
   // send(step) resolves to {reply, refused}, at once for a step that has no reply, and rejects when
   // the node does not answer. A refused command does not stop the ones after it.
-  async function restore(backup, send, legacy = false) {
+  async function restore(backup, send, legacy = false, nodeRole = backup.role) {
     const refused = [];
-    for (const s of restoreSteps(backup, legacy)) {
+    for (const s of restoreSteps(backup, legacy, nodeRole)) {
       const answer = await send(s);
       if (lost(s, answer)) refused.push({ command: s.shown, reply: s.secret ? "" : answer.reply });
     }

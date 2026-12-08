@@ -1,0 +1,25 @@
+# ZephtaCore Architecture Decision Records
+
+Fork-specific ADRs for ZephtaCore. Upstream ZephCore ADRs live in [../README.md](../README.md) (`0001`–`0016`+), untouched so upstream syncs never collide on ADR numbers.
+
+| # | Decision |
+|---|---|
+| [0012](0012-meshtastic-pki-direct-messages.md) | Meshtastic PKI direct messages, key derived from identity, node keys in `mtkeys` |
+| [0013](0013-meshtastic-settings-in-prefs-json.md) | Meshtastic settings in `prefs.json` `mt{}`, only in builds with the bridge |
+| [0014](0014-cli-z-namespace.md) | Original `z.` CLI namespace (superseded by ADR 0026) |
+| [0015](0015-meshtastic-channels-by-command.md) | Meshtastic channels by command, shown to the app as `#mt-<name>` hashtag channels |
+| [0016](0016-meshtastic-zero-hop-and-roles.md) | Zero hop between fixed Meshtastic neighbours; `client_base` repeater, `client_mute` companion |
+| [0017](0017-low-battery-auto-shutdown-with-battery-wake.md) | Low-battery auto-shutdown with LPCOMP battery wake (`zc.autoshutdown`) |
+| [0018](0018-lora-headers-without-a-valid-crc.md) | LoRa header CRC-off rule in SX126x, LR1110, and LR2021 drivers (not SX127x) |
+| [0019](0019-recontention-after-a-busy-channel.md) | Re-contention after a busy channel; since 1.18.3 Meshtastic frames only, MeshCore follows upstream LBT |
+| [0020](0020-fork-version-scheme.md) | Fork version scheme (`<upstream-base>-ztc.<n>`) within the 20-byte `PACKET_DEVICE_INFO` field |
+| [0021](0021-rescue-copy-in-settings-nvs.md) | Repeater/room server rescue copy of identity, `prefs.json`, and regions in settings NVS |
+| [0022](0022-meshtastic-nodeinfo-as-the-official-firmware.md) | Meshtastic NodeInfo requests/replies matching official NodeInfoModule timeouts |
+| [0023](0023-meshtastic-keys-acks-and-naks-as-the-official-firmware.md) | Repeater Meshtastic PKI keys, ACKs, and NAKs matching official ReliableRouter |
+| [0024](0024-meshtastic-traceroute-as-the-official-firmware.md) | Answering and hop-marking Meshtastic traceroutes as TraceRouteModule |
+| [0025](0025-meshtastic-position-requests-as-the-official-firmware.md) | Answering Meshtastic position requests with MeshCore advert position as PositionModule |
+| [0026](0026-protocol-cli-namespaces.md) | Protocol CLI namespaces (`mt.*`, `mc.*` with `mc.room.*`, `zc.*`) |
+| [0027](0027-meshtastic-traceroute-of-our-own.md) | Starting an active Meshtastic traceroute with `mt.trace` |
+| [0028](0028-meshtastic-origin-window-from-channel-utilisation.md) | Own Meshtastic frame contention window sized from Meshtastic channel utilisation alone |
+| [0030](0030-offline-queue-in-bytes.md) | Companion offline message queue sized in bytes (128 full frames default) |
+| [0031](0031-upstream-sync-and-fork-seams.md) | Upstream sync workflow, Thin-Seam & Sidecar architecture, and Upstream-First policy |

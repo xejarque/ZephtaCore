@@ -153,7 +153,7 @@ void ZephyrDataStore::migrateToExternalFS()
 		}
 	}
 
-	/* Migrate the Meshtastic node keys: mtKeysFile() follows /ext */
+	/* ZTC: migrate the Meshtastic node keys: mtKeysFile() follows /ext */
 	if (!zephcore_fs_exists(EXT_MTKEYS_FILE) && zephcore_fs_exists(INT_MTKEYS_FILE)) {
 		LOG_INF("Migrating mtkeys to QSPI");
 		if (copyFile(INT_MTKEYS_FILE, EXT_MTKEYS_FILE)) {
@@ -168,7 +168,7 @@ void ZephyrDataStore::migrateToExternalFS()
 	if (zephcore_fs_exists(EXT_CHANNELS_FILE) && zephcore_fs_exists(INT_CHANNELS_FILE)) {
 		zephcore_fs_remove(INT_CHANNELS_FILE);
 	}
-	if (zephcore_fs_exists(EXT_MTKEYS_FILE) && zephcore_fs_exists(INT_MTKEYS_FILE)) {
+	if (zephcore_fs_exists(EXT_MTKEYS_FILE) && zephcore_fs_exists(INT_MTKEYS_FILE)) {  /* ZTC */
 		zephcore_fs_remove(INT_MTKEYS_FILE);
 	}
 	if (zephcore_fs_exists(EXT_ADV_BLOBS_FILE) && zephcore_fs_exists(INT_ADV_BLOBS_FILE)) {
@@ -210,7 +210,7 @@ bool ZephyrDataStore::formatFileSystem()
 
 	lfs_mounted = mounted;
 	ext_lfs_mounted = ext_mounted;
-	_mtkeys.forget();
+	_mtkeys.forget();  /* ZTC */
 
 	LOG_INF("formatFileSystem: mount() returned %d", mounted ? 1 : 0);
 	return mounted;
@@ -300,7 +300,7 @@ bool ZephyrDataStore::prefsRadioImplausible() const
 	memcpy(&bw, &buf[64], sizeof(float));
 	return (freq < ZC_RADIO_FREQ_MIN_MHZ || freq > ZC_RADIO_FREQ_MAX_MHZ ||
 	        sf < 5 || sf > 12 ||
-	        bw < ZC_RADIO_BW_MIN_KHZ || bw > ZC_RADIO_BW_MAX_KHZ);
+	        !zcRadioBwValid(bw));
 }
 
 /* Returns true if the old file-based BLE bonds file exists.
@@ -355,8 +355,7 @@ void ZephyrDataStore::loadPrefs(NodePrefs &prefs)
 	}
 	bool had_json = zephcore_fs_exists(PREFS_JSON_FILE);
 
-	/* The file is there but unusable: name the settings this boot runs on and
-	 * the file it is about to replace them with. */
+	/* ZTC: file is there but unusable: name what runs instead. */
 	if (had_json) {
 		LOG_ERR("%s does not parse - using %s", PREFS_JSON_FILE,
 			zephcore_fs_exists(PREFS_FILE) ? PREFS_FILE : "the defaults");
@@ -375,7 +374,7 @@ void ZephyrDataStore::loadPrefs(NodePrefs &prefs)
 		 * revert) can trust flash without a "first run" special case. */
 		LOG_DBG("loadPrefs: no prefs file found, persisting defaults");
 	}
-	if (!savePrefs(prefs)) {
+	if (!savePrefs(prefs)) {  /* ZTC */
 		LOG_ERR("loadPrefs: %s not written", PREFS_JSON_FILE);
 	}
 }
@@ -411,7 +410,7 @@ bool ZephyrDataStore::loadLegacyPrefs(NodePrefs &prefs)
 	return true;
 }
 
-bool ZephyrDataStore::savePrefs(const NodePrefs &prefs)
+bool ZephyrDataStore::savePrefs(const NodePrefs &prefs)  /* ZTC */
 {
 	bool ok = zephcore_prefs_json_save(PREFS_JSON_FILE, prefs, companionPrefsToJson);
 
@@ -596,7 +595,7 @@ void ZephyrDataStore::saveContacts(DataStoreHost *host)
 		save_mode, written, path, written * CONTACT_DATA_SZ);
 }
 
-/* ── Meshtastic node keys: mtkeys (36B records) ─────────────────────── */
+/* ── ZTC: Meshtastic node keys: mtkeys (36B records) ──────────────── */
 
 bool ZephyrDataStore::getMtKey(uint32_t node, uint8_t key[32])
 {
@@ -689,6 +688,7 @@ void ZephyrDataStore::saveChannels(DataStoreHost *host)
 
 /* ── Blobs ─────────────────────────────────────────────────────────── */
 
+/* ZTC: legacy mt_rev file before prefs.json kept mt.dr. */
 uint8_t ZephyrDataStore::loadLegacyMtDefaultsRev()
 {
 	uint8_t rev = 0;
@@ -714,17 +714,15 @@ uint8_t ZephyrDataStore::getBlobByKey(const uint8_t key[], int key_len, uint8_t 
 	BlobRec tmp;
 	uint8_t len = 0;
 	while (fs_read(&file, (uint8_t *)&tmp, sizeof(tmp)) == (ssize_t)sizeof(tmp)) {
-		if (memcmp(key, tmp.key, 7) != 0) {
-			continue;
-		}
-		/* A damaged length is a damaged record: it says nothing about the blob. */
-		if (tmp.len > MAX_ADVERT_PKT_LEN) {
-			LOG_WRN("getBlobByKey: record length %u is invalid", tmp.len);
+		if (memcmp(key, tmp.key, 7) == 0) {
+			if (tmp.len > MAX_ADVERT_PKT_LEN) {  /* ZTC: a damaged record */
+				LOG_WRN("getBlobByKey: record length %u is invalid", tmp.len);
+				break;
+			}
+			len = tmp.len;
+			memcpy(dest_buf, tmp.data, len);
 			break;
 		}
-		len = tmp.len;
-		memcpy(dest_buf, tmp.data, len);
-		break;
 	}
 	fs_close(&file);
 	return len;

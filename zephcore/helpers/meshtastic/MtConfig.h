@@ -65,7 +65,7 @@ struct RepeaterPrefs {
 	uint32_t nodeinfo_s;
 	uint32_t telemetry_s;
 	char channel[kChannelNameMax + 1];
-	ChannelEntry channels[kTableMax];  /* a companion's channels, see ADR 0015 */
+	ChannelEntry channels[kTableMax];  /* a companion's channels, see ztc ADR 0015 */
 	uint8_t zerohop;
 	uint32_t zerohop_nodes[kZeroHopNodesMax];  /* listed by hand; 0: free entry */
 	uint8_t defaults_rev;  /* companion: the default channel list this node has been given */

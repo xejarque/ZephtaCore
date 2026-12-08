@@ -1,7 +1,8 @@
 #pragma once
 
 #include <mesh/Dispatcher.h>
-#include <mesh/ContentionTracker.h>  // ZEPHCORE: adaptive contention window
+#include <mesh/ContentionTracker.h>  // ZEPHCORE: contention estimate, LBT window
+#include <mesh/MacFailThrottle.h>    // ZEPHCORE: failed peer datagrams per source hash
 
 namespace mesh {
 
@@ -30,36 +31,40 @@ class Mesh : public Dispatcher {
   RNG* _rng;         // ZEPHCORE: declared in constructor-init order (-Wreorder);
   RTCClock* _rtc;    // upstream declares _rtc first
   MeshTables* _tables;
+  MacFailThrottle _mac_fails;   // ZEPHCORE: no decryption for a source hash over its failure budget (LLD 02 §31)
 
   void removeSelfFromPath(Packet* packet);
-  void routeDirectRecvAcks(Packet* packet, uint32_t delay_millis);
   //void routeRecvAcks(Packet* packet, uint32_t delay_millis);
   DispatcherAction forwardMultipartDirect(Packet* pkt, uint32_t delay_millis);
 
 protected:
-  // ZEPHCORE: adaptive contention window — dupe tracking, reactive backoff,
-  // adaptive retransmit jitter (docs: ADAPTIVE contention, LLD 02).
+  // ZEPHCORE: virtual and protected (was private): it builds the forwarded ACKs
+  // and sends them with sendPacket(), so the forwarder role sends them on the
+  // other radio instead.
+  virtual void routeDirectRecvAcks(Packet* packet, uint32_t delay_millis);
+  // ZEPHCORE: the node's failed-datagram budget. Virtual so the forwarder
+  // role's two Meshes (one node, two radios) spend one budget.
+  virtual MacFailThrottle& macFails() { return _mac_fails; }
+
+  // ZEPHCORE: contention window — counted dupes size the LBT slot window that
+  // forwards and post-busy retries draw from (ADR 0007, LLD 02 §21).
   ContentionTracker _contention;
-  void extendPendingRetransmit(uint32_t hash32);
-  uint32_t computeAdaptiveFloodDelay(const Packet* packet);
-  uint32_t computeAdaptiveDirectDelay(const Packet* packet);
+  // Delay for any forward, flood or direct: one slot draw from the reception end.
+  uint32_t computeForwardDelay();
+  // Slots in the LBT window for the current contention estimate.
+  uint32_t lbtWindowSlots() const;
   // Track heard floods we don't forward, so the EMA warms on non-relaying nodes.
   virtual bool passivelyTrackFloods() const { return false; }
   // Added to the caller's delay on every sendFlood(); companions spread their
   // originated floods, repeaters keep 0.
   virtual uint32_t getInitialFloodJitter(const Packet* packet) { return 0; }
-  // ZEPHCORE: true around a sendFlood() that answers a heard frame, so several
-  // nodes answering it at once do not step on each other.
+  // ZTC: true around a sendFlood() that answers a heard frame (ping bot)
   bool _flood_is_reply = false;
   uint32_t originFloodDelay(Packet* packet);
 
   DispatcherAction onRecvPacket(Packet* pkt) override;
 
   virtual uint32_t getCADFailRetryDelay() const override;
-  // ZEPHCORE: a relayed flood draws from the flood window; a packet of our own or a direct one from the short window.
-  uint32_t getContentionDelay(const Packet* packet) override;
-  // ZEPHCORE: the same for a foreign frame, in the windows of its protocol.
-  virtual uint32_t getForeignContentionDelay(const Packet* packet) { return getCADFailRetryDelay(); }
 
   /**
    * \brief  Decide what to do with received packet, ie. discard, forward, or hold
@@ -188,7 +193,7 @@ protected:
   */
   virtual void onAckRecv(Packet* packet, uint32_t ack_crc) { }
 
-  // ZEPHCORE: optional secondary identity (e.g. virtual room server in RepeaterMesh).
+  // ZTC: optional secondary identity (e.g. virtual room server in RepeaterMesh).
   virtual const LocalIdentity* getSecondaryIdentity() const { return nullptr; }
   virtual int searchSecondaryPeersByHash(const uint8_t* hash) { (void)hash; return 0; }
   virtual void getSecondaryPeerSharedSecret(uint8_t* dest_secret, int peer_idx) { (void)dest_secret; (void)peer_idx; }
@@ -217,22 +222,14 @@ public:
   LocalIdentity self_id;
 
   RNG* getRNG() const { return _rng; }
-  // ZEPHCORE: the waiting foreign frame with this sender and id draws from window to, if it was in from.
+  RTCClock* getRTCClock() const { return _rtc; }
+  // ZTC: foreign-protocol relay queue helpers and radio accessor
   void moveForeignWindow(const uint8_t* raw, int len, uint8_t from, uint8_t to);
-  // ZEPHCORE: a repeat of a foreign frame goes after every MeshCore packet. Foreign frames, ours included,
-  // wait at most this many at once; a repeat past that is shed.
-  // 0xFF would never be picked: the queue looks for a priority below 0xFF.
   static constexpr uint8_t FOREIGN_RELAY_PRIORITY = 0xFE;
   static constexpr int FOREIGN_RELAY_MAX = 8;
-  // True when this foreign frame already waits in the queue or is on the air.
   bool foreignWaiting(const uint8_t* frame, size_t len) const;
-  // Queues a foreign frame to repeat after delay_ms.
-  // True when it waits (queued now or already); false when it was not queued.
   bool relayForeign(const uint8_t* frame, size_t len, uint32_t delay_ms, uint8_t tx_window=0, int8_t snr_x4=0);
-  // Index in the outbound queue of the foreign frame with this hash, or -1.
   int findForeignQueued(uint32_t hash32) const;
-  RTCClock* getRTCClock() const { return _rtc; }
-  // ZEPHCORE: the radio as it runs now, for the slot time of a foreign frame.
   const Radio* getRadio() const { return _radio; }
 
   // ZEPHCORE: deadline-driven maintenance (see Dispatcher).
@@ -253,7 +250,7 @@ public:
   Packet* createMultiAck(uint32_t ack_crc, uint8_t remaining) { return createMultiAck((uint8_t *)&ack_crc, 4, remaining); }
   Packet* createPathReturn(const uint8_t* dest_hash, const uint8_t* secret, const uint8_t* path, uint8_t path_len, uint8_t extra_type, const uint8_t*extra, size_t extra_len);
   Packet* createPathReturn(const Identity& dest, const uint8_t* secret, const uint8_t* path, uint8_t path_len, uint8_t extra_type, const uint8_t*extra, size_t extra_len);
-  // ZEPHCORE: source-identity variants for secondary virtual identities.
+  // ZTC: source-identity variants for secondary virtual identities.
   Packet* createDatagramFrom(const LocalIdentity& from, uint8_t type, const Identity& dest, const uint8_t* secret, const uint8_t* data, size_t len);
   Packet* createPathReturnFrom(const LocalIdentity& from, const uint8_t* dest_hash, const uint8_t* secret, const uint8_t* path, uint8_t path_len, uint8_t extra_type, const uint8_t*extra, size_t extra_len);
   Packet* createPathReturnFrom(const LocalIdentity& from, const Identity& dest, const uint8_t* secret, const uint8_t* path, uint8_t path_len, uint8_t extra_type, const uint8_t*extra, size_t extra_len);

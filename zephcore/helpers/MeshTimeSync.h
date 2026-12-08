@@ -40,7 +40,7 @@
 	#define FIRMWARE_BUILD_EPOCH 0u
 #endif
 
-/* Moves an RTC-seconds stamp with a clock step; 0 (unset) stays 0. */
+/* ZTC: moves an RTC-seconds stamp with a clock step; 0 (unset) stays 0. */
 inline uint32_t shiftWallStamp(uint32_t stamp, int64_t delta)
 {
 	if (stamp == 0) {

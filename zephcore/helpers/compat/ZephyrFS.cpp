@@ -5,7 +5,7 @@
 #include "ZephyrFS.h"
 #include <stdio.h>
 #include <string.h>
-#include <zephyr/logging/log.h>
+#include <zephyr/logging/log.h>  /* ZTC */
 
 LOG_MODULE_REGISTER(zephcore_fs_compat, CONFIG_ZEPHCORE_DATASTORE_LOG_LEVEL);
 
@@ -13,11 +13,12 @@ bool File::openPath(const char *path, fs_mode_t flags)
 {
 	close();
 	fs_file_t_init(&_file);
-	_ok = true;
+	_ok = true;  /* ZTC */
 	_open = fs_open(&_file, path, flags) == 0;
 	return _open;
 }
 
+/* ZTC: open tmp_path for writing; close() renames it over path. */
 bool File::openCommit(const char *tmp_path, const char *path)
 {
 	struct fs_dirent entry;
@@ -27,7 +28,6 @@ bool File::openCommit(const char *tmp_path, const char *path)
 	strcpy(_target, path);
 	_ok = true;
 	fs_file_t_init(&_file);
-	/* A temp file left by an interrupted write */
 	if (fs_stat(tmp_path, &entry) == 0) {
 		fs_unlink(tmp_path);
 	}
@@ -54,9 +54,8 @@ size_t File::write(const uint8_t *buf, size_t size)
 		return 0;
 	}
 	ssize_t n = fs_write(&_file, buf, size);
-
-	if (n < 0 || (size_t)n != size) {
-		_ok = false;  /* close() then keeps the previous file */
+	if (n < 0 || (size_t)n != size) {  /* ZTC */
+		_ok = false;
 	}
 	return n > 0 ? (size_t)n : 0;
 }
@@ -95,7 +94,7 @@ void File::close()
 	if (!_open) {
 		return;
 	}
-	int sync_rc = _tmp[0] != '\0' ? fs_sync(&_file) : 0;
+	int sync_rc = _tmp[0] != '\0' ? fs_sync(&_file) : 0;  /* ZTC */
 
 	fs_close(&_file);
 	_open = false;
@@ -125,15 +124,13 @@ bool ZephyrFS::exists(const char *path)
 File ZephyrFS::open(const char *path, const char *mode, bool create)
 {
 	char full[64];
-	char tmp[File::PATH_LEN];
+	char tmp[File::PATH_LEN];  /* ZTC */
 	File file;
 
 	fullPath(full, sizeof(full), path);
 	if (mode[0] == 'w') {
+		/* ZTC: write through a temp file so a failed write keeps the previous file. */
 		int len = snprintf(tmp, sizeof(tmp), "%s.tmp", full);
-
-		/* Write through a temp file: a power cut or a failed write must not
-		 * leave the target truncated or empty. */
 		if (len > 0 && len < (int)sizeof(tmp)) {
 			file.openCommit(tmp, full);
 		}

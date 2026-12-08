@@ -11,6 +11,7 @@
 #include <stdint.h>
 #include <string.h>
 #include "LoRaConfig.h"
+/* ZTC: fork subsystem prefs structs */
 #include "PingBot.h"
 #include "McFirewall.h"
 #include "VirtualRoom.h"
@@ -42,6 +43,43 @@
 	#define ZC_RADIO_BW_RANGE_STR "7-500"
 #endif
 
+/* The narrowest bandwidth each radio family has, as its whole-kHz name. */
+#if defined(CONFIG_ZEPHCORE_RADIO_SX127X)
+	#define ZC_RADIO_BW_FLOOR_KHZ 62U   /* loramac-node backend: 62.5, 125, 250, 500 */
+#elif defined(CONFIG_ZEPHCORE_RADIO_LR2021)
+	#define ZC_RADIO_BW_FLOOR_KHZ 31U   /* LR20xx: 31.25 kHz and up */
+#elif defined(CONFIG_ZEPHCORE_RADIO_LR1110)
+	#define ZC_RADIO_BW_FLOOR_KHZ 10U   /* LR11xx: 10.42 kHz and up */
+#else
+	#define ZC_RADIO_BW_FLOOR_KHZ 7U    /* SX126x: 7.81 kHz and up */
+#endif
+
+/* Is `khz` a bandwidth this build's radio has? LoRa bandwidths are a fixed
+ * set and the adapter names them by their whole-kHz part (bw_khz_to_enum()):
+ * 7.8 and 7.81 are 7, 62.5 is 62. A value in range but outside the set (42,
+ * 100), or one the radio lacks, is refused by every setter and loader,
+ * never run as 125 kHz. */
+static inline bool zcRadioBwValid(float khz)
+{
+	if (!(khz >= ZC_RADIO_BW_MIN_KHZ && khz <= ZC_RADIO_BW_MAX_KHZ)) {
+		return false;
+	}
+	if ((unsigned)khz < ZC_RADIO_BW_FLOOR_KHZ) {
+		return false;
+	}
+	switch ((unsigned)khz) {
+	case 7: case 10: case 15: case 20: case 31: case 41: case 62:
+	case 125: case 250: case 500:
+		return true;
+#ifdef CONFIG_ZEPHCORE_RADIO_LR2021
+	case 200: case 203: case 400: case 406: case 800: case 812: case 1000:
+		return true;
+#endif
+	default:
+		return false;
+	}
+}
+
 #define TELEM_MODE_DENY            0
 #define TELEM_MODE_ALLOW_FLAGS     1
 #define TELEM_MODE_ALLOW_ALL       2
@@ -60,6 +98,11 @@
  * adapters/radio/radio_common.h. */
 #define CAD_OFFSET_MIN  (-8)
 #define CAD_OFFSET_MAX  12
+
+/* cad.ceiling, seconds (LLD 02 §27). */
+#define CAD_CEILING_MIN_S      5
+#define CAD_CEILING_MAX_S      59
+#define CAD_CEILING_DEFAULT_S  15
 
 /* leds_disabled in the server prefs layout sits in the byte that held
  * agc_reset_interval (offset 120), so it is magic-encoded: any other value is
@@ -85,8 +128,9 @@ struct NodePrefs {
 	float rx_delay_base;
 	float tx_delay_factor;
 	char guest_password[16];
+	char ro_password[16];           // repeater: read-only role at login, "" = off
 	float direct_tx_delay_factor;
-	float backoff_multiplier;       // per-dupe reactive backoff (0.0 = disabled)
+	float backoff_multiplier;       // retired 2026-11-10 (ADR 0007); kept so the stored layout holds
 	uint32_t guard;
 	uint8_t sf;
 	uint8_t cr;
@@ -119,6 +163,11 @@ struct NodePrefs {
 	 * state between fixes, longer ones power it off fully. 0 = always off. */
 	uint32_t gps_standby_max;
 	uint8_t advert_loc_policy;
+	/* `gps firstfix` (upstream's gps.ffix): seconds, 0 = no limit, -1 = Kconfig default */
+	int32_t gps_first_fix;
+	/* GPS guard (CONFIG_ZEPHCORE_GPS_GUARD), upstream's gps.fence / gps.guard */
+	int32_t gps_fence;              // metres, 0 = off, -1 = Kconfig default
+	uint8_t gps_guard;              // 1 = on
 	uint32_t discovery_mod_timestamp;
 	float adc_multiplier;
 	char owner_info[120];
@@ -129,7 +178,7 @@ struct NodePrefs {
 	 * their offsets in both legacy layouts; do not reuse. */
 	uint8_t _reserved_apc_enabled;
 	uint8_t _reserved_apc_margin;
-	uint8_t meshtimesync;           // 1 = mesh time-sync clock correction on (default ON)
+	uint8_t meshtimesync;           // 1 = mesh time-sync clock correction on (default on)
 	uint8_t cad_auto;               // 1 = adaptive-CAD staircase acts on probe stats (default ON)
 	int8_t cad_offset;              // operating detPeak offset from family base (CAD_OFFSET_MIN..MAX, -8..+12)
 	uint8_t probe_interval;         // seconds between periodic radio measurements:
@@ -163,12 +212,23 @@ struct NodePrefs {
 	 * base table changes (LoRaRadio::setCadParams). */
 	uint8_t cad_base;
 
+	/* `cad.ceiling`: seconds a packet may be held back by LBT (from its first
+	 * refusal) before it is sent without CAD, 5-59, default 15. */
+	uint8_t cad_ceiling;
+
+	/* `twin.guard` (repeater): 1 = do not forward a damaged copy of a flood
+	 * already forwarded (helpers/TwinGuard.h). Default 1. */
+	uint8_t twin_guard;
+
 	/* ---- Companion-only fields ---- */
 	uint8_t manual_add_contacts;
 	uint8_t telemetry_mode_base;
 	uint8_t telemetry_mode_loc;
 	uint8_t telemetry_mode_env;
 	uint32_t ble_pin;
+	/* `set ble.name` (upstream's ble_name): the advertised BLE name, "" =
+	 * "MeshCore-" + node name. Read at boot. */
+	char ble_name[32];
 	uint8_t buzzer_quiet;
 	uint8_t autoadd_config;
 	uint8_t client_repeat;          // 1 = offgrid mode (forward packets)
@@ -203,12 +263,13 @@ struct NodePrefs {
 	char wifi_ssid[33];
 	char wifi_pwd[64];
 	uint8_t wifi_enabled;           // 1 = join wifi_ssid when set (upstream default)
+	/* ZTC: fork prefs — kept at tail so upstream struct offsets stay pinned */
 	ping::Prefs ping;               // ping bot; prefs.json zc{} ping_*
 	fw::Prefs fw;                   // MeshCore receive limits (repeater); prefs.json zc{} fw_*
 	fw::Prefs mtfw;                 // the same for Meshtastic (repeater); prefs.json zc{} mfw_*
 	vroom::Config vroom;            // virtual room server in repeater; prefs.json z_room{}
 #ifdef CONFIG_ZEPHTACORE_MESHTASTIC
-	/* The Meshtastic side of Zephtacore; prefs.json mt{} (ADR 0013). */
+	/* The Meshtastic side of Zephtacore; prefs.json mt{} (ztc ADR 0013). */
 	mt::RepeaterPrefs mt;
 #endif
 };
@@ -226,6 +287,41 @@ template <typename T>
 static inline T sanePrefFloat(T v, T lo, T hi, T fallback) {
 	if (v != v || v < lo || v > hi) return fallback;
 	return v;
+}
+
+/* ZTC: ADR 0017 auto-shutdown range & wake ceiling */
+#define AUTO_SHUTDOWN_MIN_MV         2900
+#define AUTO_SHUTDOWN_MAX_MV         4200
+#define AUTO_SHUTDOWN_WAKE_MARGIN_MV 300
+#if defined(CONFIG_ZEPHCORE_BATTERY_WAKE)
+#include <zephyr/devicetree.h>
+#define AUTO_SHUTDOWN_CEILING_MV \
+	(DT_PROP(DT_PATH(zephyr_user), battery_wake_mv) - AUTO_SHUTDOWN_WAKE_MARGIN_MV)
+#else
+#define AUTO_SHUTDOWN_CEILING_MV AUTO_SHUTDOWN_MAX_MV
+#endif
+
+static constexpr bool auto_shutdown_mv_valid(uint16_t mv, uint16_t ceiling_mv) {
+	return mv == 0 || (mv >= AUTO_SHUTDOWN_MIN_MV && mv <= ceiling_mv);
+}
+
+/* The boot default: a companion takes the Kconfig threshold, every other role
+ * starts with auto-shutdown off. */
+#if defined(CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS) && defined(CONFIG_ZEPHCORE_ROLE_COMPANION)
+#define AUTO_SHUTDOWN_DEFAULT_MV CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS
+#else
+#define AUTO_SHUTDOWN_DEFAULT_MV 0
+#endif
+
+/* Largest airtime factor a setter or the loader accepts (10 % duty cycle). */
+#define ZC_AIRTIME_FACTOR_MAX 9.0f
+
+/* Duty cycle in whole percent for an airtime factor: 100 / (af + 1), rounded
+ * to nearest and never under 1, since 0 means "no limit" to the Dispatcher. */
+static inline uint8_t zcDutyCyclePercent(float af) {
+	float pct = 100.0f / (af + 1.0f) + 0.5f;
+	if (!(pct >= 1.0f)) return 1;
+	return pct >= 100.0f ? (uint8_t)100 : (uint8_t)pct;
 }
 
 /* A byte that is neither 0 nor 1 carries no user intent — take the default
@@ -251,34 +347,6 @@ static inline void auto_shutdown_upgrade(NodePrefs *p) {
 #endif
 	p->auto_shutdown_set = 1;
 }
-
-/* auto_shutdown_mv: 0 = off, else MIN to the build's ceiling. Outside the cell
- * range it either never fires or powers the node off the moment it boots. With
- * a battery wake the ceiling stays AUTO_SHUTDOWN_WAKE_MARGIN_MV under the
- * board's wake voltage: a node cut above it, or whose resting cell climbs back
- * over it, would never wake or would wake and cut again. */
-#define AUTO_SHUTDOWN_MIN_MV         2900
-#define AUTO_SHUTDOWN_MAX_MV         4200
-#define AUTO_SHUTDOWN_WAKE_MARGIN_MV 300
-#if defined(CONFIG_ZEPHCORE_BATTERY_WAKE)
-#include <zephyr/devicetree.h>
-#define AUTO_SHUTDOWN_CEILING_MV \
-	(DT_PROP(DT_PATH(zephyr_user), battery_wake_mv) - AUTO_SHUTDOWN_WAKE_MARGIN_MV)
-#else
-#define AUTO_SHUTDOWN_CEILING_MV AUTO_SHUTDOWN_MAX_MV
-#endif
-
-static constexpr bool auto_shutdown_mv_valid(uint16_t mv, uint16_t ceiling_mv) {
-	return mv == 0 || (mv >= AUTO_SHUTDOWN_MIN_MV && mv <= ceiling_mv);
-}
-
-/* The boot default: a companion takes the Kconfig threshold, every other role
- * starts with auto-shutdown off. */
-#if defined(CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS) && defined(CONFIG_ZEPHCORE_ROLE_COMPANION)
-#define AUTO_SHUTDOWN_DEFAULT_MV CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS
-#else
-#define AUTO_SHUTDOWN_DEFAULT_MV 0
-#endif
 
 /* `powersaving` gates ESP32 light sleep (helpers/pm_esp32_wake.c).  On a
  * light-sleep repeater or room server the default is on: those builds slept
@@ -307,21 +375,11 @@ static inline uint32_t clampGpsInterval(uint32_t sec) {
 	return (sec > GPS_INTERVAL_MAX_SEC) ? GPS_INTERVAL_MAX_SEC : sec;
 }
 
-/* Largest airtime factor a setter or the loader accepts (10 % duty cycle). */
-#define ZC_AIRTIME_FACTOR_MAX 9.0f
-
-/* Duty cycle in whole percent for an airtime factor: 100 / (af + 1), rounded
- * to nearest and never under 1, since 0 means "no limit" to the Dispatcher. */
-static inline uint8_t zcDutyCyclePercent(float af) {
-	float pct = 100.0f / (af + 1.0f) + 0.5f;
-	if (!(pct >= 1.0f)) return 1;
-	return pct >= 100.0f ? (uint8_t)100 : (uint8_t)pct;
-}
-
 static inline void sanitizeNodePrefs(NodePrefs* p) {
 	p->node_name[sizeof(p->node_name) - 1] = '\0';
 	p->password[sizeof(p->password) - 1] = '\0';
 	p->guest_password[sizeof(p->guest_password) - 1] = '\0';
+	p->ro_password[sizeof(p->ro_password) - 1] = '\0';
 	p->owner_info[sizeof(p->owner_info) - 1] = '\0';
 	p->default_scope_name[sizeof(p->default_scope_name) - 1] = '\0';
 	p->wifi_ssid[sizeof(p->wifi_ssid) - 1] = '\0';
@@ -333,16 +391,11 @@ static inline void sanitizeNodePrefs(NodePrefs* p) {
 	p->adc_multiplier = sanePrefFloat(p->adc_multiplier, 0.0f, 30000.0f, 0.0f);
 	p->offgrid_home_freq = sanePrefFloat(p->offgrid_home_freq, ZC_RADIO_FREQ_MIN_MHZ,
 					      ZC_RADIO_FREQ_MAX_MHZ, 0.0f);
-	/* Range matches the CLI (0.0-2.0).  0.0 is a legal value meaning "reactive
-	 * backoff off" and must survive: this guard exists for NaN and corruption
-	 * only.  RepeaterDataStore used to coerce 0.0 -> 0.2 here, which silently
-	 * undid the documented way to disable the feature on every boot. */
+	/* Unused since the reactive backoff was retired; still sanitised and
+	 * stored so older firmware reads a valid value after a downgrade. */
 	p->backoff_multiplier = sanePrefFloat(p->backoff_multiplier, 0.0f, 2.0f, 0.2f);
 	p->node_lat = sanePrefFloat(p->node_lat, -90.0, 90.0, 0.0);
 	p->node_lon = sanePrefFloat(p->node_lon, -180.0, 180.0, 0.0);
-#ifdef CONFIG_ZEPHTACORE_MESHTASTIC
-	mt::sanitize(p->mt);
-#endif
 
 	p->cr           = clampPref<uint8_t>(p->cr, 5, 8);
 	p->tx_power_dbm = clampPref<int8_t>(p->tx_power_dbm, -9, 30);
@@ -363,6 +416,9 @@ static inline void sanitizeNodePrefs(NodePrefs* p) {
 	p->buzzer_quiet        = saneBool<uint8_t>(p->buzzer_quiet, 0);
 	p->gps_enabled         = saneBool<uint8_t>(p->gps_enabled, 0);
 	p->gps_enabled_set     = saneBool<uint8_t>(p->gps_enabled_set, 0);
+	p->gps_guard           = saneBool<uint8_t>(p->gps_guard, 1);
+	if (p->gps_fence < -1 || p->gps_fence > 20000000) p->gps_fence = -1;
+	if (p->gps_first_fix < -1 || p->gps_first_fix > 86400) p->gps_first_fix = -1;
 	p->auto_shutdown_set   = saneBool<uint8_t>(p->auto_shutdown_set, 0);
 	p->rx_duty_cycle       = saneBool<uint8_t>(p->rx_duty_cycle, 0);
 	p->leds_disabled       = saneBool<uint8_t>(p->leds_disabled, 0);
@@ -374,8 +430,6 @@ static inline void sanitizeNodePrefs(NodePrefs* p) {
 	 * that was neither 0 nor 1 silently switched adaptive CAD off instead of
 	 * restoring the default — left over from when the default was dry-run. */
 	p->cad_auto            = saneBool<uint8_t>(p->cad_auto, 1);
-	ping::sanitize(p->ping);
-	vroom::sanitize(p->vroom);
 	p->allow_read_only     = saneBool<uint8_t>(p->allow_read_only, 0);
 	p->powersaving_enabled = saneBool<uint8_t>(p->powersaving_enabled, POWERSAVING_DEFAULT);
 	p->powersaving_set     = saneBool<uint8_t>(p->powersaving_set, 0);
@@ -389,6 +443,7 @@ static inline void sanitizeNodePrefs(NodePrefs* p) {
 	/* Never let a corrupt byte take the radio off the air or hide BLE — both
 	 * remove the only ways left to fix the node. */
 	p->ble_disabled        = saneBool<uint8_t>(p->ble_disabled, 0);
+	p->twin_guard          = saneBool<uint8_t>(p->twin_guard, 1);
 
 	/* Permission and privacy enums: out of range means deny/withhold. */
 	if (p->telemetry_mode_base > TELEM_MODE_ALLOW_ALL) p->telemetry_mode_base = TELEM_MODE_DENY;
@@ -407,6 +462,10 @@ static inline void sanitizeNodePrefs(NodePrefs* p) {
 	p->flood_max_unscoped  = clampPref<uint8_t>(p->flood_max_unscoped, 0, 64);
 	p->flood_max_advert    = clampPref<uint8_t>(p->flood_max_advert, 0, 64);
 	p->cad_busycap         = clampPref<uint8_t>(p->cad_busycap, 0, 90);
+	/* The default, not the boundary: there is no "off" to mistake it for. */
+	if (p->cad_ceiling < CAD_CEILING_MIN_S || p->cad_ceiling > CAD_CEILING_MAX_S) {
+		p->cad_ceiling = CAD_CEILING_DEFAULT_S;
+	}
 	/* Neutral, not the boundary — a garbage offset is not a request to run
 	 * the CAD staircase at one end of its range. */
 	if (p->cad_offset < CAD_OFFSET_MIN || p->cad_offset > CAD_OFFSET_MAX) p->cad_offset = 0;
@@ -424,6 +483,12 @@ static inline void sanitizeNodePrefs(NodePrefs* p) {
 	/* 0 = board/Kconfig default on both, else the range the UI offers. */
 	if (p->display_brightness != 0) p->display_brightness = clampPref<uint8_t>(p->display_brightness, 10, 100);
 	if (p->screen_off_secs != 0) p->screen_off_secs = clampPref<uint16_t>(p->screen_off_secs, 5, 300);
+	/* ZTC: sanitize fork sub-structs and wake-capped auto_shutdown_mv */
+	ping::sanitize(p->ping);
+	vroom::sanitize(p->vroom);
+#ifdef CONFIG_ZEPHTACORE_MESHTASTIC
+	mt::sanitize(p->mt);
+#endif
 	if (!auto_shutdown_mv_valid(p->auto_shutdown_mv, AUTO_SHUTDOWN_CEILING_MV)) {
 		p->auto_shutdown_mv = AUTO_SHUTDOWN_DEFAULT_MV;
 	}
@@ -452,11 +517,8 @@ static inline void initNodePrefs(NodePrefs* prefs) {
 	prefs->advert_interval = 0;       // 0 = periodic local advert off; else minutes = value * 2
 	prefs->flood_advert_interval = 47;  // hours
 	prefs->rx_delay_base = 0.0f;
-	/* Must match mesh::ContentionTracker::DEFAULT_BACKOFF_MULT.  Left at the
-	 * memset 0 (= backoff disabled) until now, with RepeaterDataStore coercing
-	 * 0.0 -> 0.2 on load to paper over it — which also undid a deliberate 0.0.
-	 * Companions never apply this (only Repeater/RoomServer call
-	 * setBackoffMultiplier), so setting it here changes no existing node. */
+	/* Unused (reactive backoff retired); 0.2 is the old default, so firmware
+	 * from before the retirement gets its default after a downgrade. */
 	prefs->backoff_multiplier = 0.2f;
 	prefs->tx_delay_factor = 0.5f;
 	prefs->direct_tx_delay_factor = 0.3f;
@@ -480,6 +542,9 @@ static inline void initNodePrefs(NodePrefs* prefs) {
 	prefs->gps_interval = 300;        // 5 minutes
 	prefs->gps_standby_max = GPS_STANDBY_MAX_DEFAULT_SEC;
 	prefs->advert_loc_policy = ADVERT_LOC_NONE;
+	prefs->gps_fence = -1;
+	prefs->gps_first_fix = -1;
+	prefs->gps_guard = 1;
 	prefs->adc_multiplier = 0.0f;
 	prefs->rx_boost = 1;              // Default to boosted RX for better sensitivity
 	/* Default ON: the FEM's chip-enable has always been asserted for RX on the
@@ -489,19 +554,22 @@ static inline void initNodePrefs(NodePrefs* prefs) {
 	prefs->rx_duty_cycle = 0;         // Default OFF — continuous RX for best reliability
 	prefs->_reserved_apc_enabled = 0; // reserved (was APC), see NodePrefs
 	prefs->_reserved_apc_margin = 0;  // reserved (was APC), see NodePrefs
-	prefs->meshtimesync = 1;          // Default ON — mesh time-sync clock correction
 	prefs->cad_auto = 1;              // Default ON — adaptive staircase acts on probe stats
 	prefs->cad_offset = 0;            // Start at family base detPeak (SF+13 on SX126x)
 	prefs->probe_interval = 15;       // floor sample + CAD probe; staircase responds in ~1-2 h
 	prefs->cad_busycap = 15;          // back off detPeak once >15% of quiet-moment probes trip on faint signals
+	prefs->cad_ceiling = CAD_CEILING_DEFAULT_S;  // send without CAD after 15 s of LBT refusals
+	prefs->twin_guard = 1;            // Default ON — damaged copies of forwarded floods are not re-flooded
 	prefs->wake_on_msg = 1;           // Default ON — wake display when message arrives
 	prefs->display_rotate = 0;        // Default OFF — panel in the stock case orientation
 	prefs->input_rotate = 0;          // Default OFF — joystick axes as the board wires them
 	prefs->v_contact_enabled = 1;     // Default ON — v-contact loopback admin chat (companion)
 	prefs->v_battery_alert_mv = 0xFFFF; // Sentinel: derive from board auto-shutdown threshold
 	prefs->wifi_enabled = 1;          // as upstream: WiFi still stays off until an SSID is set
-	ping::setDefaults(prefs->ping);   // Default OFF
-	vroom::init(prefs->vroom);        // Default OFF, open access when enabled
+	prefs->meshtimesync = 1;          // ZTC: default ON — mesh time-sync clock correction
+	/* ZTC: fork defaults (ping, virtual room, Meshtastic, role-scoped auto_shutdown) */
+	ping::setDefaults(prefs->ping);
+	vroom::init(prefs->vroom);
 #ifdef CONFIG_ZEPHTACORE_MESHTASTIC
 #ifdef CONFIG_ZEPHTACORE_MT_HOP_LIMIT
 	const uint8_t mt_hops = CONFIG_ZEPHTACORE_MT_HOP_LIMIT;
@@ -509,7 +577,7 @@ static inline void initNodePrefs(NodePrefs* prefs) {
 	const uint8_t mt_hops = 3;
 #endif
 #ifdef CONFIG_ZEPHCORE_ROLE_COMPANION
-	mt::setDefaults(prefs->mt, mt_hops, mt::RELAY_OFF, mt::ROLE_CLIENT_MUTE);  // a companion does not repeat unless asked
+	mt::setDefaults(prefs->mt, mt_hops, mt::RELAY_OFF, mt::ROLE_CLIENT_MUTE);
 #else
 	mt::setDefaults(prefs->mt, mt_hops, mt::RELAY_ESSENTIAL, mt::ROLE_CLIENT_BASE);
 #endif

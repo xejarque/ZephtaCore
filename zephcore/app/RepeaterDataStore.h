@@ -17,15 +17,15 @@
 
 #include <cstdint>
 #include <stddef.h>
-#include <zephyr/sys/util_macro.h>
+#include <zephyr/sys/util_macro.h>  /* ZTC */
 #include <mesh/Identity.h>
 #include <helpers/NodePrefs.h>
 #include <helpers/ClientACL.h>
 #include <helpers/RegionMap.h>
-#if IS_ENABLED(CONFIG_ZEPHTACORE_RESCUE_COPY)
+#if IS_ENABLED(CONFIG_ZEPHTACORE_RESCUE_COPY)  /* ZTC */
 #include "../adapters/datastore/RescueCopy.h"
 #endif
-#if IS_ENABLED(CONFIG_ZEPHTACORE_MESHTASTIC)
+#if IS_ENABLED(CONFIG_ZEPHTACORE_MESHTASTIC)   /* ZTC */
 #include "../adapters/datastore/MtKeyFile.h"
 #endif
 
@@ -36,25 +36,27 @@ public:
 	/* Initialize filesystem and repeater directory */
 	bool begin();
 
-	/* The rescue copy of identity, prefs and regions (ADR 0021). Without
-	 * CONFIG_ZEPHTACORE_RESCUE_COPY the format is a plain one, the report
-	 * says so and the rest does nothing. */
-	void openRescueCopy();            /* first, before any format */
+	/* ZTC: rescue copy of identity, prefs and regions (ADR 0021). */
+	void openRescueCopy();
 	bool formatForFirstBoot();
-	void syncRescueCopyAtBoot(uint32_t now);  /* after begin(), before loading */
+	void syncRescueCopyAtBoot(uint32_t now);
 	void noteAdminCommand();
-	void followRescueCopy();          /* main loop, after commands have run */
+	void followRescueCopy();
 	void formatRescueReply(char *reply, size_t cap);
 
 	/* Identity management */
 	bool loadIdentity(mesh::LocalIdentity& id);
 	bool saveIdentity(const mesh::LocalIdentity& id);
-	bool loadRoomIdentity(mesh::LocalIdentity& id);
-	bool saveRoomIdentity(const mesh::LocalIdentity& id);
+	bool loadRoomIdentity(mesh::LocalIdentity& id);        /* ZTC */
+	bool saveRoomIdentity(const mesh::LocalIdentity& id);  /* ZTC */
 
 	/* Prefs management */
 	bool loadPrefs(NodePrefs& prefs);
 	bool savePrefs(const NodePrefs& prefs);
+	/* The forwarder role's second radio: the same prefs.json format, in
+	 * prefs_b.json. load returns false (prefs untouched) when there is none. */
+	bool loadSidePrefs(NodePrefs& prefs);
+	bool saveSidePrefs(const NodePrefs& prefs);
 
 	/* The /lfs/repeater directory as a FILESYSTEM, for the storage code ported
 	 * from upstream (ClientACL, RegionMap), which names files from its root. */
@@ -63,8 +65,7 @@ public:
 	/* Factory reset - erase all repeater data */
 	bool formatFileSystem();
 
-#if IS_ENABLED(CONFIG_ZEPHTACORE_MESHTASTIC)
-	/* Meshtastic node public keys, as the companion keeps them (MtKeyFile). */
+#if IS_ENABLED(CONFIG_ZEPHTACORE_MESHTASTIC)  /* ZTC: Meshtastic node public keys */
 	bool getMtKey(uint32_t node, uint8_t key[32]) { return _mtkeys.get(MTKEYS_PATH, node, key); }
 	MtKeyResult putMtKey(uint32_t node, const uint8_t key[32], uint32_t max_keys, MtKeyKeep keep,
 			     void *ctx, MtKeyEpoch epoch)
@@ -90,10 +91,10 @@ private:
 	bool loadLegacyPrefs(const char* path, NodePrefs& prefs);
 	static constexpr const char* BASE_PATH = "/lfs/repeater";
 	ZephyrFS _fs{BASE_PATH};
-#if IS_ENABLED(CONFIG_ZEPHTACORE_RESCUE_COPY)
+#if IS_ENABLED(CONFIG_ZEPHTACORE_RESCUE_COPY)  /* ZTC */
 	RescueCopy _rescue{BASE_PATH};
 #endif
-#if IS_ENABLED(CONFIG_ZEPHTACORE_MESHTASTIC)
+#if IS_ENABLED(CONFIG_ZEPHTACORE_MESHTASTIC)   /* ZTC */
 	static constexpr const char* MTKEYS_PATH = "/lfs/repeater/mtkeys";
 	MtKeyFile<4> _mtkeys;
 #endif

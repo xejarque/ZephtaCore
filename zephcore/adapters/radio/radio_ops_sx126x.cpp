@@ -9,26 +9,9 @@ extern "C" {
 #include <zephyr/drivers/lora/sx126x_ext.h>
 }
 
-#include <zephyr/logging/log.h>
-LOG_MODULE_REGISTER(sx126x_radio, CONFIG_ZEPHCORE_LORA_LOG_LEVEL);
-
 namespace mesh {
 
-#if IS_ENABLED(CONFIG_ZEPHCORE_SX126X_HELTEC_REG_PATCH)
-/* Undocumented register 0x8B5 RX improvement (MeshCore PR#1398), applied once
- * the first lora_config() has run. */
-static void sx126x_post_begin(const struct device *dev)
-{
-	sx126x_apply_heltec_reg_patch(dev);
-	LOG_INF("Applied Heltec reg 0x8B5 RX patch");
-}
-#endif
-
-/* The one family with the jammed-AGC fault, so reset_agc is set (the remedy
- * re-issues CalibrateImage itself); drift recalibration is not specified by
- * the datasheet, so recalibrate stays NULL. */
-/* Sync byte 0xXY is stored as 0xX4Y4: MeshCore 0x12, Meshtastic 0x2B. The
- * hybrid takes the first nibble of one and the second of the other. */
+/* ZTC: sync byte 0xXY is 0xX4Y4; hybrid takes MeshCore's 1st nibble + MT's 2nd. */
 static uint16_t sx126x_sync_reg(SyncKind kind)
 {
 	switch (kind) {
@@ -46,6 +29,9 @@ static void sx126x_set_sync_word_kinds(const struct device *dev, SyncKind rx, Sy
 	sx126x_set_sync_words(dev, sx126x_sync_reg(rx), sx126x_sync_reg(tx));
 }
 
+/* The one family with the jammed-AGC fault, so reset_agc is set (the remedy
+ * re-issues CalibrateImage itself); drift recalibration is not specified by
+ * the datasheet, so recalibrate stays NULL. */
 const LoRaRadioOps kLoRaRadioOps = {
 	.loramac_node = false,
 	.rssi_inst = sx126x_get_rssi_inst,
@@ -66,15 +52,13 @@ const LoRaRadioOps kLoRaRadioOps = {
 	.cad_base_peak = sx126x_cad_base_peak,
 	.cad_peak_min = sx126x_cad_peak_min,
 	.cad_peak_max = sx126x_cad_peak_max,
-	.abort_tx = sx126x_abort_tx,
-#if IS_ENABLED(CONFIG_ZEPHCORE_SX126X_HELTEC_REG_PATCH)
-	.post_begin = sx126x_post_begin,
-#else
-	.post_begin = nullptr,
-#endif
 	.side_detectors = nullptr,
 	.reset_stats = nullptr,
 	.format_freq_error = nullptr,
+	.lbt_rx_evidence = sx126x_lbt_rx_evidence,
+	.last_snr_x4 = sx126x_get_last_snr_x4,
+	/* ZTC: RADIO-1 & dual-protocol sync words / TX preamble */
+	.abort_tx = sx126x_abort_tx,
 	.set_sync_words = sx126x_set_sync_word_kinds,
 	.set_tx_preamble_len = sx126x_set_tx_preamble_len,
 };

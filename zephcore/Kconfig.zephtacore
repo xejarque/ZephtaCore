@@ -1,0 +1,91 @@
+# ZephtaCore Kconfig additions, sourced from Kconfig via the # ZTC: seam.
+
+menu "Zephtacore (Meshtastic bridge)"
+
+config ZEPHTACORE_MESHTASTIC
+	bool "Hear and speak Meshtastic on the same radio"
+	depends on ZEPHCORE_ROLE_COMPANION || ZEPHCORE_ROLE_REPEATER
+	depends on !ZEPHCORE_RADIO_SX127X
+	default n
+	help
+	  Receives MeshCore and Meshtastic with one radio (SX126x, LR1110 or
+	  LR2021, hybrid sync word) and picks the sync word per transmitted
+	  frame. Channels named "#mt-<name>" in the companion app, added with
+	  "mt.channel.add", carry a Meshtastic channel (name and key):
+	  text sent on one goes out as a Meshtastic frame, and text, node
+	  names and positions heard on it reach the app as channel messages
+	  and contacts.
+
+	  The repeater repeats Meshtastic floods by default; the companion
+	  does not until "mt.relay" is set. Settings are under "mt." in
+	  the CLI.
+
+	  Needs a radio family that can write the sync word (SX126x, LR1110,
+	  LR2021): it is not offered with the SX127x driver.
+
+config ZEPHTACORE_DEFAULT_CHANNELS
+	string "Meshtastic channels a companion adds by default"
+	depends on ZEPHTACORE_MESHTASTIC
+	default "SFNarrow:1,Test:2,Bots:2"
+	help
+	  Comma separated "name:psk_index": Meshtastic's default key has
+	  index 1 and index n adds n-1 to its last byte. The first boot on
+	  a firmware with a new defaults revision (CompanionMesh::
+	  MT_DEFAULTS_REV) adds the ones the node does not have yet; later
+	  boots leave the list as the user has it. "Bots" is where the ping
+	  bot answers.
+
+config ZEPHTACORE_FOREIGN_TAIL_SLOTS
+	int "Meshtastic frames longer than 184 bytes that can wait to be repeated"
+	depends on ZEPHTACORE_MESHTASTIC
+	range 0 16
+	default 4
+	help
+	  A Packet holds 184 bytes and a Meshtastic frame can be 255. The
+	  bytes past the 184th wait in a slot of 71 bytes while their frame
+	  is queued, so each slot costs 71 bytes of RAM. With 0 a frame
+	  longer than 184 bytes is not repeated ("long" in mt.stats); with
+	  all slots in use it is counted as "shed".
+
+config ZEPHTACORE_MT_HOP_LIMIT
+	int "hop_limit of the Meshtastic frames we send (0-7)"
+	depends on ZEPHTACORE_MESHTASTIC
+	range 0 7
+	default 3
+	help
+	  Meshtastic's own default. Match the network you join:
+	  boards/common/zephtacore.conf sets 7, what the Spanish SFNarrow
+	  community network uses.
+
+endmenu
+
+config ZEPHCORE_REPEATER_ROOM
+	bool "Enable virtual Room Server inside Repeater"
+	depends on ZEPHCORE_ROLE_REPEATER
+	default y if ZEPHTACORE_MESHTASTIC
+	default n
+	help
+	  Adds a secondary virtual Room Server identity (ADV_TYPE_ROOM) inside
+	  the Repeater role, sharing the radio, region map and admin password
+	  while retaining full repeater discovery, neighbors and routing.
+	  Controlled at runtime via "mc.room.enable on|off".
+
+config ZEPHTACORE_RESCUE_COPY
+	def_bool y
+	depends on SETTINGS_NVS && (ZEPHCORE_ROLE_REPEATER || ZEPHCORE_ROLE_ROOM_SERVER)
+	help
+	  Zephtacore: a repeater or room server keeps a copy of its identity,
+	  preferences and regions in the settings NVS and puts back a file that
+	  is lost (ztc ADR 0021).
+
+config ZEPHCORE_BATTERY_WAKE
+	bool
+	default y if DT_HAS_NORDIC_NRF_LPCOMP_ENABLED && ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS > 0
+	select COMPARATOR
+	select PM_DEVICE
+	help
+	  The board's LPCOMP (a `nordic,nrf-lpcomp` node on the battery divider)
+	  wakes the node from a low-battery power-off once the battery recovers
+	  above `battery-wake-mv` in `zephyr,user`, the lowest voltage measured
+	  to wake that board. Every role then runs auto-shutdown, with its
+	  threshold capped 300 mV below that voltage.

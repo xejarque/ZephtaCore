@@ -32,13 +32,26 @@ int16_t sx126x_get_rssi_inst(const struct device *dev);
 /**
  * @brief Check if radio is actively receiving a packet
  *
- * Checks IRQ status for preamble/header detection.
- * Uses non-blocking mutex — returns false if SPI is busy.
+ * The header latch, or else the IRQ status read for preamble/header
+ * detection.  The driver mutex is tried without waiting: when it is held
+ * the answer is "receiving" if the driver is in RX.  In a duty-cycle sleep
+ * phase (BUSY high) the answer is "not receiving", without a status read.
  *
  * @param dev LoRa device
  * @return true if preamble or header detected
  */
 bool sx126x_is_receiving(const struct device *dev);
+
+/**
+ * @brief SNR of the last received packet, in quarter dB
+ *
+ * The chip's own resolution; the LoRa API's RX callback carries whole dB.
+ * Valid inside that callback, for the packet it is delivering.
+ *
+ * @param dev LoRa device
+ * @return SNR * 4 (0 for a GFSK packet)
+ */
+int8_t sx126x_get_last_snr_x4(const struct device *dev);
 
 /**
  * @brief Enable/disable RX boosted mode
@@ -50,32 +63,10 @@ bool sx126x_is_receiving(const struct device *dev);
  */
 void sx126x_set_rx_boost(const struct device *dev, bool enable);
 
-/**
- * @brief LoRa sync word register values (0x0740/0x0741) for RX and TX.
- *
- * lora_config() only reaches the two values public_network selects. These
- * are raw register values, so a build can receive two sync words at once
- * (0x14B4) and pick one per transmitted frame. Nothing is written here: the
- * next RX entry from rest programs rx_reg, and each transmit programs tx_reg
- * once LBT has passed. A receiver already running keeps its word.
- *
- * @param dev LoRa device
- * @param rx_reg 16-bit register value (not the 8-bit sync word), 0 for the
- *        configured one
- * @param tx_reg Same, for transmissions
- */
+/* ZTC: dual-protocol sync words (0x0740/0x0741), per-frame TX preamble, TX abort */
 void sx126x_set_sync_words(const struct device *dev, uint16_t rx_reg, uint16_t tx_reg);
-
-/**
- * @brief Preamble length of the next transmissions.
- *
- * Applies to TX only; RX keeps the configured preamble. Lets a build send
- * frames of another network with that network's preamble.
- *
- * @param dev LoRa device
- * @param len Preamble in symbols, 0 to use the configured one
- */
 void sx126x_set_tx_preamble_len(const struct device *dev, uint16_t len);
+int sx126x_abort_tx(const struct device *dev);
 
 /**
  * @brief Select an external FEM's LNA or its bypass path for RX
@@ -116,19 +107,6 @@ bool sx126x_set_fem_rx_enable(const struct device *dev, bool enable);
 bool sx126x_is_chip_busy(const struct device *dev);
 
 /**
- * @brief Apply undocumented register 0x8B5 RX improvement for Heltec V4
- *
- * Sets the LSB of register 0x8B5 which consistently improves RX reception
- * on boards with GC1109 or KCT8103L PA (Heltec V4/V4.3). Described by
- * Heltec engineer @Quency-D in MeshCore PR#1398.
- *
- * Must be called after the first lora_config() completes.
- *
- * @param dev LoRa device
- */
-void sx126x_apply_heltec_reg_patch(const struct device *dev);
-
-/**
  * @brief Reset AGC by performing warm sleep + full recalibration
  *
  * Warm sleep powers down the analog frontend (resets AGC gain state),
@@ -154,19 +132,6 @@ void sx126x_reset_agc(const struct device *dev);
  * @return Transition deaf time in microseconds
  */
 uint32_t sx126x_get_wakeup_time_us(const struct device *dev);
-
-/**
- * @brief Abort a transmit the driver still owns.
- *
- * The transmit state is entered with a CAS and nothing else clears it, so a
- * lost TX_DONE leaves every later entry answering -EBUSY. This puts the chip
- * back in its rest state (SetStandby, then the usual SetSleep) and reports 0
- * when there was nothing to abort.
- *
- * @param dev LoRa device
- * @return 0 when the abort ran or was not needed, the driver error otherwise
- */
-int sx126x_abort_tx(const struct device *dev);
 
 /**
  * @brief Get duty-cycle preamble false-positive counter
@@ -267,6 +232,26 @@ int sx126x_cad_rx_outcome(const struct device *dev);
  * guess of its own.
  */
 uint32_t sx126x_cad_rx_timeout_ms(const struct device *dev);
+
+/* Flags for sx126x_lbt_rx_evidence(): status latched before the last LBT CAD. */
+#define SX126X_LBT_PRE_PREAMBLE   0x01  /* PREAMBLE_DETECTED */
+#define SX126X_LBT_PRE_HEADER     0x02  /* HEADER_VALID (our sync word) */
+#define SX126X_LBT_PRE_HEADER_ERR 0x04  /* HEADER_ERR */
+
+/**
+ * @brief Receiver evidence around listen-before-talk (diagnostics)
+ *
+ * @param dev           LoRa device
+ * @param pre_flags     SX126X_LBT_PRE_* latched in RX just before the last
+ *                      pre-TX CAD (0 when the chip was not in RX)
+ * @param foreign_ms    k_uptime ms at which the last preamble without a
+ *                      HEADER_VALID was first seen by sx126x_is_receiving()
+ *                      (released after the grace as a foreign sync word or a
+ *                      failed sync); 0 = none since boot
+ * @param foreign_count Number of such preambles since boot
+ */
+void sx126x_lbt_rx_evidence(const struct device *dev, uint8_t *pre_flags,
+			    uint32_t *foreign_ms, uint32_t *foreign_count);
 
 #ifdef __cplusplus
 }

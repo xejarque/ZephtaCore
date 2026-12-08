@@ -1,0 +1,107 @@
+/*
+ * SPDX-License-Identifier: MIT
+ * ZephtaCore prefs.json serializer additions (included by helpers/PrefsJson.cpp).
+ */
+
+#pragma once
+
+#define ZTC_COMMON_JSON_FIELDS(def_fn, prefs_ptr) \
+	do { \
+		def_fn("ping_mc_en", (prefs_ptr)->ping.mc.enable); \
+		def_fn("ping_mc_trig", (prefs_ptr)->ping.mc.trigger, sizeof((prefs_ptr)->ping.mc.trigger)); \
+		def_fn("ping_mt_en", (prefs_ptr)->ping.mt.enable); \
+		def_fn("ping_mt_trig", (prefs_ptr)->ping.mt.trigger, sizeof((prefs_ptr)->ping.mt.trigger)); \
+		def_fn("ping_rssi", (prefs_ptr)->ping.rssi); \
+		def_fn("ping_snr", (prefs_ptr)->ping.snr); \
+		def_fn("ping_nd", (prefs_ptr)->ping.ignore_direct); \
+		def_fn("ping_nr", (prefs_ptr)->ping.ignore_remote); \
+		def_fn("fw_drop", (prefs_ptr)->fw.drop); \
+		def_fn("fw_gap", (prefs_ptr)->fw.advert_gap_min); \
+		def_fn("fw_rate", (prefs_ptr)->fw.hop_rate); \
+		def_fn("mfw_drop", (prefs_ptr)->mtfw.drop); \
+		def_fn("mfw_gap", (prefs_ptr)->mtfw.advert_gap_min); \
+		def_fn("mfw_rate", (prefs_ptr)->mtfw.hop_rate); \
+	} while (0)
+
+#ifdef CONFIG_ZEPHTACORE_MESHTASTIC
+/* One channel of the companion's table: a value of prefs.json is at most
+ * CONFIG_MAX_TOKEN_LEN long, so the table is an object per entry. */
+class MtChannelJson : public ConfigSerializer {
+	mt::ChannelEntry *_e;
+
+protected:
+	void structure() override
+	{
+		def("n", _e->name, sizeof(_e->name));
+		def("l", _e->psk_len);
+		def("k", (void *)_e->psk, sizeof(_e->psk));
+	}
+
+public:
+	explicit MtChannelJson(mt::ChannelEntry *e) : _e(e) {}
+};
+
+class MtChannelsJson : public ConfigSerializer {
+	NodePrefs *_p;
+
+protected:
+	void structure() override
+	{
+		for (int i = 0; i < mt::kTableMax; i++) {
+			if (_context->op() == WRITE && _p->mt.channels[i].name[0] == '\0') {
+				continue;  /* an empty slot is the default: not written */
+			}
+			char key[3] = {'c', (char)('0' + i), '\0'};
+			MtChannelJson e(&_p->mt.channels[i]);
+
+			def(key, e);
+		}
+	}
+
+public:
+	explicit MtChannelsJson(NodePrefs *p) : _p(p) {}
+};
+
+/* mt{}: the Meshtastic side of both roles. */
+class MtJson : public ConfigSerializer {
+	NodePrefs *_p;
+	MtChannelsJson _chs;
+
+protected:
+	void structure() override
+	{
+		def("en", _p->mt.enable);
+		def("role", _p->mt.role);
+		def("hops", _p->mt.hops);
+		def("relay", _p->mt.relay);
+		def("opaque", _p->mt.relay_opaque);
+		def("zh", _p->mt.zerohop);
+		def("zh_nodes", (void *)_p->mt.zerohop_nodes, sizeof(_p->mt.zerohop_nodes));
+		def("ni_s", _p->mt.nodeinfo_s);
+		def("tel_s", _p->mt.telemetry_s);
+		def("ch", _p->mt.channel, sizeof(_p->mt.channel));
+		def("psk_len", _p->mt.psk_len);
+		def("psk", (void *)_p->mt.psk, sizeof(_p->mt.psk));
+		def("chs", _chs);
+		def("dr", _p->mt.defaults_rev);
+	}
+
+public:
+	explicit MtJson(NodePrefs *p) : _p(p), _chs(p) {}
+};
+#endif
+
+class VRoomJson : public ConfigSerializer {
+	NodePrefs *_p;
+
+protected:
+	void structure() override
+	{
+		def("enabled", _p->vroom.enabled);
+		def("access", _p->vroom.access);
+		def("pass", _p->vroom.password, sizeof(_p->vroom.password));
+	}
+
+public:
+	explicit VRoomJson(NodePrefs *p) : _p(p) {}
+};

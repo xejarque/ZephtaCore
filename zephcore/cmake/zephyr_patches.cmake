@@ -34,7 +34,7 @@ function(zephcore_apply_patches PATCH_DIR TARGET_DIR LABEL)
     if(NOT PATCH_FILES)
         return()
     endif()
-    # Two builds configured at once share one west tree, and the steps below
+    # ZTC: Two builds configured at once share one west tree, and the steps below
     # rewrite its files. Without exclusion the loser of the race reads a
     # half-applied tree or a stale stamp and fails with a git apply error that
     # names the patch, not the concurrent configure that caused it. Held until

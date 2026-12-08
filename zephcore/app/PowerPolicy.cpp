@@ -6,7 +6,7 @@
 #include "PowerPolicy.h"
 
 #include <adapters/board/zephyr_poweroff.h>
-#include <helpers/AutoShutdownCli.h>
+#include <helpers/AutoShutdownCli.h>  /* ZTC */
 #include <helpers/ui/ui_task.h>
 
 #include <zephyr/kernel.h>
@@ -17,7 +17,7 @@ LOG_MODULE_REGISTER(zephcore_power_policy, CONFIG_ZEPHCORE_MAIN_LOG_LEVEL);
 #if defined(CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS) && \
 	CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS > 0
 #define HAS_AUTO_SHUTDOWN 1
-/* initNodePrefs() and sanitizeNodePrefs() fall back to the default. */
+/* ZTC: initNodePrefs() and sanitizeNodePrefs() fall back to the default. */
 static_assert(auto_shutdown_mv_valid(CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS,
 				     AUTO_SHUTDOWN_CEILING_MV),
 	      "CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS outside the auto-shutdown range");
@@ -37,19 +37,19 @@ static_assert(auto_shutdown_mv_valid(CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS,
 static void shutdown_work_fn(struct k_work *work)
 {
 	ARG_UNUSED(work);
-	zephcore_power_off_low_battery();
+	zephcore_power_off_low_battery();  /* ZTC */
 }
 static K_WORK_DELAYABLE_DEFINE(s_shutdown_work, shutdown_work_fn);
 #endif
 
-bool PowerPolicy::idle() const
+bool PowerPolicy::idle() const  /* ZTC */
 {
 	bool cutoff = HAS_AUTO_SHUTDOWN && _prefs.auto_shutdown_mv != 0;
 
 	return !cutoff && !_hooks.alert_enabled;
 }
 
-uint32_t PowerPolicy::msUntilNextCheck() const
+uint32_t PowerPolicy::msUntilNextCheck() const  /* ZTC */
 {
 	if (_shutting_down || idle()) {
 		return UINT32_MAX;
@@ -67,7 +67,7 @@ void PowerPolicy::tick()
 	if (_shutting_down) {
 		return;  /* committed; the grace work powers off */
 	}
-	if (idle()) {
+	if (idle()) {  /* ZTC */
 		_shutdown_low = 0;
 		return;
 	}
@@ -166,7 +166,7 @@ void PowerPolicy::checkShutdown(uint16_t mv, bool on_battery)
 		return;
 	}
 	ui_show_low_battery(true);
-	zephcore_power_off_low_battery();
+	zephcore_power_off_low_battery();  /* ZTC */
 #else
 	ui_show_low_battery(true);
 	LOG_WRN("auto-shutdown: CONFIG_POWEROFF not enabled, cannot power off");
@@ -180,7 +180,7 @@ void PowerPolicy::checkShutdown(uint16_t mv, bool on_battery)
 bool PowerPolicy::handleCommand(const char *line, char *reply, size_t cap)
 {
 #if HAS_AUTO_SHUTDOWN
-	bool changed = false;
+	bool changed = false;  /* ZTC: delegated to helpers/AutoShutdownCli.h */
 
 	if (!autoshutdown::command(_prefs, line, AUTO_SHUTDOWN_CEILING_MV, reply, cap, &changed)) {
 		return false;

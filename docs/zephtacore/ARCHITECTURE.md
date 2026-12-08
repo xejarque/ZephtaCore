@@ -1,0 +1,137 @@
+# ZephtaCore architecture
+
+What the fork adds to or changes in upstream's [ARCHITECTURE.md](../ARCHITECTURE.md), which stays as upstream ships it
+(ztc ADR 0031). Section names follow that file. Decisions are in [adr/ztc/](../adr/ztc/README.md).
+
+## Public installer and guides
+
+The ZephtaCore Pages site serves the installer, node configurator and guides in Spanish and English (`custom_builder_web/`). Its firmware catalog comes from the selected GitHub release, using `zephtacore` variants (`boards/common/zephtacore.conf`).
+## 4. Dispatcher and contention
+
+**Meshtastic re-contention** ([ztc ADR 0019](../adr/ztc/0019-recontention-after-a-busy-channel.md)). MeshCore forwards and retries follow upstream's `LbtBackoff` (upstream §4.7). Meshtastic frames queued with `Dispatcher::sendForeign()` draw from their `mt::TxWindow` (`Origin`, `Client`, `Router`, `Late`, `LateHeard`) and `Dispatcher::recontendForeign()` re-draws waiting foreign frames after every heard or sent frame so foreign traffic never disrupts MeshCore timing (ztc ADR 0028). The event loop keeps one TX wake (`notifyTxQueued` keeps the soonest deadline), and `Dispatcher::msUntilNextMaintenance()` exposes an abandoned-TX expiry deadline.
+A bot's flood reply (`Mesh::_flood_is_reply`) waits `computeForwardDelay()` through `Mesh::originFloodDelay()`, like a forward,
+because several bots answer the same message at once.
+
+A pending transmit is also a deadline for `Dispatcher::msUntilNextMaintenance()`: once the radio is no longer
+transmitting and the driver has given up before `outbound_expiry`, `loop()` stays held with nothing else armed, so the
+expiry is announced as a maintenance deadline one millisecond past it (at once when already overdue).
+
+Each RX-stuck recovery (§5.2.2), and each `getCADFailMaxDuration()` of continuous LBT refusals, is counted per cause in
+`TxStall` (`zc.tx.stalls`): `ERR_EVENT_CAD_TIMEOUT` alone only says one happened.
+
+## 6.2 CompanionMesh
+
+- **Offline queue** (`helpers/OfflineQueue.h`, pure code, host tested): frames packed in a byte budget, each one length byte plus its bytes (at most `MAX_FRAME_SIZE`, 176), with a peek/confirm pattern (survives BLE drops); `CONFIG_ZEPHCORE_OFFLINE_QUEUE_BYTES`, default 22656 B, at least 128 frames (lowered on RAM-bound boards, ztc ADR 0030). A confirmed frame only moves the start; the frames are moved down when a new one needs the room at the end or one in the middle is dropped. When the queue is full the oldest channel messages are dropped until the new frame fits, as upstream drops its oldest channel message; when all of them would not make room, the new frame is discarded and never one that has not been sent, so a full queue can cost the newcomer but not the head of a running sync.
+
+The notices of the v-contact ride the same queue, bounded by `CONFIG_ZEPHCORE_OFFLINE_QUEUE_BYTES`.
+
+**Auto-shutdown threshold.** A stored 3300 mV without `zc.aoff_set` is migrated once. The threshold is 0 or 2900
+mV up to a ceiling, 4200 mV or, with a battery wake, 300 mV under the board's
+wake voltage; the CLI refuses what `sanitizeNodePrefs()` would drop at boot
+(`helpers/AutoShutdownCli.h`).
+
+**Battery wake** (`CONFIG_ZEPHCORE_BATTERY_WAKE`: a `nordic,nrf-lpcomp` node on
+the battery divider and a measured `battery-wake-mv` in `zephyr,user`; today the
+ProMicro SX1262 and GAT562 30S): the LPCOMP is set to its rising edge at boot
+(`board/zephyr_poweroff.c`) and keeps running through System OFF, so a
+low-battery power-off (`zephcore_power_off_low_battery()`) wakes again once the
+battery rises past `battery-wake-mv`; every other power-off suspends it first and
+stays off until the button. The reference is a fraction of VDD, so the wake
+voltage follows the regulator and divider tolerance and is measured per board.
+With it, repeaters and room servers run the same policy (no app, no v-contact),
+its 30 s reading a deadline of the maintenance wake, and persist the threshold as
+`zc.auto_off_mv`. A companion boots with `CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS`;
+any other role boots with the threshold at 0 (`AUTO_SHUTDOWN_DEFAULT_MV`). On a board with a
+power latch the battery divider must sit outside the latched rail, or nothing is left to sense the recovery.
+
+The low-battery power-off goes through `zephcore_power_off_low_battery()`, which keeps the battery wake; every other
+`zephcore_power_off()` suspends it first.
+
+## 6.3 RepeaterMesh
+
+- **Virtual Room Server** (`CONFIG_ZEPHCORE_REPEATER_ROOM`, default `n`): `app/RepeaterRoom.cpp` + `helpers/VirtualRoom.h` add a secondary virtual `ADV_TYPE_ROOM` identity (`/lfs/repeater/room.id`, ACL `/lfs/repeater/room_acl`, 32-post circular buffer) inside `RepeaterMesh`, leaving all forwarding, discovery, neighbors, firewall, ping, Meshtastic, WiFi OTA and uplink on `self_id` intact. Controlled via `mc.room.*` (`mc.room.enable on|off`, `mc.room.access open|readonly|private`, `mc.room.password`); derived advert name (`"<node_name> Room"`, `Room [RO]`, `Room [Priv]`) re-advertises automatically on access or node-name changes and staggers +30 s behind periodic repeater adverts. Guests (role 0) are logged-in clients as in `RoomServerMesh`; `mc.room.access private` removes every non-admin entry from the room ACL, `readonly` turns read-write into guest, and the ACL is saved at once. A password login only raises a known client's role, never lowers it, as upstream's room server and repeater do; lowering belongs to the access mode and the ACL. A known client logging in with a blank password passes the same replay check as a password login (`vroom::blankReloginPerms` lifts a guest to read-write in an open room). A guest's post is ACKed and answered `Error: room is read-only` (also in `RoomServerMesh`). A time-sync step shifts post timestamps and client `sync_since` with the clock (`shiftWallStamp`, `helpers/MeshTimeSync.h`), in both rooms.
+
+The observer (upstream's loop, maintenance on every pass) posts one maintenance wake before its event loop, so the first
+noise-floor and AGC pass does not wait for the first packet, CLI line, MQTT connect or the 300 s status timer.
+
+## 6.6 CommonCLI commands
+
+A `set` whose `prefs.json` write fails replaces its `OK` with the not-saved error of §7.2.
+
+Zephtacore (`mt.*`, `mc.*`, and `zc.*`, ztc ADR 0026): `mt.*` (Meshtastic side, `MtConfig`), `zc.tx.stalls`, `zc.info` and `zc.stats` (one-line replies formatted by `helpers/ZInfo.h`, host tested: `CommonCLI` fills version, uptime, battery and the kernel heaps through `CONFIG_SYS_HEAP_RUNTIME_STATS`, the role fills flash, contacts and the counters through `fillZInfo` / `fillZStats`), the ping bot `mc.ping.*`, `mt.ping.*`, `zc.ping.*`, the reception statistics `mc|mt.hopstats` and `mc|mt.relays` (`helpers/RxStats.h`, pure code, host tested, fed by `RepeaterMesh::onRecvPacket` and `onRecvForeign`), the repeater's receive limits `mc.fw.*` and `mt.fw.*` (`helpers/McFirewall.h`, pure code, host tested: payload types dropped, one advert per key per window for the last 48 keys, and a ceiling of flood frames a minute for each of the last 16 last-hop repeaters, a 1-byte hash included; a full table forgets the entry written longest ago; a PKI direct text goes through the Meshtastic limits once opened; `RepeaterMesh::filterRecvFloodPacket` applies the MeshCore ones after upstream's pass that keeps a REQ, RESPONSE, TXT_MSG, PATH or ANON_REQ whose destination hash is this node or its virtual room, so those are never screened; the Meshtastic ones are a `mt::Screen` (`helpers/meshtastic/MtFirewall.h`) that `mt::Bridge::handleFrame` asks about each new frame, answered with `RX_DROPPED` and `onAdvertRecv`, which only a verified advert reaches, opens a key's gap), `mc.room.*` (virtual Room Server when `CONFIG_ZEPHCORE_REPEATER_ROOM` is enabled), and `mc.neighbors` / `mt.neighbors` (`recientes` also works for `recent`; the page is a plain number, anything else is page 0). `helpers/ZCommand.h` holds what they share: the on/off value (`on`, `off`, `1`, `0`) and the help tree. `help` lists the namespaces and `help <key>` reports usage and children. `CommonCLI::handleCommand` handles help before dispatch.
+
+`mt.nodeinfo` queues a NodeInfo broadcast via `MtRelayPort::sendNodeInfo` and records the send for the automatic NodeInfo cooldown. The command leaves the periodic deadline untouched. MeshCore adverts and Meshtastic NodeInfo have separate schedules.
+
+The companion's Meshtastic channels (ztc ADR 0015) are a table of up to 8 entries in `prefs.json` `mt{}` (`chs`, one `c0`..`c7` object each: name, key length, key), made and removed by `mt.channel.add` / `.remove`. Each has a slot in the app's channel list named `#mt-<name>` with the secret `SHA256("#mt-<name>")[0:16]`; `CompanionMesh::mtEntryOfSlot` ties a slot to its entry only while that secret matches, and the bridge decrypts with the table's key and delivers to the slot's index.
+
+A Meshtastic node becomes a contact from a NodeInfo that carries both a name and a public key (`mt::createsContact`, `helpers/meshtastic/MtPolicy.h`, pure code, host tested), or from a direct text we can open, which is named `!<node number> (MT)` until its NodeInfo arrives. `MtSink::onNodeInfo` stores the key of any NodeInfo that carries one. A Position from a node that is not a contact yet is dropped. A node whose firmware predates Meshtastic 2.5 sends no key, so it keeps out of the contact list. The contact keeps the node number in `sync_since` and is keyed by a derived Ed25519 key (`mtKeyFor`), so the app's own contacts are never mistaken for one.
+
+The ping bot (`helpers/PingBot.h`, pure code, host tested) answers a command of the operator's choice on two fixed channels,
+MeshCore `#bot` and Meshtastic `Bots`, in the companion and the repeater (not the room server). Each protocol has its own enable and
+command and cannot be turned on without one; SNR, RSSI and the hop filters are shared. The reply carries the hops, the SNR and the route:
+MeshCore's path hashes in full, one hop per line with the RSSI/SNR after the last, Meshtastic's last relay byte. The companion takes names from contacts. The repeater learns names from verified repeater adverts, including forwarded adverts, with the bot on or off: `mc.neighbors` names its neighbours from the same table. `ping::MeshCoreNames` holds the 128 most recently advertised names in RAM (17 bytes per entry: 3 key bytes, the advert timestamp and up to 10 UTF-8 bytes); an advert older than the kept one is ignored, and control bytes and `@` in a name become `_`. A unique prefix match labels a hop only for path hashes of 2 or more bytes: with 1-byte hashes a single match among the repeaters heard does not identify the hop, and a forged advert could claim it. Unknown, ambiguous or 1-byte MeshCore hashes and the repeater's Meshtastic relay byte are shown in hex.
+A protocol answers at most 6 pings a minute (`ping::kAnswersPerWindow`, a turned-away one counts as `ignored`); the companion also queues the answer for the app, which does not hear its own sends. The repeater opens group packets only for a protocol whose bot is on, so with
+both off its receive path is unchanged. The bot adds the `ping` field to `NodePrefs` (prefs.json `zc{}`, `ping_*`) and a `ping::Stats` of 8 bytes
+per role.
+
+The Meshtastic frames the radio hears with the other sync word travel the same queue as MeshCore's (`Packet::FOREIGN_HEADER`): `Dispatcher::sendForeign` queues a frame whole when `Radio::supportsForeign()` says the driver can switch the sync word, `Mesh::relayForeign` queues the repeat of a heard one (at most 8 waiting; a frame longer than a `Packet` payload, 184 bytes, keeps its first 184 in the packet and the rest, up to 71 bytes, in a `ForeignTail` slot until the packet is released, `CONFIG_ZEPHTACORE_FOREIGN_TAIL_SLOTS` of them: with 0 a longer frame is counted as `long` in `mt.stats`, with all in use as `shed`), and every waiting frame draws again from its `mt::TxWindow` (`Origin`, `Client`, `Router`, `Late`, `LateHeard`) and SNR after each frame heard or sent. A frame the node originates, its ACKs, NAKs and answers included, draws from `Origin`: 2^3 to 2^8 slots as the busy share of the last minute of Meshtastic frames alone (`Dispatcher::getForeignAirTime`, ztc ADR 0028) goes from 0 to 100 %, in steps of 20 points, as `RadioInterface::getTxDelayMsec` does; only a bot's answer draws from `Client`. A repeat is never cancelled by an echo; a `router_late` that hears a copy moves past the worst case of the client window (`Mesh::moveForeignWindow`). Foreign repeats are not tracked in the contention ring, so they never reach the EMA that sets MeshCore's flood delay. The RX duty cycle is sized for Meshtastic's 16 symbol preamble while the bridge listens (`_mt_listen`). A Meshtastic frame is sent with that 16 symbol preamble, and `lora_airtime()` counts the preamble of the next TX, so the TX wait, the chip TX timeout and the LR20xx CAD_LBT limit are sized for the frame being sent. A frame the bridge consumes is not logged as a raw MeshCore packet.
+
+`mt::Bridge::buildFrame` sets Meshtastic's `OK to MQTT` bit in `Data.bitfield` before encryption for every frame it originates, including the periodic `NodeInfo`. A repeat carries the sender's original payload and MQTT permission. A Meshtastic gateway in radio range with MQTT and uplink enabled for the channel can publish the packets it receives. The field adds two bytes to each originated frame within the existing on-air size limits.
+
+Our NodeInfo goes out as Meshtastic's `NodeInfoModule` sends it (ztc ADR 0022; `helpers/meshtastic/MtNodeInfo.h`, pure code, host tested; `MtRelayPort`, both roles). A NodeInfo with `want_response`, whoever it is for, reaches `Sink::onNodeInfoRequest` as an `mt::NodeInfoAsk`. `MtRelayPort::answerNodeInfo` notes that its sender asked (`mt::NodeInfoGate`, 16 nodes, the one that asked longest ago forgotten first) and answers only a request to us or to everyone whose sender had not asked within 12 h, while the channel was busy less than 40 % of the last minute and no NodeInfo of ours went out within the timeout: 30 min, for every role but `router` and `router_late` longer above 40 nodes online by `2^sf / (bw * 100)` per node (`mt::nodeInfoTimeoutMs`). The answer goes to the asker on the channel the request came on (on the first Meshtastic channel of the companion, or the repeater's primary, when it came as PKI), with the request's id as `request_id`, its `want_ack` and the hop limit of `RoutingModule::getHopLimitForResponse` (`mt::responseHopLimitFor`). The periodic NodeInfo waits for the same timeout and utilisation; the position sent with it does not. A `PKI_UNKNOWN_PUBKEY` NAK is answered with our NodeInfo on a 60 s timeout. The utilisation (`mt::ChannelUtil`, six 10 s buckets) takes the Dispatcher's TX plus RX airtime at each `logRx`, `logTx` and foreign frame heard, so a foreign frame's own airtime is counted at the next of those. The nodes online (`mt::OnlineNodes`, 64 nodes) are the senders of frames opened in the last 2 h. RAM: 704 B in each role.
+
+Keys, ACKs and NAKs follow Meshtastic's `ReliableRouter` (ztc ADR 0023). Both roles derive the key pair of ztc ADR 0012 (`MtRelayPort::initPki`) and keep other nodes' public keys in an `mtkeys` file (`adapters/datastore/MtKeyFile`: the companion's next to `contacts3`, the repeater's in `/lfs/repeater/mtkeys`, up to 120 keys, the 15 learned longest ago of nodes not online making room, `mt::KeyEviction`; the last 16 nodes found or stored are remembered, `mt::NodeSet`, so their NodeInfo reads no flash). A frame to our node number that no channel or key opens is Meshtastic: `mt::Bridge` remembers it (`Seen::sealed`, so a later PKI copy that opens is still delivered) and returns `RX_OPAQUE`, and its first copy with `want_ack` reaches `Sink::onNakDue` as an `mt::Nak`, `PKI_UNKNOWN_PUBKEY` for channel 0 from a node with no key and `NO_CHANNEL` otherwise, which `MtRelayPort::sendNak` sends on the companion's first Meshtastic channel or the repeater's primary (`Bridge::buildNak`, hop limit of `mt::responseHopLimitFor`). A PKI text with `want_ack` is acknowledged by PKI (`MtRelayPort::sendAck`) with the hop limit `onDirectText` is given; a copy heard again from its sender, and an ACK that asks for an ACK, at hop limit 0. The repeater delivers no text, but acknowledges it.
+
+Traceroutes follow Meshtastic's `TraceRouteModule` (ztc ADR 0024). `mt::RouteDiscovery` (`MtWire`, packed as nanopb writes it, 8 entries a list) carries the route; `mt::traceAppend` fills the hops no node added and adds our SNR and node number, to `route` for a request and `route_back` for its answer. `mt::Bridge::traceRelay` puts that into the repeat of a traceroute it opens, re-encrypted under the channel key and the frame's nonce; one it cannot open or that would not fit is repeated as it came. A traceroute to us, or to everyone with no hop spent, with `want_response` reaches `Sink::onTraceRequest` as an `mt::TraceAsk` (our SNR added, not our node when it is to us), which `MtRelayPort::answerTrace` answers on the channel it came on (`Bridge::buildTraceReply`), in both roles.
+
+Position requests follow Meshtastic's `PositionModule` (ztc ADR 0025). A Position to us or to everyone, on a channel, with `want_response` reaches `Sink::onPositionRequest` as an `mt::PositionAsk`. `MtRelayPort::answerPosition` sends nothing within 3 minutes of its last answer (`mt::PositionReplyGate`, `MtPolicy.h`, host tested), a `NO_RESPONSE` NAK on the request's channel when the role has no position, else our position (`Bridge::buildPositionReply`) to the asker on that channel, with `request_id`, `want_ack` and `mt::responseHopLimitFor`. The position is the MeshCore advert's (`MtRelayPort::advertPosition`, none while `advert.loc` is `none`), which both roles also send after each NodeInfo.
+
+Our own traceroute follows `TraceRouteModule::startTraceRoute` (ztc ADR 0027). `mt.trace <node>` reaches the role through `CommonCLICallbacks::startMtTrace`; `MtRelayPort::findNode` takes 8 hex digits or the last 4 of exactly one node online (`mt::OnlineNodes::withSuffix`), and the companion also an `@[name]` mention of a Meshtastic contact (`CompanionMesh::mtMentionedNode`). `MtRelayPort::startTrace` sends `Bridge::buildTraceStart` (`want_response`, `want_ack`, an empty route) on the repeater's primary channel or the companion's first Meshtastic channel. `mt::TraceRun` (`helpers/meshtastic/MtTrace.h`, pure code, host tested) allows one every 30 s, each replacing the last, and keeps only the answer from the traced node to the last one's id. A traceroute answer to us reaches `Sink::onTraceAnswer` as an `mt::TraceAnswer` with our SNR on the way back; `MtRelayPort::traceAnswered` sends the ACK it is owed (heard from its sender, or `next_hop` set) at hop limit 0 on its channel and keeps it. The role then writes the route (`TraceRun::format`) to its console, the repeater's `Serial` or, through `CompanionMesh::setConsoleNotice`, the companion's USB text session only, and on the companion to the v-contact chat. `mt.trace` alone shows it.
+
+The neighbour lists (`helpers/NeighbourList.h`, pure code, host tested) answer `mc.neighbors [page] [recent]` and `mt.neighbors [page] [recent]` with a title (`(total) page/pages`) and one `name (snr, age)` line per node heard directly, best SNR first or heard last first with `recent`, 4 lines to a page (up to 64 nodes ranked). All in RAM, lost on reboot. MeshCore: the repeater lists its existing `neighbours[]` (zero-hop repeater adverts, which keep no name), each named from `ping::MeshCoreNames` by the first 3 bytes of its key (up to 10 bytes), else the first 4 bytes of the key in hex; the companion keeps a 16-entry table of zero-hop repeater adverts keyed by the first 4 bytes of the key, named from the contacts. Meshtastic: `MtRelayPort::onFrame` notes every frame the bridge takes (opened, duplicate or opaque) whose sender is not us, with `hop_start` set and equal to `hop_limit` (nobody has repeated it yet), into a 16-entry table (14 B each) in both roles; the name is the contact on the companion, else the short name of a NodeInfo heard, else `!<node number>`. A full table drops the node heard longest ago. Ages count from uptime.
+
+Zero hop (ztc ADR 0016, `helpers/meshtastic/MtZeroHop.h`, pure code, host tested): with `mt.zerohop auto`, `MtRelayPort::onFrame` puts back the `hop_limit` the frame came with in the repeat the bridge built, when `mt::ZeroHop::keepsHop` says so: `hop_start` set and above `hop_limit` (never the first hop), a relay byte, and that byte being the last byte of a node on the list of `mt.zerohop.add` (8 node numbers in `prefs.json` `mt{}`, `zh_nodes`) or of exactly one entry of the Meshtastic neighbour table heard in the last 72 h whose node is known as fixed. A node is known as fixed while the last NodeInfo decoded from it announced `router`, `router_late` or `client_base` (`MtSink::onNodeInfo` -> `MtRelayPort::noteRole`): 16 node numbers in RAM (64 B) in both roles, a new one taking a free entry, then one that is not a neighbour, then the oldest. Loops are bounded by the bridge's `(from, id)` table, as for any repeat. The role `client_mute` turns the bridge's relay off whatever `mt.relay` holds (`mt::roleRepeats`); `mt.role` takes `client_mute|client` on a companion and `client|client_base|router|router_late|repeater` on a repeater, and `client_base` has the timing of `client`.
+
+Dashboard page (`UI_PAGE_DASHBOARD`, `helpers/ui-button/ui_pages.c`): the first page of a companion whose panel is monochrome and at least 192x192 (devicetree `width`/`height` of the chosen display, ThinkNode M1). One screen with MeshCore and Meshtastic side by side: packet counts (`RX/TX/ERR`, `HEARD/RELAY/DROP`), the three best neighbours of each side with signal bars and age, the radio setup, heap, flash and time on air as gauges, and flood/direct traffic against the Meshtastic role and relay. It draws with `mc_display_text_px` (the 6x8 font at any scale) over the panel's own font. `ui_dash.h` is the data, filled on the main thread by `mesh_housekeeping_ui_refresh` (`CompanionMesh::fillDashboardSides`, `neighbours::top`); `ui_dash_fmt.h` is the text and shapes, host tested. `ui_set_dashboard` never redraws: an e-paper panel redraws the page when it is opened, on a button press and once an hour (`DASH_REFRESH_MIN`), and not at all when the frame is the same as the last one.
+
+## 7.2 Storage
+
+- **BLE bonds**: server roles, which have no Bluetooth, keep the rescue copy in `storage_partition` (settings keys `ztc/rc/`).
+- **Contacts**: 350 by default; 510, the most the companion protocol reports (the maximum halved in one byte), on boards whose contacts go to external flash or a 384 KB `/lfs` and whose RAM holds the table (each contact costs 192 B). Saving rewrites the whole file, and LittleFS keeps the old copy until the new one is written, so the file needs its size free twice over
+
+The radio-range check is written as "not inside", so a `NaN` read from an edited or corrupted file is caught too. A read
+error on the identity file is not treated as inconsistent content: it neither renames the file away nor generates a new key,
+and a save refuses to overwrite an identity it cannot read back (`IdentityFile.cpp`).
+
+**Rescue copy of a server node** (Zephtacore, [ztc ADR 0021](../adr/ztc/0021-rescue-copy-in-settings-nvs.md),
+`CONFIG_ZEPHTACORE_RESCUE_COPY`: repeater and room server with the NVS settings backend, so nRF52 and ESP32).
+`rescue::Copy` (`helpers/RescuePolicy.h`, pure code, host tested) keeps `_main.id`, `prefs.json`, `regions2` and, once
+the virtual room has been switched on, `room.id` under the settings keys `ztc/rc/`, each as 1 KB chunks followed by a
+head with format, length and CRC-32; a file over 6 KB is not copied. `RescueCopy` (`adapters/datastore/`) is its storage
+and file access, owned by `RepeaterDataStore`.
+
+- Boot: the storage is opened before anything else (a settings backend that does not start has its region erased
+  once). The first-boot format leaves `storage_partition` alone, then clears it through NVS unless an entry is whole or
+  unreadable. Before identity, prefs and regions are loaded, a file that does not load is written back from a whole
+  entry, and a file that loads creates or repairs its entry; a whole entry is never replaced at boot.
+- After an administration command (USB or radio) the server loop writes the entries whose file changed. Automatic saves
+  (radio calibration) reach the copy with the next command. No ACL is copied.
+- Nothing is written until the reboot after `erase`, after a file that could not be written back, or when the storage
+  could not be read. If the filesystem cannot take a file back, identity and prefs are read from the copy into RAM.
+- `zc.rescue` reports each entry, the number of files restored and when the last one was.
+- The copy reflects the last state saved by this firmware. Upstream ZephCore leaves it in place; `erase`, the
+  formatter and a companion's first boot remove it.
+- RAM: about 1.2 KB on server roles (a 1 KB chunk buffer and the entry heads). Boot and the pass after a command parse
+  the prefs and the regions into temporaries on the main stack.
+
+**Region pages** (`helpers/RegionPages.h`, pure code, host tested): `mc.regions [page]` streams the region export
+through `region_pages::Pager`, which packs whole lines into the reply of that caller, so a page holds more over USB
+
+**Writes that can fail.** `ZephyrFS::open(path, "w")` writes `<path>.tmp` and renames it over the file on close only when
+no write came up short and `fs_sync()` succeeded, so an interrupted or failed save of the ACL or the region map leaves the
+previous file in place. `ZephyrDataStore::savePrefs` reports whether the write landed; when it did not, the change lives in
+RAM until the next reboot and the CLI replies `Error: not saved - reverts at the next reboot` instead of `OK`. An unreadable
+`prefs.json` is logged in `ERR` together with the settings the node is starting with.
+
+**Roles are not interchangeable** (upstream's rule) with one exception: a server role's first-boot format keeps
+`storage_partition` when it holds a rescue copy, and a `prefs.json` that does not parse is first restored from that copy.

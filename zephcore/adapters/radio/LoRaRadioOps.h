@@ -13,7 +13,7 @@
 
 namespace mesh {
 
-/* Which network a frame belongs to; the family maps it to its own sync word. */
+/* ZTC: which network a frame belongs to; the family maps it to its sync word. */
 enum class SyncKind : uint8_t {
 	MeshCore,
 	Meshtastic,
@@ -47,8 +47,8 @@ struct LoRaRadioOps {
 
 	/* Receiver hygiene. Non-NULL means the family needs it: reset_agc for
 	 * the jammed-AGC fault (SX126x), recalibrate for temperature drift (LR).
-	 * Both leave the driver out of RX when they run. recalibrate returns
-	 * false when the driver deferred it (nothing was calibrated). */
+	 * Both leave the driver out of RX when they run; recalibrate returns
+	 * false when deferred (ZTC: RADIO-6). */
 	void (*reset_agc)(const struct device *dev);
 	bool (*recalibrate)(const struct device *dev);
 
@@ -62,22 +62,24 @@ struct LoRaRadioOps {
 	uint8_t (*cad_peak_min)(void);
 	uint8_t (*cad_peak_max)(void);
 
-	/* Abort a transmit the driver still owns and return the chip to rest.
-	 * NULL: the family leaves no transmit state behind, so nothing to abort. */
-	int (*abort_tx)(const struct device *dev);
-
 	/* Family extras. */
-	void (*post_begin)(const struct device *dev);
 	int (*side_detectors)(const struct device *dev, const uint8_t *sfs,
 			      uint8_t num);
 	void (*reset_stats)(const struct device *dev);
 	int (*format_freq_error)(const struct device *dev, char *buf, int cap);
+	/* LBT diagnostics: flags latched before the last pre-TX CAD (bit 0
+	 * preamble, 1 header, 2 header error) and the last preamble that never
+	 * gave a header (first-seen ms, 0 = none) with a count. NULL: none. */
+	void (*lbt_rx_evidence)(const struct device *dev, uint8_t *pre_flags,
+				uint32_t *foreign_ms, uint32_t *foreign_count);
+	/* SNR of the packet the RX callback is delivering, in quarter dB.
+	 * NULL: the callback's whole-dB value times four. */
+	int8_t (*last_snr_x4)(const struct device *dev);
 
-	/* Sync words of the next RX starts and of the next TX starts; a receiver
-	 * already running keeps its word. Non-NULL means the family can receive
-	 * MeshCore and Meshtastic at once and pick the word per frame. */
+	/* ZTC: RADIO-1 abort an unfinished TX; NULL = no TX state to abort. */
+	int (*abort_tx)(const struct device *dev);
+	/* ZTC: dual-protocol sync words (non-NULL = can hear both) & TX preamble. */
 	void (*set_sync_words)(const struct device *dev, SyncKind rx, SyncKind tx);
-	/* Preamble in symbols of the next TX starts, 0 for the configured one. */
 	void (*set_tx_preamble_len)(const struct device *dev, uint16_t len);
 };
 

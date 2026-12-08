@@ -12,13 +12,13 @@
 
 #include <zephyr/logging/log.h>
 #include <helpers/NodePrefs.h>
-#include <helpers/ui/ui_task.h>
-#include "buzzer_gate.h"
+#include <helpers/ui/ui_task.h>  /* ZTC */
+#include "buzzer_gate.h"         /* ZTC */
 #include "led_gate.h"
 #include "ZephyrGPSManager.h"
 
-/* Push the prefs that drive hardware directly (LED and buzzer gates, GPS duty)
- * into their managers. Call after loadPrefs(), after ui_init() and after the GPS
+/* Push the prefs that drive hardware directly (LED gate, GPS duty) into their
+ * managers. Call after loadPrefs(), after ui_init() and after the GPS
  * callbacks are registered. gps_time_sync: repeater (time-sync-only) GPS mode
  * plus prefs.gps_enabled; only roles that own the GPS pass true. */
 static inline void apply_boot_prefs(const NodePrefs *p, bool gps_time_sync)
@@ -31,9 +31,7 @@ static inline void apply_boot_prefs(const NodePrefs *p, bool gps_time_sync)
 	zephcore_led_set_brightness_pct(p->led_brightness);
 	LOG_INF("LEDs: %s (from prefs)", leds_off ? "disabled" : "enabled");
 
-	/* Notification mode: the gate the buzzer sounds through and the mode the
-	 * display page shows. The gate starts on, so without this a node left
-	 * silent with `set buzzer` is audible again after every reboot. */
+	/* ZTC: restore persisted buzzer notification mode into gate and UI. */
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
 	{
 		uint8_t bmode = zephcore_buzzer_mode_from_prefs(p->buzzer_quiet);
@@ -45,6 +43,17 @@ static inline void apply_boot_prefs(const NodePrefs *p, bool gps_time_sync)
 #endif
 
 	if (gps_time_sync && gps_is_available()) {
+#ifdef CONFIG_ZEPHCORE_GPS_GUARD
+		/* The fence is around the configured position. */
+		gps_guard_set_enabled(p->gps_guard != 0);
+		if (p->gps_fence >= 0) {
+			gps_guard_set_fence((uint32_t)p->gps_fence);
+		}
+		gps_guard_set_reference(p->node_lat, p->node_lon);
+#endif
+		if (p->gps_first_fix >= 0) {
+			gps_set_first_fix_timeout_sec((uint32_t)p->gps_first_fix);
+		}
 		gps_set_poll_interval_sec(p->gps_interval);
 		gps_set_standby_max_sec(p->gps_standby_max);
 		gps_set_repeater_mode(true);

@@ -13,7 +13,7 @@
 #define ZEPHCORE_UI_TASK_H
 
 #include <stdbool.h>
-#include "ui_dash.h"
+#include "ui_dash.h"  /* ZTC */
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -97,12 +97,12 @@ void ui_set_radio_runtime(uint8_t sync_word,
 			  bool radio_ready, bool in_rx, bool tx_active);
 
 /**
- * Update what the dashboard page shows. Never redraws by itself: an e-paper
+ * ZTC: Update what the dashboard page shows. Never redraws by itself: an e-paper
  * panel shows the new values on the next refresh of the page.
  */
 void ui_set_dashboard(const struct ui_dash *d);
 
-/** True when this build has the dashboard page, so what it shows is worth gathering. */
+/** ZTC: True when this build has the dashboard page, so what it shows is worth gathering. */
 bool ui_has_dashboard(void);
 
 /**

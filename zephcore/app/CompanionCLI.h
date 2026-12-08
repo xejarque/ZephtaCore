@@ -31,7 +31,7 @@ public:
 		: _store(store), _mesh(mesh), _radio(radio), _board(board), _ms(ms), _pool(pool),
 		  _tx_idle(tx_idle) {}
 
-	bool savePrefs() override {
+	bool savePrefs() override {  /* ZTC */
 		return _store.savePrefs(_mesh.prefs);
 	}
 	const char* getFirmwareVer() override { return FIRMWARE_VERSION; }
@@ -84,7 +84,10 @@ public:
 	int formatCadStatus(char* buf, int cap) override {
 		return _radio.formatCadStatus(buf, cap);
 	}
-	int formatTxStallStatus(char* buf, int cap) override {
+	int formatLbtStats(char* buf, int cap) override {
+		return _mesh.formatLbtStatus(buf, cap);
+	}
+	int formatTxStallStatus(char* buf, int cap) override {  /* ZTC */
 		return _mesh.formatTxStalls(buf, cap);
 	}
 	void applyCadPrefs() override {
@@ -148,10 +151,11 @@ public:
 		return _mesh.getMeshTimeSync();
 	}
 
+	/* ZTC: ping bot, Meshtastic, MeshCore neighbours, and info/stats */
 	ping::Stats* pingStats() override { return _mesh.pingStats(); }
 
 #if IS_ENABLED(CONFIG_ZEPHTACORE_MESHTASTIC)
-	/* z.mt.*: the node has no channel of its own, so channel and telemetry do not apply. */
+	/* mt.*: the node has no channel of its own, so channel and telemetry do not apply. */
 	void onMtPrefsChanged() override { _mesh.mtPrefsChanged(); }
 	const char* sendMtNodeInfo() override { return _mesh.sendMtNodeInfo(); }
 	bool onMtChannelAdded(const char* slot) override { return _mesh.mtChannelAdded(slot); }

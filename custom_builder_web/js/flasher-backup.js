@@ -138,7 +138,7 @@ function initFlasherBackup() {
       }
       if (!window.confirm(confirmation(loaded, nodeRole))) return;
       say(t("Restaurando, no desconectes el nodo...", "Restoring. Keep the node connected…"));
-      say(summary(await window.ZephtacoreBackup.restore(loaded, send, await usesLegacyCommands())));
+      say(summary(await window.ZephtacoreBackup.restore(loaded, send, await usesLegacyCommands(), nodeRole)));
     } catch (err) {
       say(t(`Restauración interrumpida: ${err.message}. El nodo puede haber quedado a medias: vuelve a restaurar.`, `Restore interrupted: ${err.message}. It may be incomplete. Run the restore again.`));
     }

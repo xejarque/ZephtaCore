@@ -5,11 +5,11 @@
 # Kconfig.zephyr, because a choice takes its first matching default and the
 # driver's own ESP_WIFI_HEAP default is unconditional.
 choice ESP_WIFI_HEAP
-	default ESP_WIFI_HEAP_SPIRAM if ZEPHCORE_COMPANION_WIFI && ESP_SPIRAM
+	default ESP_WIFI_HEAP_SPIRAM if ZEPHCORE_COMPANION_WIFI && SOC_FAMILY_ESPRESSIF_SPIRAM
 endchoice
 
 config ESP32_WIFI_NET_ALLOC_SPIRAM
-	default y if ZEPHCORE_COMPANION_WIFI && ESP_SPIRAM
+	default y if ZEPHCORE_COMPANION_WIFI && SOC_FAMILY_ESPRESSIF_SPIRAM
 
 # WiFi companion on an ESP32-S3 without PSRAM: the WiFi heap is the system heap,
 # and Espressif's ADD_SIZE reservation (51 KB for WiFi alone) is sized for its
@@ -21,16 +21,16 @@ config ESP32_WIFI_NET_ALLOC_SPIRAM
 # ~12 KB of DRAM, spent on contacts. S3 only: C3/C6 and the classic ESP32 run
 # different BLE controllers with different heap needs, not measured here.
 config HEAP_MEM_POOL_IGNORE_MIN
-	default y if ZEPHCORE_COMPANION_WIFI && SOC_SERIES_ESP32S3 && !ESP_SPIRAM
+	default y if ZEPHCORE_COMPANION_WIFI && SOC_SERIES_ESP32S3 && !SOC_FAMILY_ESPRESSIF_SPIRAM
 
 config ESP32_WIFI_STATIC_RX_BUFFER_NUM
-	default 6 if ZEPHCORE_COMPANION_WIFI && SOC_SERIES_ESP32S3 && !ESP_SPIRAM
+	default 6 if ZEPHCORE_COMPANION_WIFI && SOC_SERIES_ESP32S3 && !SOC_FAMILY_ESPRESSIF_SPIRAM
 
 config ESP32_WIFI_DYNAMIC_RX_BUFFER_NUM
-	default 16 if ZEPHCORE_COMPANION_WIFI && SOC_SERIES_ESP32S3 && !ESP_SPIRAM
+	default 16 if ZEPHCORE_COMPANION_WIFI && SOC_SERIES_ESP32S3 && !SOC_FAMILY_ESPRESSIF_SPIRAM
 
 config ESP32_WIFI_DYNAMIC_TX_BUFFER_NUM
-	default 16 if ZEPHCORE_COMPANION_WIFI && SOC_SERIES_ESP32S3 && !ESP_SPIRAM
+	default 16 if ZEPHCORE_COMPANION_WIFI && SOC_SERIES_ESP32S3 && !SOC_FAMILY_ESPRESSIF_SPIRAM
 
 # Main thread stack. Measured 2026-09-24 (CONFIG_ZEPHCORE_MEM_STATS,
 # devdocs/tools/mem_load.py: fresh BLE pairing + bonded reconnects, protocol
@@ -173,6 +173,20 @@ config ZEPHCORE_ROLE_OBSERVER
 	  IATA location code) are configured at runtime via serial CLI
 	  and stored in LittleFS. No BLE, no advertising, no routing.
 
+config ZEPHCORE_ROLE_FORWARDER
+	bool "Forwarder (two radios, forwards between them, never repeats)"
+	depends on $(dt_alias_enabled,lora1)
+	help
+	  Connects two MeshCore networks that run different radio settings,
+	  one radio each (devicetree aliases lora0 = side a, lora1 = side b).
+	  A packet heard on one radio may go out on the other, by the `fwd`
+	  rules; nothing is retransmitted on the radio it arrived on, so a
+	  forwarder is not a repeater for either network. Both sides are one
+	  node identity with one ACL, region map and neighbour table, and
+	  answer as a repeater; each has its own name and radio settings.
+	  Configured over the USB serial CLI and remote admin, like a
+	  repeater (docs/adr/0015-forwarder-role.md).
+
 config ZEPHCORE_ROLE_ROOM_SERVER
 	bool "Room Server (shared BBS, USB serial CLI)"
 	help
@@ -240,7 +254,7 @@ config ZEPHCORE_COMPANION_SERIAL
 	  On by default for a board without Bluetooth that names the chosen node
 	  (the LoRa-E5 mini): the UART is then its only companion link.
 
-if ZEPHCORE_ROLE_REPEATER || ZEPHCORE_ROLE_ROOM_SERVER
+if ZEPHCORE_ROLE_REPEATER || ZEPHCORE_ROLE_ROOM_SERVER || ZEPHCORE_ROLE_FORWARDER
 
 config ZEPHCORE_REPEATER_UPLINK
 	bool "Enable repeater WiFi+MQTT uplink"
@@ -300,34 +314,25 @@ config ZEPHCORE_GUEST_PASSWORD
 
 	  Set a non-empty value to require a password on either role.
 
-config ZEPHCORE_REPEATER_ROOM
-	bool "Enable virtual Room Server inside Repeater"
-	depends on ZEPHCORE_ROLE_REPEATER
-	default y if ZEPHTACORE_MESHTASTIC
-	default n
-	help
-	  Adds a secondary virtual Room Server identity (ADV_TYPE_ROOM) inside
-	  the Repeater role, sharing the radio, region map and admin password
-	  while retaining full repeater discovery, neighbors and routing.
-	  Controlled at runtime via "mc.room.enable on|off".
-
 config ZEPHCORE_MAX_UNSYNCED_POSTS
 	int "Room server: max buffered posts"
 	default 32
-	depends on ZEPHCORE_ROLE_ROOM_SERVER || ZEPHCORE_REPEATER_ROOM
+	depends on ZEPHCORE_ROLE_ROOM_SERVER || ZEPHCORE_REPEATER_ROOM  # ZTC: virtual room
 	help
 	  Size of the room server's circular post buffer.  When full, the
 	  oldest unsynced post is overwritten.  Matches upstream MeshCore (32).
 
-config ZEPHTACORE_RESCUE_COPY
-	def_bool y
-	depends on SETTINGS_NVS
+config ZEPHCORE_PACKET_POOL_SIZE
+	int "Packets in the shared pool"
+	default 48 if ZEPHCORE_ROLE_FORWARDER
+	default 32
+	range 16 64
 	help
-	  Zephtacore: a repeater or room server keeps a copy of its identity,
-	  preferences and regions in the settings NVS and puts back a file that
-	  is lost (ADR 0021).
+	  Packets every Dispatcher allocates from, and the size of each send
+	  queue. A forwarder's two radios share the one pool and hold forwards
+	  for the other side's slot draw, so it gets more.
 
-endif # ZEPHCORE_ROLE_REPEATER || ZEPHCORE_ROLE_ROOM_SERVER
+endif # ZEPHCORE_ROLE_REPEATER || ZEPHCORE_ROLE_ROOM_SERVER || ZEPHCORE_ROLE_FORWARDER
 
 config ZEPHCORE_TIMESYNC_QUORUM
 	int "Mesh time sync: consensus quorum"
@@ -552,7 +557,7 @@ config ZEPHCORE_HOUSEKEEPING_INTERVAL_MS
 
 config ZEPHCORE_MAINTENANCE_BACKSTOP_MS
 	int "Repeater / room server maintenance backstop (ms)"
-	depends on ZEPHCORE_ROLE_REPEATER || ZEPHCORE_ROLE_ROOM_SERVER
+	depends on ZEPHCORE_ROLE_REPEATER || ZEPHCORE_ROLE_ROOM_SERVER || ZEPHCORE_ROLE_FORWARDER
 	default 60000
 	range 15000 600000
 	help
@@ -727,16 +732,16 @@ config ZEPHCORE_MAX_TX_POWER_DBM
 	  Example: Station G2 caps at 19 dBm to stay below PA P1dB (35 dBm).
 
 config ZEPHCORE_SX126X_HELTEC_REG_PATCH
-	bool "Apply undocumented SX126x register 0x8B5 RX improvement (external PA/FEM)"
+	bool "SX1262 AGC lockup fix (undocumented register 0x8B5 bit 0)"
 	depends on ZEPHCORE_RADIO_NATIVE
-	default n
+	default y if DT_HAS_SEMTECH_SX1262_ENABLED
 	help
-	  Sets the LSB of undocumented register 0x8B5 after the first lora_config().
-	  Described by Heltec engineer @Quency-D in MeshCore PR#1398 — consistently
-	  improves RX reception on boards with GC1109 or KCT8103L PA (Heltec V4/V4.3/V4-R8).
-	  Upstream MeshCore also enables it for the RAK3401's SKY66122 FEM, so it is
-	  not Heltec-specific despite the symbol name. Enable in board.conf for boards
-	  with an external PA/FEM in the RX path.
+	  Sets bit 0 of undocumented register 0x8B5 while awake during radio
+	  configuration and retains it across warm sleep and AGC recalibration.
+	  It prevents an AGC lockup under strong off-channel interference. On by
+	  default on every SX1262, as upstream MeshCore (SX126X_REGISTER_PATCH,
+	  first described by Heltec in MeshCore PR#1398); a board may set it to n.
+	  The symbol keeps its first, Heltec-only name.
 
 endmenu # Radio Configuration
 
@@ -787,6 +792,16 @@ config ZEPHCORE_LED_PWM
 	  alias: that LED is driven through PWM and dimmed by leds.brightness.
 	  Pulls in CONFIG_PWM automatically.
 
+config ZEPHCORE_LED_DEFAULT_BRIGHTNESS
+	int "Default PWM LED brightness (%)"
+	depends on ZEPHCORE_LED_PWM
+	range 0 100
+	default 100
+	help
+	  leds.brightness on a node with no saved value. A board whose PWM
+	  LED is too bright for an always-on heartbeat lowers it in
+	  board.conf.
+
 endmenu
 
 menu "Debug & Logging"
@@ -802,6 +817,20 @@ config ZEPHCORE_PACKET_LOGGING
 	  The lines are printk(), so they need no logging subsystem:
 	  packet_logging.conf keeps CONFIG_LOG=n and the console carries
 	  nothing else.
+
+config ZEPHCORE_LBT_LOGGING
+	bool "Log every listen-before-talk outcome (diagnostic)"
+	default n
+	depends on ZEPHCORE_PACKET_LOGGING
+	help
+	  One "LBT ..." line per transmit attempt and per hold-back: CAD
+	  clear/busy (with the RSSI right after a busy), driver errors,
+	  gate refusals, RX-busy holds, the 4 s recovery, the starvation
+	  relax, and the backoff picked. Printed like the packet lines, on
+	  the mesh thread, so packet lines stay whole; line-parsing tools
+	  such as mctomqtt ignore them. Adds "+lbtlog" to the version.
+	  Build with lbt_logging.conf after packet_logging.conf. Format:
+	  docs/CLI_commands.md (get lbt.stats) and LLD 03.
 
 endmenu
 
@@ -1018,10 +1047,11 @@ config ZEPHCORE_GPS_FIRST_FIX_TIMEOUT_SEC
 	  when the duty interval is above the `gps standby` limit, on every
 	  board. Longer than the normal fix timeout because a cold start may
 	  need to download almanac data. If no fix is acquired in this
-	  window the node drops into the normal duty cycle anyway, so the
-	  GPS can never stay powered indefinitely with no sky view.
-	  Default 300s (5 minutes). Companion mode only; repeaters use a
-	  fixed 5-minute time-sync window.
+	  window the node drops into the normal duty cycle anyway.
+	  Default 300s (5 minutes). The build default of `gps firstfix`
+	  (prefs gps.ffix), which overrides it at runtime (0 = until a fix,
+	  up to 1 day). Repeaters use it for their first window after
+	  enable, then a fixed 5-minute time-sync window.
 
 config ZEPHCORE_REPEATER_GPS_INTERVAL_SEC
 	int "Repeater GPS duty interval in seconds (boot default)"
@@ -1051,7 +1081,7 @@ config ZEPHCORE_GPS_NMEA_DUMP
 config ZEPHCORE_GPS_NAV_MODE
 	int "GNSS navigation dynamic model (CASIC $PCAS11)"
 	range -1 7
-	default 1 if ZEPHCORE_ROLE_REPEATER || ZEPHCORE_ROLE_ROOM_SERVER
+	default 1 if ZEPHCORE_ROLE_REPEATER || ZEPHCORE_ROLE_ROOM_SERVER || ZEPHCORE_ROLE_FORWARDER
 	default 3
 	help
 	  Dynamic model sent to CASIC-family GNSS modules (Quectel L76K/L76KB,
@@ -1077,7 +1107,7 @@ config ZEPHCORE_GPS_SAT_DIAG
 	# this on for every GNSS-less repeater target.
 	depends on GNSS
 	select GNSS_SATELLITES
-	default y if ZEPHCORE_ROLE_REPEATER
+	default y if ZEPHCORE_ROLE_REPEATER || ZEPHCORE_ROLE_FORWARDER
 	help
 	  Tally tracked satellites per constellation from GSV sentences and
 	  report them in "get gps" as sys=G<n>/R<n>/E<n>/B<n>/?<n>
@@ -1131,6 +1161,62 @@ config ZEPHCORE_GPS_REAPPLY
 
 	  Turn it off in a board.conf only with a reason, e.g. a CASIC board
 	  proven to lose fixes to the navigation restart PCAS04 triggers.
+
+config ZEPHCORE_GPS_GUARD
+	bool "GPS anti-spoofing guard (upstream GPS_GUARD)"
+	depends on GNSS
+	help
+	  Check every GPS fix and GPS time before they are used. A fix is
+	  rejected for fewer than 4 satellites, HDOP above 4.0, a position
+	  outside the region box (ZEPHCORE_GPS_GUARD_REGION) or the fence
+	  around the configured lat/lon (repeater and room server), or a jump
+	  faster than 250 km/h from the last trusted fix; five consecutive
+	  fixes within 100 m make it trusted. Untrusted fixes set neither the
+	  position nor the clock. GPS time is taken only with a current
+	  trusted fix, not before the build date, at most 10 minutes off a
+	  plausible clock, and after the first sync only by clock drift; a
+	  steady disagreement raises an alert that `gps guard accept` clears.
+
+	  CLI: gps guard [on|off|accept], gps fence [<m>], gps ref. Saved as
+	  gps.guard and gps.fence in prefs.json, as upstream.
+
+config ZEPHCORE_GPS_GUARD_FENCE_M
+	int "GPS guard: default fence radius in metres (0 = off)"
+	depends on ZEPHCORE_GPS_GUARD
+	default 1000
+	range 0 20000000
+	help
+	  Fixes further than this from the configured lat/lon are rejected.
+	  Only when a reference is set (lat/lon not 0,0, servers only).
+	  `gps fence <m>` overrides it and is saved.
+
+config ZEPHCORE_GPS_GUARD_REGION
+	bool "GPS guard: reject fixes outside a lat/lon box"
+	depends on ZEPHCORE_GPS_GUARD
+
+if ZEPHCORE_GPS_GUARD_REGION
+
+config ZEPHCORE_GPS_GUARD_LAT_MIN_E6
+	int "Region: southern edge, micro-degrees"
+	range -90000000 90000000
+	default -90000000
+
+config ZEPHCORE_GPS_GUARD_LAT_MAX_E6
+	int "Region: northern edge, micro-degrees"
+	range -90000000 90000000
+	default 90000000
+
+config ZEPHCORE_GPS_GUARD_LON_MIN_E6
+	int "Region: western edge, micro-degrees"
+	range -180000000 180000000
+	default -180000000
+
+config ZEPHCORE_GPS_GUARD_LON_MAX_E6
+	int "Region: eastern edge, micro-degrees"
+	range -180000000 180000000
+	default 180000000
+
+endif # ZEPHCORE_GPS_GUARD_REGION
 
 endmenu
 
@@ -1271,26 +1357,14 @@ config ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS
 
 	  This is only the boot DEFAULT: the value is copied into prefs and is
 	  tunable at runtime over the USB CLI ("set autoshutdown <mv>" /
-	  "get autoshutdown", 0 = off or 2900-4200 mV, lower with a battery
-	  wake), persisted to flash.
+	  "get autoshutdown", 0 = off or 2900-4200 mV, the top capped 300 mV
+	  under battery-wake-mv with a battery wake), persisted to flash.
 
 	  Defaults ON (3300) for nRF52 only: that is where isExternalPowered()
 	  reads VBUS, so the "plugged in" gate actually works. ESP32 / MG24 /
 	  nRF54L stay at 0 (off) — isExternalPowered() is a stub there, so a
 	  USB/mains-powered node could otherwise self-shutdown on a low ADC
 	  reading. Set explicitly per board to enable once VBUS detect exists.
-
-config ZEPHCORE_BATTERY_WAKE
-	bool
-	default y if DT_HAS_NORDIC_NRF_LPCOMP_ENABLED && ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS > 0
-	select COMPARATOR
-	select PM_DEVICE
-	help
-	  The board's LPCOMP (a `nordic,nrf-lpcomp` node on the battery divider)
-	  wakes the node from a low-battery power-off once the battery recovers
-	  above `battery-wake-mv` in `zephyr,user`, the lowest voltage measured
-	  to wake that board. Every role then runs auto-shutdown, with its
-	  threshold capped 300 mV below that voltage.
 
 config ZEPHCORE_UI_CONFIRM_WINDOW_MS
 	int "Double-press confirmation window (ms)"
@@ -1371,8 +1445,8 @@ config ZEPHCORE_EASTER_EGG_DOOM
 
 config ZEPHCORE_UI_JOYSTICK
 	bool
-	# Gated on the devicetree node, as ZEPHCORE_UI_BUZZER is: a board with a
-	# 5-way joystick declares `joystick_up`, and nothing else is needed.
+	# ZTC: Gated on the devicetree node, as ZEPHCORE_UI_BUZZER is: a board with
+	# a 5-way joystick declares `joystick_up`, and nothing else is needed.
 	default y if $(dt_nodelabel_enabled,joystick_up)
 	help
 	  Set by board-level Kconfig when the hardware has a 5-way joystick or
@@ -1422,63 +1496,7 @@ config ZEPHCORE_UI_DESIGN_JOYSTICK
 
 endmenu
 
-endmenu
-
-menu "Zephtacore (Meshtastic bridge)"
-
-config ZEPHTACORE_MESHTASTIC
-	bool "Hear and speak Meshtastic on the same radio"
-	depends on ZEPHCORE_ROLE_COMPANION || ZEPHCORE_ROLE_REPEATER
-	depends on !ZEPHCORE_RADIO_SX127X
-	default n
-	help
-	  Receives MeshCore and Meshtastic with one radio (SX126x, LR1110 or
-	  LR2021, hybrid sync word) and picks the sync word per transmitted
-	  frame. Channels named "#mt-<name>" in the companion app, added with
-	  "mt.channel.add", carry a Meshtastic channel (name and key):
-	  text sent on one goes out as a Meshtastic frame, and text, node
-	  names and positions heard on it reach the app as channel messages
-	  and contacts.
-
-	  The repeater repeats Meshtastic floods by default; the companion
-	  does not until "mt.relay" is set. Settings are under "mt." in
-	  the CLI.
-
-	  Needs a radio family that can write the sync word (SX126x, LR1110,
-	  LR2021): it is not offered with the SX127x driver.
-
-config ZEPHTACORE_DEFAULT_CHANNELS
-	string "Meshtastic channels a companion adds by default"
-	depends on ZEPHTACORE_MESHTASTIC
-	default "SFNarrow:1,Test:2,Bots:2"
-	help
-	  Comma separated "name:psk_index": Meshtastic's default key has
-	  index 1 and index n adds n-1 to its last byte. The first boot on
-	  a firmware with a new defaults revision (CompanionMesh::
-	  MT_DEFAULTS_REV) adds the ones the node does not have yet; later
-	  boots leave the list as the user has it. "Bots" is where the ping
-	  bot answers.
-
-config ZEPHTACORE_FOREIGN_TAIL_SLOTS
-	int "Meshtastic frames longer than 184 bytes that can wait to be repeated"
-	depends on ZEPHTACORE_MESHTASTIC
-	range 0 16
-	default 4
-	help
-	  A Packet holds 184 bytes and a Meshtastic frame can be 255. The
-	  bytes past the 184th wait in a slot of 71 bytes while their frame
-	  is queued, so each slot costs 71 bytes of RAM. With 0 a frame
-	  longer than 184 bytes is not repeated ("long" in mt.stats); with
-	  all slots in use it is counted as "shed".
-
-config ZEPHTACORE_MT_HOP_LIMIT
-	int "hop_limit of the Meshtastic frames we send (0-7)"
-	depends on ZEPHTACORE_MESHTASTIC
-	range 0 7
-	default 3
-	help
-	  Meshtastic's own default. Match the network you join:
-	  boards/common/zephtacore.conf sets 7, what the Spanish SFNarrow
-	  community network uses.
+# ZTC: fork Kconfig additions
+rsource "Kconfig.zephtacore"
 
 endmenu

@@ -1,0 +1,130 @@
+# Upstream Sync Runbook (`ZephCore` → `ZephtaCore`)
+
+Sync logs: [1.18.3](sync-1.18.3.md), [1.19.0](sync-1.19.0.md).
+
+Repeatable procedure for integrating upstream `X.Y.Z-zephcore` releases into ZephtaCore while keeping the fork's delta small, auditable, and conflict-free. See [ADR 0031](../adr/ztc/0031-upstream-sync-and-fork-seams.md).
+
+## 1. Sync Procedure
+
+1. **Freeze references**: current `fork/dev` SHA, previous upstream tag, new tag (`git fetch origin --tags`).
+   Run the baseline host tests (`python3 tests/run.py run`; `--sanitize` on Linux) and web tests
+   (`node --test tests/web/*.test.*`).
+2. **Worktree and merge** (normal sync, ADR 0031 §1):
+   ```sh
+   git worktree add -b sync/X.Y.Z ../ZephCore-sync-X.Y.Z fork/dev
+   cd ../ZephCore-sync-X.Y.Z
+   git config rerere.enabled true
+   git merge X.Y.Z-zephcore          # real 2-parent merge; never -s ours
+   bash "$HOME/zephyr-seed/setup-worktree.sh"
+   ```
+   A rebuild from the tag is only for a broken merge base (ADR 0031 §2); it ends with the `commit-tree` merge there.
+3. **Resolve by layer** (never blindly accept either side). Re-justify each fork change in an upstream file against
+   the new release: if upstream now solves it, take upstream's and drop the fork copy.
+   - **Zephyr pin and radio patches:** `west.yml`, `0003-lora-sx126x-native.patch`, `0021-lora-radio-hooks.patch`,
+     `lora_radio_zc.{c,h}`, the LR drivers; sync words, TX preamble, ztc ADR 0018, `busy_when_contended`.
+   - **Mesh and Dispatcher:** new upstream LBT/filters (`cad.ceiling`, `twin.guard`, ...) against foreign frames:
+     they must not hold MeshCore for a Meshtastic window nor force Meshtastic frames out without CAD.
+   - **Prefs, CLI, roles:** `PrefsJson`, `CommonCLI` (+ `_ztc`), 510 contacts, byte-sized offline queue, `#mt-`
+     channels, rescue copy.
+   - **Room server:** diff `RoomServerMesh.cpp` previous→new release and carry the changes into the virtual room
+     (`RepeaterRoom.cpp`), which mirrors it by hand.
+   - **Kconfig renames:** grep new upstream confs for symbols the fork renamed (`ZEPHCORE_OFFLINE_QUEUE_SIZE` is now
+     `ZEPHCORE_OFFLINE_QUEUE_BYTES`); a conf that sets a removed symbol merges cleanly and fails the build.
+   - **Version:** `ZEPHCORE_FIRMWARE_VERSION` = `X.Y.Z-ztc.1` (ztc ADR 0020), `releasenotes/RELEASE_NOTES_X.Y.Z-ztc.1.md`;
+     keep upstream's `RELEASE_NOTES_X.Y.Z-zephcore.md`.
+4. **Line-level audit** (ADR 0031 §4):
+   ```sh
+   python3 zephcore/scripts/sync_audit.py --old-base <prev-tag> --old-fork fork/dev \
+       --new-base X.Y.Z-zephcore --new-fork HEAD
+   ```
+   It must report nothing outside `docs/zephtacore/sync-audit-allow.txt`. An entry goes there only with its reason
+   (upstream now does it, retired on purpose, moved); never to silence a loss.
+5. **Verification gate:**
+   - Host tests (`python3 tests/run.py run`, plus `--sanitize` on Linux), web tests, `board_manifest.py check`.
+   - `--pristine` builds (`--sysbuild` for ESP32): SX126x, LR1110, LR2021, ESP32-S3, ESP32-C6, one untouched
+     control board, compile-only `forwarder`.
+   - Bench: mixed MC/MT traffic and RX duty cycle on the 3 radio families, ESP32 boot/OTA/USB reboot, nRF52 BLE/power,
+     upgrade and rollback on a disposable copy of the node state.
+6. **Land:** merge `sync/X.Y.Z` into `fork/dev` (fast-forward; for a rebuild, the `commit-tree` merge of ADR 0031 §2).
+
+---
+
+## 2. Live Seam Inventory (`// ZTC:` / `# ZTC:`)
+
+Every upstream-owned file modified by ZephtaCore is listed here with its reason. Fewer is the direction (ADR 0031 §5); `git diff --diff-filter=M --name-only X.Y.Z-zephcore HEAD` is the ground truth.
+
+| File | Seam purpose | Sidecar / owner |
+|---|---|---|
+| `AGENTS.md` | Fork addendum pointing to ADR 0031 & this runbook | `docs/adr/ztc/0031-*`, `docs/zephtacore/UPSTREAM_SYNC.md` |
+| `docs/adr/README.md` | 1-line link to `ztc/README.md` | `docs/adr/ztc/README.md` |
+| `zephcore/CMakeLists.txt` | `include(zephtacore.cmake)` | `zephcore/zephtacore.cmake` |
+| `zephcore/zephtacore.cmake` | Compiles CLI sidecar, `MtKeyFile`, `RescueCopy`, `PowerPolicy`, `helpers/meshtastic/*`, `MtRelayPort`, `RepeaterMeshtastic`, `RepeaterRoom` | Fork sidecar CMake |
+| `zephcore/Kconfig` | `rsource "Kconfig.zephtacore"` & `ZEPHCORE_MAX_UNSYNCED_POSTS` virtual room dep | `zephcore/Kconfig.zephtacore` |
+| `tests/CMakeLists.txt` | `include(CMakeLists.ztc.cmake)` | `tests/CMakeLists.ztc.cmake` |
+| `zephcore/patches/zephyr/0003-lora-sx126x-native.patch` | Per-direction sync words & TX preamble in `sx126x.{h,c}` | `LoRaRadio.{h,cpp}` |
+| `zephcore/patches/zephyr-new/drivers/lora/native/common/lora_radio_zc.{h,c}` | `lora_radio_zc_abort_tx()` (`RADIO-1`) | Upstream PR candidate |
+| `zephcore/patches/zephyr-new/drivers/lora/native/sx126x/sx126x_zc.c` & `sx126x_ext.h` | `sx126x_abort_tx()`, `sx126x_set_sync_words()`, `sx126x_set_tx_preamble_len()` | `LoRaRadio.{h,cpp}` |
+| `zephcore/patches/zephyr-new/drivers/lora/lr11xx/lr11xx_lora.{h,c}` | Sync words, TX preamble, `lr11xx_abort_tx()`, `bool lr11xx_recalibrate()` (`RADIO-6`) | `LoRaRadio.{h,cpp}` |
+| `zephcore/patches/zephyr-new/drivers/lora/lr20xx/lr20xx_lora.{h,c}` | Sync words (incl. `rx_rearm_prep` after CAD-busy), TX preamble, `lr20xx_abort_tx()`, `bool lr20xx_recalibrate()` (`RADIO-6`) | `LoRaRadio.{h,cpp}` |
+| `zephcore/patches/zephyr-new/include/zephyr/drivers/lora/zc_lora_timing.h` | `zc_lora_rx_duty` / `zc_lora_rx_duty_window()` | `LoRaRadio.cpp`, `ztc_*_tests.cpp` |
+| `zephcore/adapters/radio/LoRaRadioOps.h` & `radio_ops_{sx126x,lr1110,lr2021}.cpp` | `SyncKind`, `bool recalibrate`, `abort_tx`, `set_sync_words`, `set_tx_preamble_len` | `LoRaRadio.{h,cpp}` |
+| `zephcore/adapters/radio/LoRaRadio.{h,cpp}` | Dual-protocol sync/preamble/duty window, `RADIO-1`, `RADIO-4` (`_tx_refusal`), `RADIO-6`, `RADIO-8` | `Dispatcher` |
+| `zephcore/include/mesh/Packet.h` | `FOREIGN_HEADER`, `isForeign()`, `tx_window` | `ForeignTail.h`, `Dispatcher` |
+| `zephcore/include/mesh/StaticPoolPacketManager.h` & `.cpp` | `rescheduleOutbound()` (`recontendForeign`) + `MESH-7` recycled slot clearing | `Dispatcher`, `ForeignTail.h` |
+| `zephcore/include/mesh/ContentionTracker.h` & `.cpp` | `computeForeignHash32()` + foreign branch in `computePacketHash32()` | `Mesh` |
+| `zephcore/include/mesh/Dispatcher.h` & `src/Dispatcher.cpp` | `sendForeign()`, `ForeignTail`, `onRecvForeign()`, `recontendForeign()`, `TxStall`, `3ec66041` wake guard, `ROLE-1`, `RADIO-4` | `TxStall.h`, `ForeignTail.h`, `Mesh` |
+| `zephcore/include/mesh/Mesh.h` & `src/Mesh.cpp` | `originFloodDelay()`, `relayForeign()`, `moveForeignWindow()`, secondary virtual identity hooks, `MESH-13` (`n < 63`) | `helpers/meshtastic/*`, `VirtualRoom.h` |
+| `zephcore/helpers/RegionMap.cpp` & `BaseChatMesh.cpp` | `MESH-4` (`MAX_REGION_ENTRIES`) & `MESH-9` (`_pendingLoopback`) bounds fixes | Upstream PR candidate |
+| `zephcore/helpers/MeshTimeSync.h` | `shiftWallStamp()` | Repeater/companion time shift |
+| `zephcore/helpers/NodePrefs.h` & `PrefsJson.cpp` | `ping`, `fw`, `mtfw`, `vroom`, `mt`, wake-capped `auto_shutdown_mv`, NaN-safe `saneRadio()` | `PrefsJson_ztc.h`, `AutoShutdownCli.h`, `MtConfig.h` |
+| `zephcore/helpers/CommonCLI.{h,cpp}` | `bool savePrefs()`, `replyIfUnsaved()`, `zcmd` help/dispatch hook, `lat`/`lon`/companion validation, `cli_parse` time check | `CommonCLI_ztc.cpp`, `ZCommand.h`, `cli_parse.*`, `cli_reply.h` |
+| `zephcore/helpers/ClientACL.{h,cpp}` & `boot_prefs.h` | Configurable ACL filename (`/room_acl`), boot buzzer gate restore | `VirtualRoom.h`, `RepeaterRoom.cpp` |
+| `zephcore/helpers/compat/ZephyrFS.{h,cpp}` | Atomic `.tmp` + `fs_sync` + `fs_rename` commit in `"w"` mode | Upstream PR candidate |
+| `zephcore/adapters/datastore/{IdentityFile.cpp,ZephyrFsFormat.*,ZephyrDataStore.*}` & `RepeaterDataStore.*` | Unreadable identity guard, `format_keep_settings()`, `MtKeyFile`, `RescueCopy`, room identity | `MtKeyFile.*`, `RescueCopy.*`, `RescuePolicy.h` |
+| `zephcore/helpers/oled_power.c` | `DT_HAS_COMPAT_STATUS_OKAY` + `I2C_DT_SPEC_GET` | Upstream PR candidate |
+| `zephcore/adapters/board/zephyr_poweroff.{c,h}` & `app/PowerPolicy.{h,cpp}` | `zephcore_power_off_low_battery()`, `ZEPHCORE_BATTERY_WAKE` LPCOMP prep, `msUntilNextCheck()`, `AutoShutdownCli` | `AutoShutdownCli.h` (ADR 0017) |
+| `zephcore/app/RepeaterMesh.{h,cpp}` & `RepeaterUplink.cpp` | Meshtastic repeater hooks, `mc.fw.*` firewall, `#pong` ping bot, virtual room secondary identity, `mc.neighbors`, `zc.stats`/`zc.tx.stalls`, rescue note, `uplink` reply cap | `MtRelayPort.{h,cpp}`, `RepeaterMeshtastic.cpp`, `RepeaterRoom.cpp`, `PingBot.h`, `McFirewall.h`, `RxStats.h`, `VirtualRoom.h` |
+| `zephcore/app/RoomServerMesh.{h,cpp}` | Read-only guest reply/ACK, `timeSyncTick()` post/sync cursor shift, `zc.stats`/`zc.tx.stalls`, rescue hooks, UTF-8 cut of stored posts (liquidraver/ZephCore#124) | `ZInfo.h`, `TxStall.h`, `MeshTimeSync.h` |
+| `zephcore/src/server_main_common.cpp` | Server `PowerPolicy` tick/wake (`ZEPHCORE_BATTERY_WAKE`) and `RescueCopy` boot sync/format preservation/command follow | `PowerPolicy.{h,cpp}`, `RescueCopy.{h,cpp}` |
+| `zephcore/helpers/LoRaConfig.h` & `zephcore/Kconfig` | Meshtastic CR=6 default, byte-budget `ZEPHCORE_OFFLINE_QUEUE_BYTES` (ADR 0030), `DT_HAS_COMPAT` `ZEPHCORE_UI_JOYSTICK` | `zephcore/Kconfig` |
+| `zephcore/app/CompanionCLI.h`, `CompanionMesh.{h,cpp}`, `VContact.cpp`, `src/main_companion.cpp` | Byte-budget `OfflineQueue`, `mc.neighbors`, `#pong`, MT channels (`CompanionMeshtastic`), `ZCommand`, notice stream, kept message when a held reply is dropped in `main_companion.cpp` and `CompanionSerial.h` (liquidraver/ZephCore#125) | `CompanionMeshtastic.cpp`, `OfflineQueue.h`, `McNeighbours.h` |
+| `zephcore/helpers/ui*/` (`display.*`, `ui_pages.*`, `ui_task.*`, `ui_mesh_actions.cpp`, `joystick_ui_hooks.cpp`, `ui_headless_stubs.c`) | Repeater/companion dashboard metrics, Meshtastic node count & packet summary | `helpers/ui/ui_dash.h` |
+| `zephcore/CMakeLists.txt`, `cmake/zephyr_patches.cmake`, `scripts/board_manifest.py`, `boards/*` | Firmware version `"1.19.0-ztc.1"` (ADR 0020), auto-enabled `wifi_companion_zephtacore` & `zephcore,companion-uart` confs, patch lock, `zephtacore` manifest variant, 510 contacts, LPCOMP battery-wake, I2C BMP388 guard | `boards/common/zephtacore*.conf`, `wifi_companion_*` |
+| `tests/CMakeLists.txt`, `tests/support/dispatcher_fixture.h` | Include `CMakeLists.ztc.cmake`; foreign-frame fixture hooks (all 7 modified upstream test suites split into `ztc_*_tests.cpp`; obsolete `test_flashsize_choice.py` dropped on Zephyr `add26c03`) | `tests/CMakeLists.ztc.cmake`, `tests/unit/ztc_*_tests.cpp`, standalone `tests/unit/*.cpp`, `tests/harness_tests/test_oled_gate.py` |
+| `build.sh`, `gen_provider_catalog.py`, `.github/workflows/{build,tests,pages}.yml` | Build failure exit, `published_variants` & SHA-256 catalog digests, `zephtacore` prerelease/Pages deploy, web & harness CI jobs alongside `forwarder` compile check | `custom_builder_web/`, `tests/web/`, `.github/workflows/pages.yml` |
+| `zephcore/app/ForwarderMesh.{h,cpp}` | `bool savePrefs()` to match the fork's `CommonCLICallbacks` | `CommonCLI.h` |
+| `README.md`, `SECURITY.md`, `LICENSE`, `.gitignore` | Fork identity, licence split (Apache-2.0 Zephyr code), ignores | `README.es.md`, `LICENSE-Apache-2.0.txt` |
+| `docs/{ARCHITECTURE,BUILDING,CLI_commands,DESIGN,PROVIDER_CATALOG}.md` | Pointers and CLI reference for behaviour the fork changes | `docs/zephtacore/` |
+
+*(Sidecars in `zephcore/app/`: `MtRelayPort.{h,cpp}`, `RepeaterMeshtastic.cpp`, `RepeaterRoom.cpp`, `CompanionMeshtastic.cpp`.)*
+
+---
+
+## 3. Upstream PR Backlog (`liquidraver/ZephCore`)
+
+Generic improvements currently carried in ZephtaCore that do not depend on Meshtastic and should be upstreamed as small, independent PRs to shrink the fork's footprint (note: ztc ADR 0018 `HEADER_ERR` rejection, `RADIO-5` LR20xx TCXO fallback and Zephyr `add26c03` `MMU_PAGE_SIZE=0x10000` are already resolved in `1.18.3-zephcore`):
+
+1. **`oled_power.c` devicetree identification (`9d433583` / `ce1d9275`):** Use `DT_HAS_COMPAT_STATUS_OKAY` + `I2C_DT_SPEC_GET` instead of hardcoded `0x3D` on `i2c0`.
+2. **Bounds & pool hygiene fixes (`429894aa`):** `RegionMap::putRegion` overflow check regardless of `id == 0` (`MESH-4`), `Mesh::routeRecvPacket` 6-bit hop cap (`n < 63`, `MESH-13`), `BaseChatMesh::importContact` pending loopback overwrite guard (`MESH-9`), and `StaticPoolPacketManager::allocNew` recycled-slot clearing (`MESH-7`).
+3. **Dispatcher TX wake & expiry deadlines (`3ec66041`, `ROLE-1`):**
+   - `notifyTxQueued()` / `armNextScheduledTx()` (`3ec66041`) so a later queued packet never overwrites a sooner TX wake already armed.
+   - `Dispatcher::msUntilNextMaintenance()` TX expiry deadline (`ROLE-1`, `3e66ddb1`) when `!_radio->isTxActive()`.
+4. **`lora_radio_zc_abort_tx()` + `LoRaRadio` deferral/refusal/RSSI fixes (`RADIO-1`, `RADIO-4`, `RADIO-6`, `RADIO-8`):**
+   - `lora_radio_zc_abort_tx()` (`RADIO-1`) to clear `LORA_RADIO_OP_TX` if `TX_DONE` is lost across all 3 native radios.
+   - `txStartRefusal()` (`RADIO-4`) so driver errors do not increment LBT starvation / relax adaptive CAD.
+   - `bool recalibrate()` (`RADIO-6`) returning whether calibration actually ran so deferred recalibrations do not advance the temperature stamp.
+   - Remove duplicate `_last_rssi`/`_last_snr` write in `LoRaRadio::rxCallbackStatic()` (`RADIO-8`: single writer in `recvRaw()`).
+   - `.busy_when_contended = true` in `lr11xx_lora.c` and `lr20xx_lora.c` (`RADIO-10`, `3e66ddb1`): a header can arrive while the IRQ work holds the lock and has not set `rx_packet_active` yet; SX126x already answers "receiving" there.
+5. **`CommonCLI` `savePrefs()` error propagation + NaN-safe `saneRadio()` + boot buzzer restore (`a40d9d61`):** `bool savePrefs()` + `replyIfUnsaved()` so failed flash writes do not report `OK`, NaN-safe `freq` range check in `PrefsJson::saneRadio()`, and restoring `buzzer_quiet` in `boot_prefs.h`.
+6. **Storage safety fixes (`ZephyrFS`, `IdentityFile`, `ZephyrDataStore`):** Atomic `.tmp` + `fs_sync` + `fs_rename` commit in `ZephyrFS::open(..., "w")`, unreadable-file guards in `IdentityFile.cpp`, and the `MAX_ADVERT_PKT_LEN` bound on the length read from flash in `ZephyrDataStore::getBlobByKey()` (`97276ae1`).
+6b. **CLI input checks still missing in 1.18.3 (`a40d9d61`):** `clock sync` refuses `0xFFFFFFFF` (the `+ 1` wraps to 0 past the build-epoch floor); `sf`/`cr` range-checked before the `uint8_t` cast (`tempradio`, `set radio`); negative `advert.interval`/`flood.advert.interval` refused; `int.thresh` 0-255; a companion answers `Error: not supported on companion` to `password`, `guest.password` and the advert intervals it does not store; the unknown-key `get` reply bounded by `replyCap()`; `set radio` error text from `ZC_RADIO_BW_RANGE_STR`.
+7. **Server & uplink polish:**
+   - `RoomServerMesh`: ACK and reply `"Error: room is read-only"` when a guest attempts to post so companion apps stop retrying (`c6e4958c` drops without ACK).
+   - `RoomServerMesh::timeSyncTick()`: shift `posts[k].post_timestamp`, `client->extra.room.sync_since`, and `push_post_timestamp` on a forward time-sync step.
+   - `RepeaterUplink`: bound `handleUplinkCommand()` replies with `cap` instead of `CLI_REPLY_SIZE`.
+8. **Build, DTS & board ergonomics:**
+   - `cmake/zephyr_patches.cmake`: `file(LOCK ...)` guard so concurrent `west build` invocations sharing one Zephyr checkout do not race on patch application.
+   - `boards/common/sensors-i2c.dtsi` (+ `lilygo_techo.dts`): do not auto-probe `bosch,bmp388` at `0x77` because its Zephyr driver soft-resets `0x7E` before reading chip ID.
+   - `CMakeLists.txt` + `thinknode_m9/board.overlay`: `zephcore,companion-uart` chosen node auto-enabling `serial_companion.conf`.
+   - `zephcore/Kconfig` + `gat562_30s` / `wio_tracker_l1_1w` Kconfigs: `ZEPHCORE_UI_JOYSTICK` default driven from `$(dt_nodelabel_enabled,joystick_up)`.
+9. **Future generic feature candidates:** Byte-sized companion offline queue (ADR 0030), 510 contacts + PSRAM secret cache, pinned RX duty-cycle window unit tests (`1093b50e`), low-battery LPCOMP auto-shutdown/wake on `gat562_30s` & `promicro_sx1262` (ADR 0017), `RescueCopy` (ADR 0021).

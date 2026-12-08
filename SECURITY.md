@@ -34,8 +34,8 @@ built from. Older releases are not patched.
 In scope: the ZephtaCore firmware in this repository, including the mesh protocol implementation, companion
 transports (BLE, USB, TCP/WiFi), the repeater CLI and OTA paths, and the storage and crypto code.
 
-In scope as well, because only this fork has them: the Meshtastic bridge — the `mt.*` commands of ADR 0014, the
-channel table of ADR 0015, the zero-hop and role handling of ADR 0016 and ADR 0019, the `mt` frame parsing and PKI
+In scope as well, because only this fork has them: the Meshtastic bridge — the `mt.*` commands of ztc ADR 0026, the
+channel table of ztc ADR 0015, the zero-hop and role handling of ztc ADR 0016 and ztc ADR 0019 (`docs/adr/ztc/`), the `mt` frame parsing and PKI
 path in `zephcore/helpers/meshtastic/`, the contact creation rules in `MtPolicy`, the repeater's Meshtastic firewall
 and its uplink, and the observer's MQTT publishing.
 

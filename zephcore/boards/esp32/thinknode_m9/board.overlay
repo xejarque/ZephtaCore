@@ -34,7 +34,7 @@
 
 	chosen {
 		zephyr,display = &mono_tft;
-		zephcore,companion-uart = &uart0;
+		zephcore,companion-uart = &uart0; /* ZTC: UART companion over USB-UART */
 	};
 
 	/*

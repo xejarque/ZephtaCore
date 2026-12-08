@@ -32,8 +32,8 @@ list(APPEND BOARD_ROOT ${CMAKE_CURRENT_SOURCE_DIR})
 # This exact string is what the device reports, what the BLE Device Information
 # Service advertises (CONFIG_BT_DIS_FW_REV_STR, generated from it below), what the
 # GitHub release is tagged/named, and what the Mesh America catalog uses as its
-# version key. The release workflow reads this line directly — keep its form (ADR 0020).
-set(ZEPHCORE_FIRMWARE_VERSION "1.18.2-ztc.3")
+# version key. The release workflow reads this line directly — keep its form (ZTC: ADR 0020).
+set(ZEPHCORE_FIRMWARE_VERSION "1.19.0-ztc.1")
 
 # ========== Helpers ==========
 # Append FILE to the overlay list once, keeping its FIRST position. Position is
@@ -109,6 +109,8 @@ elseif("kiss_modem" IN_LIST _user_conf_names OR CONFIG_ZEPHCORE_ROLE_KISS_MODEM)
     set(ZEPHCORE_BUILD_ROLE kiss_modem)
 elseif("room_server" IN_LIST _user_conf_names OR CONFIG_ZEPHCORE_ROLE_ROOM_SERVER)
     set(ZEPHCORE_BUILD_ROLE room_server)
+elseif("forwarder" IN_LIST _user_conf_names OR CONFIG_ZEPHCORE_ROLE_FORWARDER)
+    set(ZEPHCORE_BUILD_ROLE forwarder)
 elseif("repeater" IN_LIST _user_conf_names OR CONFIG_ZEPHCORE_ROLE_REPEATER)
     set(ZEPHCORE_BUILD_ROLE repeater)
 else()
@@ -236,6 +238,7 @@ if(ZEPHCORE_PLATFORM STREQUAL "esp32")
        AND NOT "wifi_companion" IN_LIST _user_conf_names)
         zephcore_add_conf(${_zc}/wifi_companion.conf)
         message(STATUS "  WiFi companion: auto-enabled (board declares wifi)")
+        # ZTC: trim WiFi companion heap for ZephtaCore tables
         if("zephtacore" IN_LIST _user_conf_names)
             zephcore_add_conf(${_zc}/wifi_companion_zephtacore.conf)
             message(STATUS "  WiFi companion heap: trimmed for the Zephtacore tables")
@@ -251,9 +254,9 @@ if(ZEPHCORE_PLATFORM STREQUAL "esp32")
     # console to uart0, which would strand a server role's CLI on GPIO43/44. Not
     # with serial_companion (COMPANION_SERIAL depends on !COMPANION_USB) and not in
     # debug builds (ESP32 has no RTT; the port must stay the log console).
-    # A board whose USB-C is a USB-UART bridge has no OTG node and declares the
-    # `zephcore,companion-uart` chosen node instead: serial_companion.conf gives
-    # its companion and text CLI the same wired link.
+    # ZTC: A board whose USB-C is a USB-UART bridge has no OTG node and declares
+    # the `zephcore,companion-uart` chosen node instead: serial_companion.conf
+    # gives its companion and text CLI the same wired link.
     if(ZEPHCORE_BUILD_ROLE STREQUAL "companion" AND NOT ZEPHCORE_BUILD_DEBUG
        AND NOT "serial_companion" IN_LIST _user_conf_names
        AND NOT "esp32s3_usb" IN_LIST _user_conf_names
@@ -262,6 +265,7 @@ if(ZEPHCORE_PLATFORM STREQUAL "esp32")
         if(_board_overlay_text MATCHES "esp32s3_usb_otg\\.dtsi")
             zephcore_add_conf(${_zc}/esp32s3_usb.conf)
             message(STATUS "  USB CDC companion: auto-enabled (board declares USB OTG CDC-ACM)")
+        # ZTC: wired UART companion + optional WiFi heap trim
         elseif(_board_overlay_text MATCHES "zephcore,companion-uart")
             zephcore_add_conf(${_zc}/serial_companion.conf)
             message(STATUS "  UART companion: auto-enabled (board declares zephcore,companion-uart)")
@@ -332,7 +336,7 @@ project(zephcore)
 # wrong role (e.g. the ESP32 USB companion transport in a server build, which
 # strands the serial CLI). Pass the role via boards/common/<role>.conf.
 set(_kconfig_role companion)
-foreach(_r repeater room_server observer kiss_modem)
+foreach(_r repeater room_server forwarder observer kiss_modem)
     string(TOUPPER "${_r}" _R)
     if(CONFIG_ZEPHCORE_ROLE_${_R})
         set(_kconfig_role ${_r})
@@ -360,7 +364,11 @@ add_definitions(-DFIRMWARE_BUILD_EPOCH=${ZEPHCORE_BUILD_EPOCH}u)
 # Version string: set once near the top of this file (the release workflow reads
 # that line). The per-app `#ifndef FIRMWARE_VERSION` fallbacks only apply to
 # builds that bypass this injection.
-add_definitions(-DFIRMWARE_VERSION="${ZEPHCORE_FIRMWARE_VERSION}")
+set(_zc_fw_version "${ZEPHCORE_FIRMWARE_VERSION}")
+if(CONFIG_ZEPHCORE_LBT_LOGGING)
+    string(APPEND _zc_fw_version "+lbtlog")   # diagnostic build, visible in `ver`
+endif()
+add_definitions(-DFIRMWARE_VERSION="${_zc_fw_version}")
 
 add_subdirectory(lib/monocypher)
 target_link_libraries(app PRIVATE monocypher)
@@ -441,6 +449,7 @@ target_sources(app PRIVATE adapters/clock/ZephyrRTCDiscover.c)
 
 # SPA06-003 barometer. No upstream Zephyr driver; compiles to nothing when no
 # goertek,spa06 node is present.
+target_sources_ifdef(CONFIG_ZEPHCORE_GPS_GUARD app PRIVATE helpers/gps_guard.cpp)
 target_sources_ifdef(CONFIG_SENSOR app PRIVATE adapters/sensors/spa06.c)
 
 # T1000-E onboard NTC + photocell on the SAADC. Same deal: compiles to nothing
@@ -530,16 +539,6 @@ if(CONFIG_ARCH_POSIX)
   target_sources(app PRIVATE adapters/transport/linux_native_setup.c)
 endif()
 
-# What both Meshtastic roles share; each adds its own file.
-set(ZEPHTACORE_MT_SOURCES
-  app/MtRelayPort.cpp
-  helpers/meshtastic/MtWire.cpp
-  helpers/meshtastic/MtBridge.cpp
-  helpers/meshtastic/MtTrace.cpp
-  helpers/meshtastic/MtPki.cpp
-  helpers/meshtastic/MtConfig.cpp
-)
-
 # ========== Radio Driver Selection ==========
 if(CONFIG_ZEPHCORE_RADIO_LR1110)
   message(STATUS "ZephCore Radio: LR1110 (Zephyr LoRa driver)")
@@ -569,21 +568,23 @@ endif()
 
 # ========== Role-Specific Sources ==========
 # Source order is link order and so affects the image; keep it stable.
-if(CONFIG_ZEPHCORE_ROLE_REPEATER OR CONFIG_ZEPHCORE_ROLE_ROOM_SERVER)
+if(CONFIG_ZEPHCORE_ROLE_REPEATER OR CONFIG_ZEPHCORE_ROLE_ROOM_SERVER OR CONFIG_ZEPHCORE_ROLE_FORWARDER)
   if(CONFIG_ZEPHCORE_ROLE_REPEATER)
     message(STATUS "ZephCore Role: REPEATER")
     target_sources(app PRIVATE
       src/main_repeater.cpp
       app/RepeaterMesh.cpp
     )
-    if(CONFIG_ZEPHTACORE_MESHTASTIC)
-      message(STATUS "Zephtacore: Meshtastic repeater")
-      target_sources(app PRIVATE app/RepeaterMeshtastic.cpp adapters/datastore/MtKeyFile.cpp ${ZEPHTACORE_MT_SOURCES})
-    endif()
-    if(CONFIG_ZEPHCORE_REPEATER_ROOM)
-      message(STATUS "ZephCore Repeater: virtual Room Server enabled")
-      target_sources(app PRIVATE app/RepeaterRoom.cpp)
-    endif()
+  elseif(CONFIG_ZEPHCORE_ROLE_FORWARDER)
+    # Two RepeaterMesh sides on lora0/lora1 (app/ForwarderMesh.h).
+    message(STATUS "ZephCore Role: FORWARDER")
+    target_sources(app PRIVATE
+      src/main_forwarder.cpp
+      app/RepeaterMesh.cpp
+      app/ForwarderMesh.cpp
+      helpers/ForwarderPolicy.cpp
+      helpers/ForwarderRules.cpp
+    )
   else()
     message(STATUS "ZephCore Role: ROOM SERVER")
     target_sources(app PRIVATE
@@ -599,20 +600,14 @@ if(CONFIG_ZEPHCORE_ROLE_REPEATER OR CONFIG_ZEPHCORE_ROLE_ROOM_SERVER)
     app/RepeaterDataStore.cpp
     helpers/ClientACL.cpp
     helpers/RegionMap.cpp
+    helpers/FwdFilter.cpp
+    helpers/TwinGuard.cpp
     helpers/TransportKeyStore.cpp
     helpers/compat/SHA256.cpp
     helpers/compat/ZephyrFS.cpp
     helpers/CommonCLI.cpp
-    helpers/cli_parse.cpp
+    helpers/gps_cli_text.cpp
   )
-  # Zephtacore: the rescue copy of identity, preferences and regions.
-  if(CONFIG_ZEPHTACORE_RESCUE_COPY)
-    target_sources(app PRIVATE adapters/datastore/RescueCopy.cpp)
-  endif()
-  # Low-battery auto-shutdown, where the board wakes itself again.
-  if(CONFIG_ZEPHCORE_BATTERY_WAKE)
-    target_sources(app PRIVATE app/PowerPolicy.cpp)
-  endif()
   # Headless build (e.g. native-Linux SBC): no display/buttons/buzzer, so the
   # real ui_* implementation (helpers/ui-button or helpers/ui-joystick) isn't
   # compiled, but the server mains call ui_* unconditionally — the weak no-op
@@ -649,6 +644,9 @@ if(CONFIG_ZEPHCORE_ROLE_REPEATER OR CONFIG_ZEPHCORE_ROLE_ROOM_SERVER)
     elseif(CONFIG_ZEPHCORE_REPEATER_UPLINK)
       message(WARNING "ZephCore repeater uplink requested, but MQTT is disabled in this configuration. Build will exclude uplink runtime.")
     endif()
+    target_compile_definitions(app PRIVATE ZEPHCORE_REPEATER=1)
+  elseif(CONFIG_ZEPHCORE_ROLE_FORWARDER)
+    # Repeater-shaped everywhere outside the role's own files (CLI, UI, USB).
     target_compile_definitions(app PRIVATE ZEPHCORE_REPEATER=1)
   else()
     target_compile_definitions(app PRIVATE ZEPHCORE_ROOM_SERVER=1)
@@ -690,7 +688,6 @@ else()
   target_sources(app PRIVATE
     src/main_companion.cpp
     adapters/datastore/ZephyrDataStore.cpp
-    adapters/datastore/MtKeyFile.cpp
     helpers/BaseChatMesh.cpp
     helpers/TransportKeyStore.cpp
     helpers/compat/SHA256.cpp
@@ -704,12 +701,8 @@ else()
     # must be compiled unconditionally. Builds without CONFIG_LOG/COMPANION_USB/
     # COMPANION_SERIAL (e.g. plain ESP32/S3 companions) failed to link otherwise.
     helpers/CommonCLI.cpp
-    helpers/cli_parse.cpp
+    helpers/gps_cli_text.cpp
   )
-  if(CONFIG_ZEPHTACORE_MESHTASTIC)
-    message(STATUS "Zephtacore: Meshtastic bridge")
-    target_sources(app PRIVATE app/CompanionMeshtastic.cpp ${ZEPHTACORE_MT_SOURCES})
-  endif()
   # Companion transports: main_companion.cpp registers every one the build
   # has in upstream's MultiSerialInterface — BLE NUS when there is a
   # controller, TCP (native Linux, WiFi companion), and the wired link below.
@@ -900,3 +893,6 @@ if(ADAFRUIT_NRFUTIL AND ZEPHCORE_PLATFORM STREQUAL "nrf52")
 else()
   message(STATUS "DFU zip generation: DISABLED (adafruit-nrfutil not found)")
 endif()
+
+# ZTC: fork build additions
+include(${CMAKE_CURRENT_SOURCE_DIR}/zephtacore.cmake)

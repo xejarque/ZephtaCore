@@ -20,10 +20,6 @@ struct Tables : mesh::MeshTables {
 struct TestMesh : mesh::Mesh {
     TestMesh(mesh::Radio& r, mesh::MillisecondClock& ms, mesh::RNG& rng, mesh::RTCClock& rtc,
              mesh::PacketManager& mgr, mesh::MeshTables& t) : mesh::Mesh(r, ms, rng, rtc, mgr, t) {}
-    using mesh::Mesh::extendPendingRetransmit;
-    using mesh::Mesh::getContentionDelay;
-    using mesh::Mesh::computeAdaptiveFloodDelay;
-    using mesh::Mesh::computeAdaptiveDirectDelay;
     using mesh::Mesh::originFloodDelay;
     using mesh::Mesh::_flood_is_reply;
 };
@@ -91,57 +87,15 @@ TEST(foreign_relay_ema, "UNIT-FOREIGN-003", "A foreign repeat is not tracked, so
     while (f.pool.getOutboundTotal() > 0) f.pool.free(f.pool.removeOutboundByIdx(0));
 }
 
-TEST(mesh_extend_pending, "UNIT-FOREIGN-004", "A dupe of a MeshCore flood we hold pushes a slot still ahead back by 0.2 x its airtime, within the cap; a due slot and a flood not tracked stay") {
-    Fixture f;
-    auto *p = f.pool.allocNew();
-    p->header = (PAYLOAD_TYPE_TXT_MSG << 2) | ROUTE_TYPE_FLOOD;
-    p->payload_len = 3; p->payload[0] = 1; p->payload[1] = 2; p->payload[2] = 3;
-    p->path_len = 0;
-    f.pool.queueOutbound(p, 1, f.clock.now + 400);
-    const uint32_t hash = mesh::ContentionTracker::computePacketHash32(p);
-    f.mesh.extendPendingRetransmit(hash);                          // not tracked: no headroom, nothing moves
-    CHECK(f.pool.getOutboundSchedule(0) == f.clock.now + 400);
-    f.mesh.getContentionTracker().trackRetransmit(hash, f.clock.now);
-    f.mesh.extendPendingRetransmit(hash);
-    const uint32_t first = f.pool.getOutboundSchedule(0);
-    CHECK(first > f.clock.now + 400);
-    f.clock.now = first + 5;                                       // our slot passed: left to recontend()
-    f.mesh.extendPendingRetransmit(hash);
-    CHECK(f.pool.getOutboundSchedule(0) == first);
-    f.pool.rescheduleOutbound(0, f.clock.now + 400);
-    uint32_t last = f.pool.getOutboundSchedule(0);
-    for (int i = 0; i < 100; i++) { f.mesh.extendPendingRetransmit(hash); CHECK(f.pool.getOutboundSchedule(0) >= last); last = f.pool.getOutboundSchedule(0); }
-    CHECK(f.mesh.getContentionTracker().getReactiveHeadroom(hash, 100) == 0);   // the cap is spent
-    f.pool.free(f.pool.removeOutboundByIdx(0));
-}
-
-TEST(mesh_contention_window, "UNIT-FOREIGN-007", "When the channel comes free a relayed flood draws from the flood window; our own flood and a direct packet from the short one") {
-    Fixture f;
-    auto *p = f.pool.allocNew();
-    p->header = (PAYLOAD_TYPE_TXT_MSG << 2) | ROUTE_TYPE_FLOOD;
-    p->payload_len = 3;
-    p->setPathHashSizeAndCount(1, 1);                              // relayed: a hop in its path
-    CHECK(f.mesh.getContentionDelay(p) == f.mesh.computeAdaptiveFloodDelay(p));
-    p->setPathHashSizeAndCount(1, 0);                              // ours
-    CHECK(f.mesh.getContentionDelay(p) == f.mesh.computeAdaptiveDirectDelay(p));
-    p->header = (PAYLOAD_TYPE_TXT_MSG << 2) | ROUTE_TYPE_DIRECT;
-    p->setPathHashSizeAndCount(1, 1);
-    CHECK(f.mesh.getContentionDelay(p) == f.mesh.computeAdaptiveDirectDelay(p));
-    f.pool.free(p);
-}
-
-TEST(mesh_flood_reply, "UNIT-FOREIGN-008", "A flood that answers a heard frame waits in the flood window and draws from it again; any other of our floods keeps the short one") {
+TEST(mesh_flood_reply, "UNIT-FOREIGN-008", "A flood that answers a heard frame uses computeForwardDelay(); any other of our floods keeps getInitialFloodJitter()") {
     Fixture f;
     auto *p = f.pool.allocNew();
     p->header = (PAYLOAD_TYPE_GRP_TXT << 2) | ROUTE_TYPE_FLOOD;
     p->payload_len = 3;
     p->setPathHashSizeAndCount(1, 0);
-    CHECK(f.mesh.originFloodDelay(p) == 0 && p->tx_window == 0);
-    CHECK(f.mesh.getContentionDelay(p) == f.mesh.computeAdaptiveDirectDelay(p));
+    CHECK(f.mesh.originFloodDelay(p) == 0);
     f.mesh._flood_is_reply = true;
-    CHECK(f.mesh.originFloodDelay(p) == f.mesh.computeAdaptiveFloodDelay(p));
-    CHECK(p->tx_window == mesh::Packet::TX_WINDOW_FLOOD);
-    CHECK(f.mesh.getContentionDelay(p) == f.mesh.computeAdaptiveFloodDelay(p));
+    CHECK(f.mesh.originFloodDelay(p) >= 1);
     f.pool.free(p);
 }
 

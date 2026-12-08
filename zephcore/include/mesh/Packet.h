@@ -53,7 +53,16 @@ public:
   uint8_t path[MAX_PATH_SIZE];
   uint8_t payload[MAX_PACKET_PAYLOAD];
   int8_t _snr;
-  uint8_t tx_window;  // ZEPHCORE: the contention window it draws from; set when queued, 0 otherwise
+  uint8_t tx_window;  // ZTC: foreign TX window (mt::TxWindow)
+  // ZEPHCORE: uptime ms of this packet's first LBT refusal or final-gate
+  // deferral, 0 = none yet; cleared when first queued (cad.ceiling).
+  uint32_t _zc_lbt_since;
+#ifdef CONFIG_ZEPHCORE_LBT_LOGGING
+  // ZEPHCORE: LBT logging only. Uptime ms when the Dispatcher first queued this
+  // packet for TX, and the delay it was queued with (re-queues keep both).
+  uint32_t _zc_queued_ms;
+  uint32_t _zc_queue_delay_ms;
+#endif
 
   /**
    * \brief calculate the hash of payload + type
@@ -76,13 +85,11 @@ public:
    */
   uint8_t getPayloadType() const { return (header >> PH_TYPE_SHIFT) & PH_TYPE_MASK; }
 
-  // ZEPHCORE: a frame that is not a MeshCore packet (a Meshtastic frame): the payload
+  // ZTC: a frame that is not a MeshCore packet (a Meshtastic frame): the payload
   // is the whole on-air frame. Payload version 3 never arrives from the radio
   // (Dispatcher::tryParsePacket rejects it), so this cannot be set by a received packet.
   static constexpr uint8_t FOREIGN_HEADER = 0xFD;  // ver 3, type RAW_CUSTOM, route FLOOD
   bool isForeign() const { return header == FOREIGN_HEADER; }
-  // ZEPHCORE: tx_window of a flood of our own that answers a heard frame: it draws from the flood window.
-  static constexpr uint8_t TX_WINDOW_FLOOD = 1;
 
   /**
    * \returns  one of PAYLOAD_VER_ values

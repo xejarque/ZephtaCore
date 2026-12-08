@@ -13,7 +13,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <stdbool.h>
-#include <helpers/ui/ui_dash.h>
+#include <helpers/ui/ui_dash.h>  /* ZTC */
 
 #ifdef __cplusplus
 extern "C" {
@@ -36,7 +36,7 @@ enum ui_page {
 	UI_PAGE_DFU,            /* BLE DFU bootloader entry */
 	UI_PAGE_SHUTDOWN,       /* Hibernate / power off */
 	UI_PAGE_STATUS,         /* Repeater status (uptime, time, packets) */
-	UI_PAGE_DASHBOARD,      /* MeshCore and Meshtastic side by side (200x200 panels) */
+	UI_PAGE_DASHBOARD,      /* ZTC: MeshCore and Meshtastic side by side (200x200 panels) */
 	UI_PAGE_COUNT
 };
 
@@ -111,7 +111,7 @@ struct ui_state {
 
 	/* Sensors page */
 
-	/* Dashboard page: only a build with Meshtastic and a screen role has it */
+	/* ZTC: Dashboard page: only a build with Meshtastic and a screen role has it */
 #if defined(CONFIG_ZEPHTACORE_MESHTASTIC) && !defined(ZEPHCORE_REPEATER)
 	struct ui_dash dash;
 #endif
@@ -180,10 +180,10 @@ void ui_pages_set(enum ui_page page);
  */
 enum ui_page ui_pages_current(void);
 
-/** The page the node opens on: the first of its role. */
+/** ZTC: The page the node opens on: the first of its role. */
 enum ui_page ui_pages_home(void);
 
-/** True when this build has the dashboard page. */
+/** ZTC: True when this build has the dashboard page. */
 bool ui_pages_has_dashboard(void);
 
 /**

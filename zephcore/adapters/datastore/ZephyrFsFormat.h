@@ -28,16 +28,8 @@ extern "C" {
  * @return true if /lfs is mounted afterwards.
  */
 bool zephcore_fs_format_all(bool *out_ext_mounted);
-
-/**
- * @brief zephcore_fs_format_all() leaving the settings NVS as it is.
- */
+/* ZTC: RescueCopy format helpers (ADR 0021) */
 bool zephcore_fs_format_keep_settings(bool *out_ext_mounted);
-
-/**
- * @brief Erase the settings NVS alone (storage_partition); a no-op where the
- * board has none.
- */
 void zephcore_fs_erase_settings(void);
 
 /**

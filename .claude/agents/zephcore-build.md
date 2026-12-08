@@ -15,7 +15,7 @@ Firmware build (defaults, used when the caller gives no others: west workspace `
 - Never run `west init` on the worktree.
 - Put commands that mix `cd` and long paths in a script and run it with `bash script.sh`.
 
-Host tests: from the worktree root, `python3 tests/run.py run --profile quick`.
+Host tests: from the worktree root, `python3 tests/run.py run` (or `--case UNIT-...` for one case).
 
 Rules:
 - Never flash, erase or write to a device, and never run git commit/push.

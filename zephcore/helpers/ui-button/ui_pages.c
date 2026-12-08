@@ -18,7 +18,7 @@
 #include "ui_task.h"
 #include "ui_mesh_actions.h"
 #include "display.h"
-#include "ui_dash_fmt.h"
+#include "ui_dash_fmt.h"  /* ZTC */
 #include <helpers/buzzer_gate.h>
 #include <helpers/tz_offset.h>
 
@@ -167,8 +167,8 @@ static const enum ui_page active_pages[] = {
 	UI_PAGE_SHUTDOWN,
 };
 #else
-/* The dashboard shows MeshCore and Meshtastic side by side: it needs Meshtastic in the
- * build and a panel of at least 192x192. */
+/* ZTC: The dashboard shows MeshCore and Meshtastic side by side: it needs
+ * Meshtastic in the build and a panel of at least 192x192. */
 #define UI_DASH_PANEL (IS_ENABLED(CONFIG_ZEPHTACORE_MESHTASTIC) && \
 		       !MC_DISPLAY_COLOR_PANEL && \
 		       DT_PROP_OR(MC_DISPLAY_NODE, width, 0) >= 192 && \
@@ -624,7 +624,7 @@ static const char *tiny_page_title(enum ui_page p)
 	case UI_PAGE_DFU:       return "DFU";
 	case UI_PAGE_SHUTDOWN:  return "SHUTDOWN";
 	case UI_PAGE_STATUS:    return "STATUS";
-	case UI_PAGE_DASHBOARD: return "DASHBOARD";
+	case UI_PAGE_DASHBOARD: return "DASHBOARD";  /* ZTC */
 	default:                return "";
 	}
 }
@@ -1775,9 +1775,8 @@ static void render_status(void)
 
 /* ========== Page render dispatch ========== */
 
-
 #if UI_DASH_PANEL
-/* ========== Dashboard (200x200 panels) ========== */
+/* ========== ZTC: Dashboard (200x200 panels) ========== */
 
 #define DASH_W        200
 #define DASH_COL_W    98
@@ -2013,9 +2012,9 @@ void ui_pages_render(void)
 		return;
 	}
 
+	/* ZTC: The dashboard has its own header and uses the whole panel. */
 	enum ui_page page = active_pages[current_page_idx];
 
-	/* The dashboard has its own header and uses the whole panel. */
 	if (page != UI_PAGE_DASHBOARD) {
 		render_top_bar();
 		render_page_indicator();
@@ -2110,12 +2109,12 @@ enum ui_page ui_pages_current(void)
 	return active_pages[current_page_idx];
 }
 
-enum ui_page ui_pages_home(void)
+enum ui_page ui_pages_home(void)  /* ZTC */
 {
 	return active_pages[0];
 }
 
-bool ui_pages_has_dashboard(void)
+bool ui_pages_has_dashboard(void)  /* ZTC */
 {
 	return UI_DASH_PANEL;
 }

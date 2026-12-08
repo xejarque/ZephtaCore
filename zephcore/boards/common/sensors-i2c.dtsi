@@ -100,7 +100,7 @@ lps22hb: lps22hb@5c {
 	reg = <0x5c>;
 };
 
-/* No bmp388 node here: its Zephyr driver soft-resets 0x7E before reading the
+/* ZTC: No bmp388 node here: its Zephyr driver soft-resets 0x7E before reading the
  * chip ID, so a BME280/BME680/SPA06 at the default 0x77 (the address
  * bme280_alt covers) would get an undocumented write at boot. A board that
  * really carries a BMP388 declares the node itself. */

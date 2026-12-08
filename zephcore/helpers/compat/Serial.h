@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: MIT
- * Arduino's `Serial`: the server roles' USB console, for code ported verbatim
- * from upstream MeshCore and for lines nobody asked for. Output only.
+ * Arduino's `Serial`, for code ported verbatim from upstream MeshCore: the
+ * server roles' USB console. Output only.
  */
 
 #pragma once

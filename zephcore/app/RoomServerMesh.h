@@ -20,6 +20,7 @@
 #include <helpers/RoutingPolicy.h>
 #include <helpers/TransportKeyStore.h>
 #include <helpers/RateLimiter.h>
+#include <helpers/ReplyEchoGuard.h>
 
 // ZEPHCORE: the version is injected by CMakeLists.txt; these fallbacks only
 // apply to builds that bypass it.
@@ -92,6 +93,7 @@ class RoomServerMesh : public mesh::Mesh, public CommonCLICallbacks {
   bool recv_pkt_unscoped_flood;
   TransportKey default_scope;
   RateLimiter login_fail_limiter;  // wrong-password attempts (MeshCore#2556)
+  ReplyEchoGuard _reply_echo;      // our last CLI replies, refused as commands
   uint32_t _replay_floor = 0;      // lowest last_timestamp this boot (begin())
   bool region_load_active;
   unsigned long dirty_contacts_expiry;
@@ -128,11 +130,13 @@ protected:
     // Arduino formula: duty% = 100 / (af + 1). af=0 -> 100%, af=9 -> 10%.
     return zcDutyCyclePercent(_prefs.airtime_factor);
   }
+  uint32_t getLbtCeilingMs() const override { return (uint32_t)_prefs.cad_ceiling * 1000U; }  // ZEPHCORE
 
   void logRxRaw(float snr, float rssi, const uint8_t raw[], int len) override;
   void logRx(mesh::Packet* pkt, int len, float score) override;
   void logTx(mesh::Packet* pkt, int len) override;
   void logTxFail(mesh::Packet* pkt, int len) override;
+  void logTxAttempt(const mesh::Packet* pkt, const char* outcome, uint32_t retry_ms) override;
 
   const char* getLogDateTime() override;
   uint32_t getRetransmitDelay(const mesh::Packet* packet) override;
@@ -152,7 +156,10 @@ protected:
   int formatCadStatus(char* buf, int cap) override {
     return _radio->formatCadStatus(buf, cap);
   }
-  int formatTxStallStatus(char* buf, int cap) override {
+  int formatLbtStats(char* buf, int cap) override {
+    return formatLbtStatus(buf, cap);
+  }
+  int formatTxStallStatus(char* buf, int cap) override {  // ZTC
     return formatTxStalls(buf, cap);
   }
   void applyCadPrefs() override {
@@ -198,14 +205,14 @@ public:
     return &_prefs;
   }
 
-  bool savePrefs() override;  // ZEPHCORE: through RepeaterDataStore
+  bool savePrefs() override;  // ZEPHCORE: through RepeaterDataStore (ZTC: bool)
 
   void sendFloodScoped(const TransportKey& scope, mesh::Packet* pkt, uint32_t delay_millis, uint8_t path_hash_size);
 
   // CommonCLICallbacks
   void applyTempRadioParams(float freq, float bw, uint8_t sf, uint8_t cr, int timeout_mins) override;
   bool formatFileSystem() override;
-  void formatRescueReply(char* reply, size_t cap) override { _store->formatRescueReply(reply, cap); }
+  void formatRescueReply(char* reply, size_t cap) override { if (_store) _store->formatRescueReply(reply, cap); }  // ZTC
   void sendSelfAdvertisement(int delay_millis, bool flood) override;
   void updateAdvertTimer() override;
   void updateFloodAdvertTimer() override;
@@ -218,11 +225,11 @@ public:
   void setTxPower(int8_t power_dbm) override;
   bool setRxBoostedGain(bool enable) override;
 
-  void formatNeighborsReply(char *reply, size_t cap) override;  // ZEPHCORE: defined in the .cpp
+  void formatNeighborsReply(char *reply, size_t cap) override;  // ZEPHCORE: defined in the .cpp (ZTC: cap)
   void formatStatsReply(char *reply) override;
   void formatRadioStatsReply(char *reply) override;
   void formatPacketStatsReply(char *reply) override;
-  void fillZStats(zinfo::Stats &s) override;
+  void fillZStats(zinfo::Stats &s) override;  // ZTC
   void startRegionsLoad() override;
   bool saveRegions() override;
   void onDefaultRegionChanged(const RegionEntry* r) override;
@@ -246,12 +253,7 @@ public:
   float getContentionEstimate() const override {
     return getContentionTracker().getContentionEstimate();
   }
-  float getFloodDelayFactor() const override {
-    return getContentionTracker().getFloodDelayFactor();
-  }
-  void setBackoffMultiplier(float m) override {
-    getContentionTracker().setBackoffMultiplier(m);
-  }
+  uint32_t getLbtWindowSlots() const override { return lbtWindowSlots(); }
   // Duty-cycle false-preamble re-arms (SX126x only; others return 0).
   uint32_t getDutyCycleTimeoutRestarts() const override;
   void resetDutyCycleTimeoutRestarts() override;

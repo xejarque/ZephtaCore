@@ -16,10 +16,7 @@ LOG_MODULE_REGISTER(zephcore_oled_power, CONFIG_ZEPHCORE_BOARD_LOG_LEVEL);
 
 #include "oled_power.h"
 
-/* The bus and the address come from the devicetree node of the panel itself, so
- * a board without an I2C panel compiles this out and a panel at another address
- * or on another bus still gets the command. Never a hardcoded address: writing
- * to an unidentified device is what this avoids. */
+/* ZTC: bus and address from the devicetree panel node, never hardcoded 0x3D */
 #if DT_HAS_COMPAT_STATUS_OKAY(sinowealth_sh1106)
 #define OLED_NODE DT_COMPAT_GET_ANY_STATUS_OKAY(sinowealth_sh1106)
 #elif DT_HAS_COMPAT_STATUS_OKAY(solomon_ssd1306)
