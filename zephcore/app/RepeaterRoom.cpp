@@ -14,6 +14,7 @@
 #include <adapters/sensors/ZephyrSensorManager.h>
 #include <helpers/AdvertDataHelpers.h>
 #include <helpers/TxtDataHelpers.h>
+#include <helpers/UTF8Helpers.h>
 #include <helpers/VirtualRoom.h>
 #include <mesh/Utils.h>
 #include <stdio.h>
@@ -239,8 +240,10 @@ void RepeaterMesh::roomAddPost(const mesh::Identity &author, const char *postDat
 		return;
 	}
 	_room_posts[_room_next_post_idx].author = author;
-	strncpy(_room_posts[_room_next_post_idx].text, postData, MAX_POST_TEXT_LEN);
-	_room_posts[_room_next_post_idx].text[MAX_POST_TEXT_LEN] = '\0';
+	/* ZTC: cut between characters, as the standalone room */
+	size_t text_len = mesh::validUtf8PrefixLength(postData, MAX_POST_TEXT_LEN);
+	memcpy(_room_posts[_room_next_post_idx].text, postData, text_len);
+	_room_posts[_room_next_post_idx].text[text_len] = '\0';
 	_room_posts[_room_next_post_idx].post_timestamp = getRTCClock()->getCurrentTimeUnique();
 	_room_next_post_idx = (_room_next_post_idx + 1) % MAX_UNSYNCED_POSTS;
 
@@ -461,6 +464,9 @@ void RepeaterMesh::onSecondaryAnonDataRecv(mesh::Packet *packet, const uint8_t *
 		}
 
 		client = _room_acl.putClient(sender, 0);
+		if (client == nullptr) {
+			return;  /* ACL is full of admins. */
+		}
 		if (client->last_timestamp < _replay_floor) {
 			client->last_timestamp = _replay_floor;
 		}
@@ -592,6 +598,7 @@ void RepeaterMesh::onSecondaryPeerDataRecv(mesh::Packet *packet, uint8_t type, i
 		/* ZTC: 1.18.3 LLD 07 §28 — text formatting and reply-echo guard. */
 		if (!StrHelper::isTextThenPadding(&data[5], len - 5, flags == TXT_TYPE_PLAIN)) {
 			LOG_DBG("Virtual room: text is not text plus padding");
+			_err_flags |= ERR_EVENT_DIAG1;
 			return;
 		}
 		if (_reply_echo.matches(data, 5 + strnlen((const char *)&data[5], len - 5))) {
@@ -692,7 +699,7 @@ void RepeaterMesh::onSecondaryPeerDataRecv(mesh::Packet *packet, uint8_t type, i
 		uint32_t sender_timestamp;
 		memcpy(&sender_timestamp, data, 4);
 		/* ZTC: 1.18.3 LLD 07 §28 — separate request replay mark and keep-alive padding. */
-		if (sender_timestamp < client->last_req_timestamp) {
+		if (sender_timestamp <= client->last_req_timestamp) {
 			LOG_DBG("Virtual room: possible REQ replay attack");
 			return;
 		}

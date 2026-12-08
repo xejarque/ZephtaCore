@@ -19,6 +19,7 @@
 #include <string.h>
 #include <time.h>
 #include <helpers/PacketLog.h>
+#include <helpers/UTF8Helpers.h>  // ZEPHCORE
 
 /* Helper to get radio driver for stats — uses LoRaRadio (works for SX126x and LR1110) */
 static inline mesh::LoRaRadio& getRadioDriver(mesh::Radio* radio) {
@@ -100,8 +101,10 @@ void RoomServerMesh::addSystemPost(const char *postData) {
 // ZEPHCORE: ours. Keeps the full MAX_POST_TEXT_LEN characters (upstream's StrHelper copy keeps one fewer).
 void RoomServerMesh::storePost(const mesh::Identity& author, const char* postData) {
   posts[next_post_idx].author = author;
-  strncpy(posts[next_post_idx].text, postData, MAX_POST_TEXT_LEN);
-  posts[next_post_idx].text[MAX_POST_TEXT_LEN] = '\0';
+  // ZEPHCORE: cut between characters, a receiver drops a text that is not UTF-8
+  size_t text_len = mesh::validUtf8PrefixLength(postData, MAX_POST_TEXT_LEN);
+  memcpy(posts[next_post_idx].text, postData, text_len);
+  posts[next_post_idx].text[text_len] = '\0';
   posts[next_post_idx].post_timestamp = getRTCClock()->getCurrentTimeUnique();
   next_post_idx = (next_post_idx + 1) % MAX_UNSYNCED_POSTS;
 
@@ -441,6 +444,7 @@ void RoomServerMesh::onAnonDataRecv(mesh::Packet* packet, const uint8_t* secret,
     }
 
     client = acl.putClient(sender, 0);
+    if (client == NULL) return;  // table full of admins
     if (client->last_timestamp < _replay_floor) client->last_timestamp = _replay_floor;  // a new entry too
     if (sender_timestamp <= client->last_timestamp) {
       LOG_WRN("Possible login replay attack!");
@@ -567,6 +571,7 @@ void RoomServerMesh::onPeerDataRecv(mesh::Packet* packet, uint8_t type, int send
        * attempt number and padding hint); anything else is dropped before it can move the
        * client's timestamp (LLD 07 section 28). */
       LOG_DBG("onPeerDataRecv: text is not text plus padding");
+      _err_flags |= ERR_EVENT_DIAG1;   // report in next Get Stats
     } else if (_reply_echo.matches(data, 5 + strnlen((const char*)&data[5], len - 5))) {
       /* One of our own CLI replies coming back with the hash bytes swapped. */
       LOG_DBG("onPeerDataRecv: text is our own reply");
@@ -659,7 +664,7 @@ void RoomServerMesh::onPeerDataRecv(mesh::Packet* packet, uint8_t type, int send
     memcpy(&sender_timestamp, data, 4);
     // ZEPHCORE: requests keep their own mark, so a request cannot lock out login
     // or posting (LLD 07 section 28).
-    if (sender_timestamp < client->last_req_timestamp) {
+    if (sender_timestamp <= client->last_req_timestamp) {  // ZEPHCORE: was <, a repeated request was taken twice
       LOG_DBG("onPeerDataRecv: possible replay attack");
     } else if (data[4] == REQ_TYPE_KEEP_ALIVE && len > 9 && !StrHelper::isZeroPadding(&data[9], len - 9)) {
       // ZEPHCORE: a keep-alive is 9 bytes, then zero padding; anything else is

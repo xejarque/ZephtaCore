@@ -122,7 +122,7 @@ test("secrets are asked for as secrets", async () => {
   const node = fakeNode();
   await B.collect(node.ask, noQuestion);
   const secrets = node.asked.filter((a) => a.secret).map((a) => a.command);
-  assert.deepEqual(secrets, ["get prv.key", "get password", "get guest.password", "mc.room.password"]);
+  assert.deepEqual(secrets, ["get prv.key", "get password", "get guest.password", "get ro.password", "mc.room.password"]);
 });
 
 test("an older firmware: the password is asked for and the regions are left out", async () => {
@@ -202,8 +202,52 @@ test("restore sets the values again, the identity last and then a reboot", async
     "mt.channel LongFast default", "mt.ping.trigger !ping", "mc.room.password room",
     "zc.autoshutdown 3200"
   ]) assert.ok(cmds.includes(cmd), cmd);
-  assert.deepEqual(cmds.slice(-4), ["password admin pass", `set prv.key ${PRV}`, "powersaving off", "reboot"]);
+  assert.deepEqual(cmds.slice(-5),
+    ["password admin pass", "set guest.password guest", `set prv.key ${PRV}`, "powersaving off", "reboot"]);
   assert.equal(cmds.some((c) => c.startsWith("mc.ping.trigger")), false);
+});
+
+test("read-only passwords round-trip as optional repeater settings", async () => {
+  const { backup, warnings } = await collect({ "get ro.password": "> fake-read-only" });
+  assert.deepEqual(warnings, []);
+  assert.equal(backup.settings["ro.password"], "fake-read-only");
+  const parsed = B.parseBackup(JSON.stringify(backup));
+  for (const legacy of [false, true]) {
+    const steps = B.restoreSteps(parsed, legacy, "repeater");
+    const index = steps.findIndex((s) => s.cmd === "set ro.password fake-read-only");
+    assert.ok(steps.findIndex((s) => s.cmd === "set ro.password") < steps.findIndex((s) => s.cmd === "password admin pass"));
+    assert.deepEqual(steps[index], { cmd: "set ro.password fake-read-only", wait: true, secret: true, shown: "set ro.password ••••" });
+    assert.ok(steps.findIndex((s) => s.cmd === "password admin pass") < index);
+    assert.ok(steps.findIndex((s) => s.cmd === "set guest.password guest") < index);
+    assert.ok(index < steps.findIndex((s) => s.shown === "set prv.key ••••"));
+  }
+  const isReadOnly = (s) => s.cmd.startsWith("set ro.password");
+  const sent = [];
+  assert.deepEqual(await B.restore(parsed, async (s) => {
+    sent.push(s.cmd);
+    return { refused: isReadOnly(s), reply: `Error: ${s.cmd}` };
+  }, false, "repeater"), Array(2).fill({ command: "set ro.password ••••", reply: "" }));
+  assert.equal(sent.at(-1), "reboot");
+
+  const room = fakeNode({ "get role": "> room_server", "get ro.password": "> fake-read-only" });
+  const roomBackup = (await B.collect(room.ask, noQuestion)).backup;
+  assert.equal(room.asked.some((a) => a.command === "get ro.password"), false);
+  assert.equal("ro.password" in roomBackup.settings, false);
+  assert.equal(B.restoreSteps(parsed, false, "room_server").some(isReadOnly), false);
+  assert.equal(B.restoreSteps(parsed, false, "companion").some(isReadOnly), false);
+  assert.equal(B.restoreSteps({ ...parsed, role: "room_server" }, false, "repeater").some(isReadOnly), false);
+
+  const old = await collect();
+  assert.deepEqual(old.warnings, []);
+  assert.equal("ro.password" in old.backup.settings, false);
+  assert.equal(B.restoreSteps(B.parseBackup(JSON.stringify(old.backup))).some(isReadOnly), false);
+  const off = (await collect({ "get ro.password": "> " })).backup;
+  assert.equal(off.settings["ro.password"], "");
+  const steps = B.restoreSteps(off);
+  const clear = steps.findIndex(isReadOnly);
+  assert.deepEqual(steps[clear], { cmd: "set ro.password", wait: true, secret: true, shown: "set ro.password ••••" });
+  assert.ok(clear < steps.findIndex((s) => s.cmd === "password admin pass"));
+  assert.equal(steps.filter(isReadOnly).length, 1);
 });
 
 test("restore rebuilds lists: firewall rules and fixed neighbours", async () => {
@@ -245,7 +289,8 @@ test("no secret is shown", async () => {
     assert.equal(shown.includes(secret), false, secret);
   }
   assert.deepEqual(steps.filter((s) => s.secret).map((s) => s.shown), [
-    "set guest.password ••••", "mc.room.password ••••", "password ••••", "set prv.key ••••"
+    "mc.room.password ••••", "set guest.password ••••", "password ••••", "set guest.password ••••",
+    "set prv.key ••••"
   ]);
 });
 
@@ -258,7 +303,7 @@ test("restore goes on after a refusal and reports it without secrets", async () 
     return { refused: no, reply: no ? `Error: ${s.cmd}` : "OK" };
   });
   assert.equal(sent.at(-1), "reboot");
-  assert.deepEqual(refused[1], { command: "set tx 22", reply: "Error: set tx 22" });
+  assert.deepEqual(refused.find((r) => r.command === "set tx 22"), { command: "set tx 22", reply: "Error: set tx 22" });
   assert.equal(JSON.stringify(refused).includes(PRV), false);
 });
 
@@ -308,4 +353,33 @@ test("1.18.2 and 1.18.3 gps replies are parsed and removed backoff.multiplier ba
   const parsed = B.parseBackup(legacyBackupJson);
   const cmds = B.restoreSteps(parsed).map((s) => s.cmd);
   assert.equal(cmds.some((c) => c.includes("backoff.multiplier")), false);
+});
+
+// A node that keeps the firmware's rule: the admin, guest and read-only passwords must differ.
+async function restoreOnto(backup, held) {
+  const keys = { "password ": "admin", "set guest.password ": "guest", "set ro.password": "ro" };
+  const node = { ...held };
+  await B.restore(backup, async (s) => {
+    const prefix = Object.keys(keys).find((p) => s.cmd.startsWith(p));
+    if (!prefix) return { refused: false, reply: "OK" };
+    const key = keys[prefix];
+    const value = s.cmd.slice(prefix.length).replace(/^ /, "");
+    const refused = value !== "" && Object.keys(node).some((k) => k !== key && node[k] === value);
+    if (!refused) node[key] = value;
+    return { refused, reply: refused ? "Error, must differ" : "OK" };
+  }, false, "repeater");
+  return node;
+}
+
+test("the admin password is restored whatever shared passwords the node holds", async () => {
+  const { backup } = await collect({ "get ro.password": "> reader" });
+  const swapped = { admin: "password", guest: "admin pass", ro: "guest" };
+  assert.deepEqual(await restoreOnto(backup, swapped), { admin: "admin pass", guest: "guest", ro: "reader" });
+});
+
+test("a backup with equal admin and guest passwords still restores the admin one", async () => {
+  const { backup } = await collect({ "get guest.password": "> admin pass" });
+  const node = await restoreOnto(backup, { admin: "password", guest: "", ro: "" });
+  assert.equal(node.admin, "admin pass");
+  assert.equal(node.guest, "");
 });

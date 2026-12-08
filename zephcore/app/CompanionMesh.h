@@ -18,6 +18,7 @@
 #include <ZephyrDataStore.h>
 #include <NodePrefs.h>
 #include <helpers/OffgridPolicy.h>
+#include <helpers/RouteHold.h>
 #include <zephyr/kernel.h>
 
 #if IS_ENABLED(CONFIG_ZEPHTACORE_MESHTASTIC)
@@ -276,6 +277,8 @@ protected:
 	bool onContactPathRecv(ContactInfo &from, uint8_t *in_path, uint8_t in_path_len,
 		uint8_t *out_path, uint8_t out_path_len, uint8_t extra_type,
 		uint8_t *extra, uint8_t extra_len) override;
+	/* A repeat of a received text: its ACK floods, our route back is released (LLD 06) */
+	bool isRepeatedText(const ContactInfo &from, uint32_t sender_timestamp) override;
 
 	/* Region-scoped flooding */
 	void sendFloodScoped(const TransportKey &scope, mesh::Packet *pkt, uint32_t delay_millis);
@@ -501,8 +504,14 @@ private:
 		uint32_t sent_time;
 		int contact_idx;
 		bool active;
+		bool direct;      /* sent over the contact's stored route */
+		bool missed;      /* its wait ran out, counted against that route */
+		uint32_t route_fp;  /* routeFingerprint() of that route */
+		uint32_t wait_ms;   /* the est_timeout given to the app */
 	};
 	AckEntry _ack_table[ACK_TABLE_SIZE];
+	RouteHold _route_hold;      /* routes that delivered (LLD 06) */
+	TextRepeats _text_repeats;  /* received texts, for a lost ACK (LLD 06) */
 
 	AdvertPath _advert_paths[ADVERT_PATH_TABLE_SIZE];
 
@@ -725,8 +734,10 @@ private:
 	/* Chunks `text` into v-contact messages on the offline queue. */
 	void vcontactQueueText(const char *text);
 
-	void addPendingAck(uint32_t expected, int contact_idx);
-	int findAndRemoveAck(uint32_t ack, uint32_t *out_sent_time = nullptr);
+	void addPendingAck(uint32_t expected, int contact_idx, const ContactInfo *direct_to = nullptr,
+			   uint32_t wait_ms = 0);
+	int findAndRemoveAck(uint32_t ack, AckEntry *out = nullptr);
+	void countMissedAcks();
 
 	uint8_t _pending_channel_idx[MAX_GROUP_CHANNELS];
 	uint8_t _pending_channel_head;

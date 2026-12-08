@@ -57,7 +57,7 @@ release notes), MeshCore re-contention (ztc ADR 0019 amendment: upstream LBT rep
 ## Verification (2026-12-04)
 
 - `python3 zephcore/scripts/sync_audit.py --old-base de9471be --old-fork fork/dev --new-base c6e4958c`: nothing
-  outside [sync-audit-allow.txt](sync-audit-allow.txt).
+  outside [the 1.18.3 audit allow file](sync-audit-1.18.3-allow.txt).
 - Host tests: 501/501 on macOS (no sanitizers).
 - Firmware builds, `--pristine`:
 

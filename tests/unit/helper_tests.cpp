@@ -3,6 +3,7 @@
 #include <ReplyEchoGuard.h>
 #include <battery_curve.h>
 #include <MeshcoreJson.h>
+#include <UTF8Helpers.h>
 #include <mesh/MeshCore.h>
 #include <algorithm>
 #include <cstring>
@@ -47,6 +48,13 @@ TEST(text_then_padding, "UNIT-STRING-003", "A received text is printable charact
     CHECK(!ok(text("get name\x01"), 2));                   // control character inside the text
     CHECK(!ok(text("get name\x1B[0m"), 2));
     CHECK(!ok(text("get name\xFF"), 2));
+    // Not UTF-8 (upstream e4f89eb9): a stray continuation byte, an overlong or
+    // out-of-range lead byte, a sequence cut short by the terminator or the block end.
+    CHECK(!ok(text("caf\x80"), 2));
+    CHECK(!ok(text("caf\xC0\xA9"), 2) && !ok(text("caf\xC1\xA9"), 2) && !ok(text("caf\xF5\x80\x80\x80"), 2));
+    CHECK(!ok(text("caf\xC3"), 2) && !ok(text("caf\xC3")));
+    CHECK(!ok(text("\xF0\x9F\x93"), 2) && !ok(text("\xE2\x82X"), 2));
+    CHECK(ok(text("\xF4\x8F\xBF\xBF \xE2\x82\xAC \xC3\xA9 \x7F"), 1));   // the last lead byte, 3- and 2-byte, DEL
     std::vector<uint8_t> tail = text("get name");          // bytes after the terminator
     tail.insert(tail.end(), {0, 0x01, 0x11, 0x22});
     CHECK(!ok(tail, 4));
@@ -227,4 +235,13 @@ TEST(mqtt_status_json, "UNIT-MQTT-001", "Status JSON carries the counters CoreSc
                               "\"recv_errors\":33,", "\"packets_recv\":44,", "\"packets_sent\":55}",
                               "\"repeat\":\"on\""})
         CHECK(json.find(field) != std::string::npos);
+}
+TEST(utf8_cut_passes_text_check, "UNIT-STRING-007", "A text cut by validUtf8PrefixLength is still accepted by isTextThenPadding") {
+    const std::string text = "ab\xC3\xA9\xF0\x9F\x98\x80";   // a, b, two-byte and four-byte characters
+    for (size_t max = 0; max <= text.size(); ++max) {
+        const size_t n = mesh::validUtf8PrefixLength(text.c_str(), max);
+        CHECK(n <= max);
+        CHECK(StrHelper::isTextThenPadding(reinterpret_cast<const uint8_t *>(text.data()), n));
+    }
+    CHECK(mesh::validUtf8PrefixLength(text.c_str(), 3) == 2);
 }
