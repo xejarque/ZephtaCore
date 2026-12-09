@@ -583,13 +583,16 @@ bool ContactsScreen::handleSubmenuKey(char key)
 			return true;
 		}
 		if (_submenu_selected == _idx_favorite) {
-			ContactInfo c = _active_contact;
-			c.flags ^= 0x01;
-			ContactInfo old = _active_contact;
-			auto *mesh = _task->getMesh();
-			if (mesh->removeContact(old)) {
-				mesh->addContact(c);
-				_active_contact = c;
+			/* ZTC: in place: a contact moved down the list can be lost by a cut save
+			 * (ztc ADR 0032), and the copy shown may lack a key learned since */
+			ContactInfo *live = _task->getMesh()->lookupContactByPubKey(
+				_active_contact.id.pub_key, PUB_KEY_SIZE);
+			if (live) {
+				live->flags ^= 0x01;
+				_active_contact = *live;
+				if (CompanionMesh *cm = static_cast<CompanionMesh *>(_task->getMesh())) {
+					cm->markContactsDirtyPublic();
+				}
 			}
 			return true;
 		}

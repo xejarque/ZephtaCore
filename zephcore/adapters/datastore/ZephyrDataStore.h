@@ -93,7 +93,10 @@ private:
 	bool _has_ext_fs;
 
 	/* Get path based on external availability */
-	const char *contactsFile() const { return _has_ext_fs ? EXT_CONTACTS_FILE : INT_CONTACTS_FILE; }
+	const char *contactsFile() const  /* ZTC: /lfs also after a failed move to /ext */
+	{
+		return _has_ext_fs && !_contacts_on_lfs ? EXT_CONTACTS_FILE : INT_CONTACTS_FILE;
+	}
 	const char *mtRevFile() const { return _has_ext_fs ? EXT_MT_REV_FILE : INT_MT_REV_FILE; }       /* ZTC */
 	const char *channelsFile() const { return _has_ext_fs ? EXT_CHANNELS_FILE : INT_CHANNELS_FILE; }
 	const char *advBlobsFile() const { return _has_ext_fs ? EXT_ADV_BLOBS_FILE : INT_ADV_BLOBS_FILE; }
@@ -112,5 +115,6 @@ private:
 	void migrateContactChunksToExternalFS();                          /* ZTC */
 	void removeContactChunks(const char *base, const char *kept_base); /* ZTC */
 	bool _contacts_unread = false;  /* ZTC: a contact file could not be read */
+	bool _contacts_on_lfs = false;  /* ZTC: the move to /ext failed this boot */
 	bool copyFile(const char *src, const char *dst);
 };

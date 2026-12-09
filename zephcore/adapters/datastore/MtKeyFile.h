@@ -120,21 +120,6 @@ public:
 		return MTKEY_STORED;
 	}
 
-	bool remove(const char *path, uint32_t node)
-	{
-		uint8_t have[32];
-		uint32_t count, kept;
-
-		if (!mtkeys_scan(path, node, have, &count)) {
-			return true;
-		}
-		_all_in_use = false;
-		_cache.clear();
-		_stored.remove(node);
-		return mtkeys_rewrite(path, [](uint32_t n, void *arg) { return n != *static_cast<uint32_t *>(arg); },
-				      &node, &kept);
-	}
-
 	/* The file is gone (format): nothing cached stands. */
 	void forget()
 	{
