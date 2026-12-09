@@ -235,12 +235,20 @@ void ZephyrDataStore::migrateContactChunksToExternalFS()
 	if (chunks > 0) {
 		LOG_INF("Migrating %u contact chunks to external storage", chunks);
 	}
-	while (chunks-- > 0) {
-		contact_chunk_path(src, INT_CONTACTS_FILE, chunks);
-		contact_chunk_path(dst, EXT_CONTACTS_FILE, chunks);
-		if (!copyFile(src, dst)) {
-			return;
+	for (uint32_t left = chunks; left-- > 0;) {
+		contact_chunk_path(src, INT_CONTACTS_FILE, left);
+		contact_chunk_path(dst, EXT_CONTACTS_FILE, left);
+		if (copyFile(src, dst)) {
+			continue;
 		}
+		/* Contacts stay on /lfs until a boot copies them all. */
+		LOG_ERR("contacts stay on internal storage, copy of %s failed", src);
+		while (++left < chunks) {
+			contact_chunk_path(dst, EXT_CONTACTS_FILE, left);
+			zephcore_fs_remove(dst);
+		}
+		_contacts_on_lfs = true;
+		return;
 	}
 }
 
@@ -291,6 +299,7 @@ bool ZephyrDataStore::formatFileSystem()
 
 	lfs_mounted = mounted;
 	ext_lfs_mounted = ext_mounted;
+	_contacts_on_lfs = false;  /* ZTC */
 
 	LOG_INF("formatFileSystem: mount() returned %d", mounted ? 1 : 0);
 	return mounted;

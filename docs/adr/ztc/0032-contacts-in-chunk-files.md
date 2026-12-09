@@ -41,8 +41,13 @@ keys, twice that while rewritten.
 - A Meshtastic contact restored from an app backup has no key until its node's next NodeInfo, which also gives it back
   its node number.
 - A key of a node that is not a contact (no name yet, table full, auto-add off) is lost at a reboot.
-- A power cut in the middle of a save that rewrites several chunks (a contact removed from the middle shifts every
-  later chunk) can leave the later chunks from before the save: a contact may load twice or come back.
+- A power cut or a failed write in the middle of a save that rewrites several chunks (a contact removed from the
+  middle shifts every later chunk) can leave the later chunks from before the save: a removed contact may come back,
+  and one that is in two chunks is loaded once, from the first. This holds because contacts only move up the list: a
+  contact moved down could be in no chunk.
+- A move of the chunks to `/ext` that fails keeps the contacts on `/lfs` for that boot and is tried again.
+- This ADR replaces ADR 0012's storage of node keys for the companion: `out_path` is exported to the app (a public
+  key), and the app's edits and path resets keep it.
 - Space on a 128 KB `/lfs` with 510 contacts: 27 of 32 blocks with metadata, channels, `adv_blobs`, `prefs.json` and a
   legacy `new_prefs` (host run of the pinned LittleFS: 4000 random saves without a failure).
 - Hardware (T1000-E and ThinkNode M1, 2026-12-09): 510 contacts stored and a change kept across a reboot; Meshtastic

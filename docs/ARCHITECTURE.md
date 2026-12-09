@@ -1409,7 +1409,7 @@ Codes `0x80`–`0x90` (`PUSH_CODE_*` in `app/CompanionMesh.h`). Most used:
 | `/lfs/_main.id` | Node identity | 64B private key + 32B public key |
 | `/lfs/prefs.json` | Companion preferences | `ConfigSerializer` text (upstream keys + `zc{}`); atomic replace |
 | `/lfs/new_prefs` | Legacy companion preferences | 272B binary; read once to migrate, then kept for older firmware |
-| `/lfs/contacts3` or `/ext/contacts3` | Contacts | 152B × N records |
+| `/lfs/contacts3.N` or `/ext/contacts3.N` | Contacts | 152B records, 26 per file (ZephtaCore, ztc ADR 0032) |
 | `/lfs/channels2` or `/ext/channels2` | Channels | 68B × N records |
 | `/lfs/adv_blobs` or `/ext/adv_blobs` | Advert cache | Fixed-size blob records |
 | `/lfs/repeater/_main.id`, `prefs.json` | Repeater/room-server/observer identity + prefs (KISS modem: identity only) | `prefs.json` as above; legacy 311B `prefs` kept after migration; atomic-replace writes |
