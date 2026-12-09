@@ -4,7 +4,7 @@ Fork-specific ADRs for ZephtaCore. Upstream ZephCore ADRs live in [../README.md]
 
 | # | Decision |
 |---|---|
-| [0012](0012-meshtastic-pki-direct-messages.md) | Meshtastic PKI direct messages, key derived from identity, node keys in `mtkeys` |
+| [0012](0012-meshtastic-pki-direct-messages.md) | Meshtastic PKI direct messages, key derived from identity, node keys in `mtkeys` (companion storage replaced by 0032) |
 | [0013](0013-meshtastic-settings-in-prefs-json.md) | Meshtastic settings in `prefs.json` `mt{}`, only in builds with the bridge |
 | [0014](0014-cli-z-namespace.md) | Original `z.` CLI namespace (superseded by ADR 0026) |
 | [0015](0015-meshtastic-channels-by-command.md) | Meshtastic channels by command, shown to the app as `#mt-<name>` hashtag channels |

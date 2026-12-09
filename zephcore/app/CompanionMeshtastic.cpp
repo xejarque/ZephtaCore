@@ -760,6 +760,7 @@ void CompanionMesh::MtSink::onDirectText(uint32_t from, uint32_t id, uint32_t re
 	if (!c) {
 		return;
 	}
+	m.mtAdoptContact(*c, from);  /* one the app restored has no node number yet */
 	char line[MAX_TEXT_LEN + 1];
 
 	if (len > sizeof(line) - 1) {

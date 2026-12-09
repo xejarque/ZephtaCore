@@ -1,7 +1,8 @@
 # ADR 0012 — Meshtastic PKI direct messages in Zephtacore
 
 Status: accepted (2026-11-09); the NodeInfo we answer and send unasked follows ADR 0022, and keys on the repeater,
-ACKs and the NAK of a frame that does not open follow ADR 0023, since 2026-11-30
+ACKs and the NAK of a frame that does not open follow ADR 0023, since 2026-11-30; where a companion keeps node keys
+follows ADR 0032, since 2026-12-09 (repeaters keep `mtkeys`)
 
 ## Context
 

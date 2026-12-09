@@ -99,15 +99,6 @@ public:
 		_next = (uint8_t)((_next + 1) % N);
 	}
 
-	void remove(uint32_t node)
-	{
-		for (uint32_t &n : _nodes) {
-			if (n == node) {
-				n = 0;
-			}
-		}
-	}
-
 	void clear() { memset(_nodes, 0, sizeof(_nodes)); }
 
 private:
