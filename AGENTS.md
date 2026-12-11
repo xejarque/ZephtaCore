@@ -111,3 +111,15 @@ Follow [ztc ADR 0031](docs/adr/ztc/0031-upstream-sync-and-fork-seams.md) and the
   `// ZEPHCORE:` fences stay. Fork ADRs in `docs/adr/ztc/` (cite "ztc ADR 00NN"), fork docs in `docs/zephtacore/`,
   build/Kconfig in `zephtacore.cmake`/`Kconfig.zephtacore`, host tests `ZTC-*` in `tests/unit/ztc_*_tests.cpp`.
 - Keep MeshCore faithful to upstream ZephCore; list generic fixes in the upstream PR backlog of UPSTREAM_SYNC.md.
+
+## Worktrees (reuse the build environment)
+
+- Run `git worktree list` first and reuse an existing worktree for the same task or branch.
+- Create one with `orca worktree create --repo path:$HOME/git/ZephCore --name <name> --setup run`. If you had to
+  use `git worktree add`, run `bash "$HOME/zephyr-seed/setup-worktree.sh"` from the new worktree root.
+- The script clones the west workspace from a shared seed (copy-on-write). Never run `west init`/`west update`
+  or copy `zephyr/` and `modules/` by hand.
+- Setup may still be running when you start: if `.west-setup/` exists, wait for `.west/` to appear.
+- Before building: `source "$HOME/zephyr-seed/env.sh"`.
+- When the task is done, delete your `build*/` directories. Remove the worktree
+  (`orca worktree rm --worktree path:<path>`) only if nothing is uncommitted or unpushed; otherwise ask.
