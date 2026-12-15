@@ -27,3 +27,5 @@ Unreleased.
 - **BBS reliability:** Password changes revoke existing logins. Posts and mail commit their IDs with the record.
   Games and moderation report storage failures. Clients can list every board.
   The BLE modem keeps commands and replies with their originating session.
+
+- **WiFi feeds:** `mc.bbs.feed.ssid`, `mc.bbs.feed.psk` and `mc.bbs.feed.rss` refuse values that are too long instead of saving them truncated. The node name in the weather B1 payload can no longer add fields.
