@@ -3,6 +3,7 @@
 
 // ZEPHCORE: platform includes and helpers.
 #include <mesh/Utils.h>
+#include <mesh/ForwardSlot.h>  // ZTC: ztc ADR 0045
 #include <Serial.h>
 #include <helpers/AdvertDataHelpers.h>
 #include <helpers/AdvertJitter.h>  // ZTC
@@ -992,8 +993,17 @@ void RepeaterMesh::logTxAttempt(const mesh::Packet* pkt, const char* outcome, ui
 
 // ZEPHCORE: ours. Flood and direct forwards: one LBT slot draw (LLD 02 §21).
 uint32_t RepeaterMesh::getRetransmitDelay(const mesh::Packet* packet) {
-  (void)packet;
-  return computeForwardDelay();
+  return computeForwardDelay(packet);  // ZTC: was computeForwardDelay() (ztc ADR 0045)
+}
+
+// ZTC: the flood slot view is the neighbour table (mesh/ForwardSlot.h).
+int RepeaterMesh::forwardSlotView(const uint8_t** keys, int max) {
+#if MAX_NEIGHBOURS
+  return mesh::forwardSlotNeighbours(_shared.neighbours, MAX_NEIGHBOURS, self_id.pub_key, keys, max);
+#else
+  (void)keys; (void)max;
+  return 0;
+#endif
 }
 uint32_t RepeaterMesh::getDirectRetransmitDelay(const mesh::Packet* packet) {
   (void)packet;

@@ -1,5 +1,6 @@
 #include <mesh/Mesh.h>
 #include <mesh/LbtBackoff.h>  // ZEPHCORE: post-busy retry delay
+#include <mesh/ForwardSlot.h>  // ZTC: neighbour-aware flood slot
 //#include <Arduino.h>
 
 // ZEPHCORE: log module backing MESH_DEBUG_PRINTLN (see MeshCore.h).
@@ -31,10 +32,24 @@ uint32_t Mesh::msUntilNextMaintenance() {
 // with every node that heard it end, so it draws the same LBT slot window as a
 // post-busy retry, counted from that end (LLD 02 §21). At least 1 ms, so the
 // queue always schedules a wake.
-uint32_t Mesh::computeForwardDelay() {
-  uint32_t d = getCADFailRetryDelay();
+uint32_t Mesh::computeForwardDelay(const Packet* packet) {
+  uint32_t d = packet && packet->isRouteFlood() ? neighbourSlotDelay(packet) : 0;  // ZTC: ztc ADR 0045
+  if (d == 0) d = getCADFailRetryDelay();
   uint32_t lag = msSinceRxEnd((uint32_t)_ms->getMillis());
   return d > lag ? d - lag : 1;
+}
+
+// ZTC: see Mesh.h and mesh/ForwardSlot.h.
+uint32_t Mesh::neighbourSlotDelay(const Packet* packet) {
+  const uint8_t* view[LBT_BACKOFF_SLOTS_MAX - 1];
+  uint32_t window = lbtWindowSlots();
+  int n = forwardSlotView(view, (int)window - 1);
+  if (n <= 0) return 0;
+  uint8_t hash[MAX_HASH_SIZE];
+  packet->calculatePacketHash(hash);
+  uint32_t slot = _radio->getLbtSlotMs();
+  if (slot == 0) slot = LBT_BACKOFF_SLOT_FALLBACK_MS;
+  return slot * (1 + forwardSlotIndex(self_id.pub_key, view, n, hash, window));
 }
 
 uint32_t Mesh::lbtWindowSlots() const {
