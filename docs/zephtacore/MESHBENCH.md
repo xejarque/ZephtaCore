@@ -68,6 +68,7 @@ names. Keep the report and results together before repeating a failure.
 | chain | Alice → Relay → Relay2 → Bob. Both relays run the candidate. Verify three distinct packet IDs and counters on both relays and Bob. |
 | mixed_chain | Alice (official) → Relay (candidate) → Relay2 (official 1.14.1) → Bob (candidate). Verify three distinct packet IDs and interoperability across mixed repeater generations. |
 | diamond | Alice → Relay / Relay2 → Bob with Relay–Relay2 linked at 95 dB (Relay, Relay2, and Bob run candidate). Both relays receive Alice, at most one TX per relay, Bob receives without loops. |
+| diamond_known | Same diamond over eight rounds in lockstep (slots are tens of ms; free-running emulators distort them). Relay and Relay2 first send a zero-hop advert and must list each other in `neighbors`. Every round both relays forward, the second never overlaps the first, and Bob receives (ztc ADR 0045). 33-50 minutes of wall time locally. |
 | route_recovery | Same diamond topology over two rounds. Round 1 delivers normally; round 2 disables `Relay` (`set repeat off`) and verifies Alice's second advert reaches Bob solely through `Relay2`. |
 | companion | Two candidate USB companions exchange channel 0 ping and pong. Each receiving console must contain the sender name and text. |
 | interop | Candidate USB companion and MeshCore 1.19.0 exchange adverts, discover contacts, then send private messages both ways. Require each recipient text and the sender’s matching ACK. |
