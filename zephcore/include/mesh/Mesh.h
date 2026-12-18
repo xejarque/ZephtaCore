@@ -50,7 +50,12 @@ protected:
   // forwards and post-busy retries draw from (ADR 0007, LLD 02 §21).
   ContentionTracker _contention;
   // Delay for any forward, flood or direct: one slot draw from the reception end.
-  uint32_t computeForwardDelay();
+  // ZTC: a flood packet takes its slot from the neighbours this node knows (ztc ADR 0045).
+  uint32_t computeForwardDelay(const Packet* packet = nullptr);
+  // ZTC: slot delay of a flood from forwardSlotView(); 0 when the view is empty.
+  uint32_t neighbourSlotDelay(const Packet* packet);
+  // ZTC: keys of up to max neighbours that forward floods heard here; none by default.
+  virtual int forwardSlotView(const uint8_t** keys, int max) { (void)keys; (void)max; return 0; }
   // Slots in the LBT window for the current contention estimate.
   uint32_t lbtWindowSlots() const;
   // Track heard floods we don't forward, so the EMA warms on non-relaying nodes.
