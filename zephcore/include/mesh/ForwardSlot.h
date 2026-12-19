@@ -25,11 +25,11 @@ static inline uint32_t forwardSlotMix(uint32_t x)
 	return x;
 }
 
-static inline uint32_t forwardSlotSeed(const uint8_t *key, const uint8_t *pkt_hash)
+static inline uint32_t forwardSlotSeed(const uint8_t *key, const uint8_t *pkt_hash, int key_len = PUB_KEY_SIZE)
 {
 	uint32_t h = 0x811c9dc5U;
 
-	for (int i = 0; i < PUB_KEY_SIZE; i++) {
+	for (int i = 0; i < key_len; i++) {
 		h = (h ^ key[i]) * 0x01000193U;
 	}
 	for (int i = 0; i < MAX_HASH_SIZE; i++) {

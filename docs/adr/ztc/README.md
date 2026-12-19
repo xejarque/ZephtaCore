@@ -36,4 +36,5 @@ Fork-specific ADRs for ZephtaCore. Upstream ZephCore ADRs live in [../README.md]
 | [0043](0043-radio-firmware-update.md) | Point-to-point firmware update over the radio for nRF52 repeaters (proposed) |
 | [0044](0044-lbt-window-floor-16-slots.md) | LBT slot window of forwards and busy-channel retries starts at 16 slots, not 10 (upstream #137) |
 | [0045](0045-neighbour-aware-forward-slot.md) | A repeater's flood forward takes a slot its known neighbours can predict, so two that know each other seldom tie (NADD) |
+| [0046](0046-hidden-pair-deferral.md) | Of two repeaters that hear the same node but not each other, one waits out the other's flood forward (HPD) |
 | [0048](0048-repeater-advert-intervals.md) | Repeater advert defaults: zero-hop every 3 h, flood every 24 h, ±10 % jitter |

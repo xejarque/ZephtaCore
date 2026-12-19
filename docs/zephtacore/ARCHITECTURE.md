@@ -20,6 +20,14 @@ key and `Packet::calculatePacketHash()`, and the nodes take, in descending rank,
 sequence. Two forwarders with the same view never share a slot; two that know each other but differ in the rest seldom do. `RepeaterMesh` gives its neighbour
 table (best SNR first); other roles, directs, busy-channel retries and our own floods keep the random draw.
 
+**Hidden-pair deferral** ([ztc ADR 0046](../adr/ztc/0046-hidden-pair-deferral.md), `helpers/HiddenPeers.h`, pure code, host
+tested). `RepeaterMesh::logRx()` feeds every received packet, duplicates included, to two RAM tables of 32 entries
+(512 B, 48 h expiry, oldest dropped first) keyed by the first byte of the path hash: who is heard directly (the last hop
+of a flood, or the owner of a repeater advert at 0 hops) and which peers not heard directly sit next to a last hop (the
+hop before it, or the owner of a repeater advert at 1 hop). `RepeaterMesh::getRetransmitDelay()` adds one airtime plus the
+LBT window plus two slots when a hidden peer of the node the flood came from ranks above this one for the packet. One
+level only, and it does not check whether that peer will forward the packet: see the ADR for what that costs.
+
 A bot's flood reply (`Mesh::_flood_is_reply`) waits `computeForwardDelay()` through `Mesh::originFloodDelay()`, like a forward,
 because several bots answer the same message at once.
 
