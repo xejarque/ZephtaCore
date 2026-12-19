@@ -25,21 +25,24 @@ def airtime(tx):
 	return int(re.search(r"(\d+) ms on air", tx.detail).group(1))
 
 
+# leaf: Bob only listens, as a companion does. repeater: Bob also repeats, and then Hub and Bob are hidden from each
+# other too, around Relay and Relay2.
 @pytest.mark.skipif("ZTC_LAB" not in os.environ, reason="requires prepared MeshBench lab")
-def test_hidden(monkeypatch, tmp_path):
+@pytest.mark.parametrize("bob", ["leaf", "repeater"])
+def test_hidden(bob, monkeypatch, tmp_path):
 	from meshbench import Board, Workbench
 
 	lab = Path(os.environ["ZTC_LAB"]).resolve()
 	candidate = Path(os.environ["ZTC_UF2"]).resolve()
 	images = {"Alice": lab / "official.uf2", "Hub": candidate, "Relay": candidate, "Relay2": candidate, "Bob": candidate}
-	binary, nodes, out = _setup_env("hidden", monkeypatch, tmp_path, images)
+	binary, nodes, out = _setup_env("hidden_" + bob, monkeypatch, tmp_path, images)
 	monkeypatch.setenv("ZTC_ZEPHYR_NODES", "Hub,Relay,Relay2,Bob")
 	monkeypatch.setenv("MESHBENCH_RENODE_LOCKSTEP", "1")
 	try:
 		with tempfile.TemporaryDirectory(dir="/tmp") as sock, (out / "engine.log").open("w") as log:
 			with Workbench.headless(binary=str(binary), socket=f"{sock}/mb.sock", stderr=log) as wb:
 				try:
-					run_hidden(wb, Board, nodes, images, out)
+					run_hidden(wb, Board, nodes, images, out, bob)
 				finally:
 					wb.events.dump(str(out / "events-all.jsonl"))
 	finally:
@@ -47,7 +50,7 @@ def test_hidden(monkeypatch, tmp_path):
 			(out / f"{path.parent.name}-{path.name}").write_bytes(path.read_bytes())
 
 
-def run_hidden(wb, Board, nodes, images, out):
+def run_hidden(wb, Board, nodes, images, out, bob):
 	wb.project.new()
 	places = {"Alice": (56.19, -3.19), "Hub": (56.19, -3.18), "Relay": (56.19, -3.17), "Relay2": (56.20, -3.17),
 		"Bob": (56.19, -3.16)}
@@ -81,18 +84,22 @@ def run_hidden(wb, Board, nodes, images, out):
 	command("Alice", "time 1788220800", "OK - clock set")
 	for name in ("Hub", "Relay", "Relay2", "Bob"):
 		command(name, radio_profile.tempradio(), "OK - temp params")
+	if bob == "leaf":
+		command("Bob", "set repeat off", "repeat is now OFF")
 	# Past the 30 s NodeInfo broadcast of the Zephyr images.
 	advance(max(3, 52 - wb.sim.state().now_ms / 1000))
 
-	# Each relay learns of the other from its flood advert, relayed by Hub.
+	# Each relay can learn of the other from its flood advert, if it decodes Hub's copy.
+	learned = {}
 	for name, other in (("Relay", "Relay2"), ("Relay2", "Relay")):
 		start = wb.sim.state().now_ms
 		command(name, "advert", "OK - Advert sent")
 		advance(10)
 		events = [e for e in wb.events.recent(200) if e.at_ms >= start]
 		sent = [e for e in events if e.kind == "tx" and e.from_ == name]
-		assert any(e.kind == "rx" and e.from_ == "Hub" and e.to == other and e.message_id in {t.message_id for t in sent}
-			for e in events)
+		learned[other] = any(e.kind == "rx" and e.from_ == "Hub" and e.to == other
+			and e.message_id in {t.message_id for t in sent} for e in events)
+	(out / "learned.json").write_text(json.dumps(learned))
 
 	rounds = []
 	for index in range(ROUNDS):
@@ -113,4 +120,5 @@ def run_hidden(wb, Board, nodes, images, out):
 	assert not any(e.kind == "rx" and {e.from_, e.to} == {"Relay", "Relay2"} for e in wb.events.recent(200))
 	lost = [r for r in rounds if not r["bob"]]
 	overlapped = [r for r in rounds if r["apart_ms"] < r["airtime_ms"]]
-	assert not lost and not overlapped, f"Bob missed {len(lost)} and the relays overlapped in {len(overlapped)} of {ROUNDS}"
+	assert not lost and not overlapped, (f"Bob missed {len(lost)} and the relays overlapped in {len(overlapped)} "
+		f"of {ROUNDS}; knew the other relay: {learned}")

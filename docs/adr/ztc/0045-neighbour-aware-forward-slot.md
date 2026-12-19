@@ -128,6 +128,6 @@ policy change and needs a maintainer decision (AGENTS.md rule 11). NADD works wi
   Host tests `ZTC-FWDSLOT-001`..`-007` (`tests/unit/ztc_forward_slot_tests.cpp`). MeshBench case `diamond_known`.
 - Hidden repeaters (two forwarders that do not hear each other, a node that hears both) are not helped: they do not
   know each other, and even if they did, a window shorter than one airtime makes their copies overlap whatever the
-  slots (study §4.5). NADD only orders forwarders that can hear each other.
+  slots (study §4.5). NADD only orders forwarders that can hear each other; ztc ADR 0046 covers hidden pairs.
 - Upstream: propose to ZephCore with #137 once measured on the air; take upstream's answer at the next sync if it
   solves the same problem (ztc ADR 0031).

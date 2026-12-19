@@ -126,6 +126,10 @@ nuevo cubre. Los nodos cliente esperan además `2 × 8` slots fijos para dejar p
   su tabla y, si coinciden, el de menor rango pasa a otro slot. Dos repetidores con los mismos vecinos en la tabla nunca
   salen en el mismo slot, y si sólo comparten el uno al otro empatan como mucho 1-2 % de las veces en lugar de 6 %.
   Con los desconocidos, el sorteo de siempre.
+- **Repetidores ocultos entre sí** (ZephtaCore, ztc ADR 0046): dos repetidores que oyen al mismo nodo pero no entre sí
+  repiten a la vez y chocan en quien oye a los dos; el CAD no lo ve. El repetidor aprende esos pares de las rutas de los
+  floods y, si el otro tiene mayor rango para ese paquete, espera además un paquete, la ventana y dos slots (unos 0,7 s en
+  SF7/62,5 kHz CR 4/6, 1,5 s en SF8/62,5 kHz CR 4/8). No cancela ni añade tráfico.
 - **Un duplicado solo se cuenta**: desde 1.18.3 no mueve el envío pendiente (se retiró `backoff_multiplier`). **No cancela.**
 
 ### Qué pasa si el turno llega con el canal ocupado
