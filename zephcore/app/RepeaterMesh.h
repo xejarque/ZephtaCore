@@ -544,6 +544,7 @@ protected:
 
   uint32_t getRetransmitDelay(const mesh::Packet* packet) override;
   uint32_t getDirectRetransmitDelay(const mesh::Packet* packet) override;
+  int forwardSlotView(const uint8_t** keys, int max) override;  // ZTC: ztc ADR 0045
 
   int getInterferenceThreshold() const override {
     return _prefs.interference_threshold;
