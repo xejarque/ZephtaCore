@@ -99,13 +99,14 @@ RAK4631 images, 2026-12-19. Not measured on the air.
 (`RepeaterMesh::onAdvertRecv()`, `onControlDataRecv()`); upstream MeshCore does the same
 (`examples/simple_repeater/MyMesh.cpp`, `companion-v1.17.1-2-g0679dbef`, lines 650-660 and 841). The table is RAM
 only. A repeater sends a zero-hop advert 10 s after boot (`server_main_common.cpp`, `initial_advert_work`; upstream:
-`ENABLE_ADVERT_ON_BOOT=1`) and a flood advert every 47 h (`flood_advert_interval`, `NodePrefs.h`), whose first
-transmission is also 0 hops; the periodic zero-hop advert is off (`advert_interval = 0`). So:
+`ENABLE_ADVERT_ON_BOOT=1`), then one every 3 h and a flood advert every 24 h (repeater role defaults,
+[ztc ADR 0048](0048-repeater-advert-intervals.md)). Nodes installed earlier keep their stored intervals (upstream
+and older ZephtaCore: no periodic zero-hop advert, flood every 47 h). So:
 
-- In steady state two repeaters that hear each other know each other once each has sent one flood advert.
+- In steady state two repeaters that hear each other know each other once each has sent one advert.
 - After a reboot every neighbour learns the rebooted node within seconds, but the rebooted node learns each
-  neighbour only from that neighbour's next flood advert (up to 47 h) or reboot. Until then only one of the pair
-  knows the other: 3.1 % same-slot draws at W = 16 instead of 6.25 %.
+  neighbour only from that neighbour's next advert: up to 3 h with the new defaults, up to 47 h with the old ones,
+  or its reboot. Until then only one of the pair knows the other: 3.1 % same-slot draws at W = 16 instead of 6.25 %.
 
 No other packet a repeater sends carries its full public key, so no source without new traffic gives the rebooted node its neighbours'
 keys. Keying the draw on the one-byte path hash every forward carries would learn neighbours from ordinary traffic,
