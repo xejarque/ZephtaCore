@@ -13,6 +13,21 @@ The ZephtaCore Pages site serves the installer, node configurator and guides in 
 upstream's 10: `lbtBackoffSlots(est)` is `2·est + 2` clamped to 16..64, and 16 before warmup. Forwards and every retry
 after a busy reading draw from it, so two forwarders that heard the same reception end tie 1 in 16 instead of 1 in 10.
 
+**Neighbour-aware flood slot** ([ztc ADR 0045](../adr/ztc/0045-neighbour-aware-forward-slot.md)). A flood forward with a
+packet takes `slot * (1 + mesh::forwardSlotIndex())` instead of a random draw when `Mesh::forwardSlotView()` returns
+neighbours: each node of the view (this node and up to `lbtWindowSlots() - 1` neighbours) gets a seed from its public
+key and `Packet::calculatePacketHash()`, and the nodes take, in descending rank, the first free slot of their own
+sequence. Two forwarders with the same view never share a slot; two that know each other but differ in the rest seldom do. `RepeaterMesh` gives its neighbour
+table (best SNR first); other roles, directs, busy-channel retries and our own floods keep the random draw.
+
+**Hidden-pair deferral** ([ztc ADR 0046](../adr/ztc/0046-hidden-pair-deferral.md), `helpers/HiddenPeers.h`, pure code, host
+tested). `RepeaterMesh::logRx()` feeds every received packet, duplicates included, to two RAM tables of 32 entries
+(512 B, 48 h expiry, oldest dropped first) keyed by the first byte of the path hash: who is heard directly (the last hop
+of a flood, or the owner of a repeater advert at 0 hops) and which peers not heard directly sit next to a last hop (the
+hop before it, or the owner of a repeater advert at 1 hop). `RepeaterMesh::getRetransmitDelay()` adds one airtime plus the
+LBT window plus two slots when a hidden peer of the node the flood came from ranks above this one for the packet. One
+level only, and it does not check whether that peer will forward the packet: see the ADR for what that costs.
+
 A bot's flood reply (`Mesh::_flood_is_reply`) waits `computeForwardDelay()` through `Mesh::originFloodDelay()`, like a forward,
 because several bots answer the same message at once.
 

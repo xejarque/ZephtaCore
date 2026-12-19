@@ -3,6 +3,7 @@
 
 // ZEPHCORE: platform includes and helpers.
 #include <mesh/Utils.h>
+#include <mesh/ForwardSlot.h>  // ZTC: ztc ADR 0045
 #include <Serial.h>
 #include <helpers/AdvertDataHelpers.h>
 #include <helpers/AdvertJitter.h>  // ZTC
@@ -946,6 +947,7 @@ void RepeaterMesh::logRx(mesh::Packet* pkt, int len, float score) {
 #if IS_ENABLED(CONFIG_ZEPHTACORE_MESHTASTIC)
   _mtport.noteAirtime((uint32_t)_ms->getMillis());  // ZTC
 #endif
+  _hidden_peers.noteReceived(*pkt, self_id.pub_key[0], (uint32_t)(k_uptime_get() / 1000));  // ZTC: ztc ADR 0046
   if (_logging) {
     LOG_INF("RX len=%d type=%d route=%s payload_len=%d SNR=%d RSSI=%d",
       len, pkt->getPayloadType(), pkt->isRouteDirect() ? "D" : "F",
@@ -992,8 +994,24 @@ void RepeaterMesh::logTxAttempt(const mesh::Packet* pkt, const char* outcome, ui
 
 // ZEPHCORE: ours. Flood and direct forwards: one LBT slot draw (LLD 02 §21).
 uint32_t RepeaterMesh::getRetransmitDelay(const mesh::Packet* packet) {
-  (void)packet;
-  return computeForwardDelay();
+  // ZTC: was computeForwardDelay() (ztc ADR 0045); a hidden pair's lower rank waits out the other's copy (ztc ADR 0046)
+  uint32_t d = computeForwardDelay(packet);
+  if (_hidden_peers.shouldYield(*packet, self_id.pub_key[0], (uint32_t)(k_uptime_get() / 1000))) {
+    uint32_t slot = _radio->getLbtSlotMs();
+    if (slot == 0) slot = LBT_BACKOFF_SLOT_FALLBACK_MS;
+    d += mesh::HiddenPeers::yieldDelayMs(_radio->getEstAirtimeFor(packet->getRawLength()), lbtWindowSlots(), slot);
+  }
+  return d;
+}
+
+// ZTC: the flood slot view is the neighbour table (mesh/ForwardSlot.h).
+int RepeaterMesh::forwardSlotView(const uint8_t** keys, int max) {
+#if MAX_NEIGHBOURS
+  return mesh::forwardSlotNeighbours(_shared.neighbours, MAX_NEIGHBOURS, self_id.pub_key, keys, max);
+#else
+  (void)keys; (void)max;
+  return 0;
+#endif
 }
 uint32_t RepeaterMesh::getDirectRetransmitDelay(const mesh::Packet* packet) {
   (void)packet;

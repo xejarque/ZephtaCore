@@ -1,6 +1,8 @@
 # Repetidores ocultos entre sí: estudio de alternativas
 
-Estado: estudio (2026-12-18), sin cambio de firmware. Continúa la §4.5 del
+Estado: estudio (2026-12-18). HPD (§4) está implementado en [ztc ADR 0046](../adr/ztc/0046-hidden-pair-deferral.md), que
+recoge lo que este estudio no vio: la pérdida sólo baja a 0 si X no tiene otros vecinos ocultos, y los pares pueden no llegar
+a conocerse. Continúa la §4.5 del
 [estudio de empates de slot](https://github.com/xejarque/ZephtaCore/pull/67) (`FORWARD_SLOT_TIE_STUDY.md`, rama
 `docs/forward-slot-tie-study`), que lo dejó como límite conocido. Contexto: [liquidraver/ZephCore#137](https://github.com/liquidraver/ZephCore/issues/137).
 Simulación: [hidden_repeaters_mc.py](hidden_repeaters_mc.py) (`python3 docs/zephtacore/hidden_repeaters_mc.py 20000`,

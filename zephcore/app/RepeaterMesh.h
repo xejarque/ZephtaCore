@@ -9,6 +9,7 @@
 #include <mesh/SimpleMeshTables.h>
 #include <helpers/MeshTimeSync.h>
 #include <helpers/NeighbourList.h>  // ZTC
+#include <helpers/HiddenPeers.h>  // ZTC
 #include <helpers/NodePrefs.h>
 #include "RepeaterDataStore.h"
 #if IS_ENABLED(CONFIG_ZEPHCORE_REPEATER_UPLINK)
@@ -243,6 +244,7 @@ class RepeaterMesh : public mesh::Mesh, public CommonCLICallbacks {
   RateLimiter _ping_limit_mt{ping::kAnswersPerWindow, ping::kAnswerWindowS};
   fw::Firewall _firewall;
   rxstats::Observer _rx_mc;
+  mesh::HiddenPeers _hidden_peers;  // ztc ADR 0046
 #if IS_ENABLED(CONFIG_ZEPHTACORE_MESHTASTIC)
   fw::Firewall _mt_firewall;
   mt::FwScreen _mt_screen{_mt_firewall, _prefs.mtfw};
@@ -538,6 +540,7 @@ protected:
 
   uint32_t getRetransmitDelay(const mesh::Packet* packet) override;
   uint32_t getDirectRetransmitDelay(const mesh::Packet* packet) override;
+  int forwardSlotView(const uint8_t** keys, int max) override;  // ZTC: ztc ADR 0045
 
   int getInterferenceThreshold() const override {
     return _prefs.interference_threshold;
