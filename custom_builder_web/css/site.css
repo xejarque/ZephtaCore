@@ -89,24 +89,14 @@ a:focus-visible, button:focus-visible, summary:focus-visible {
 .page-content .section-title,
 .field-guide h1 {
 	font-size: clamp(2rem, 4.5vw, 3.4rem);
-	font-weight: 750;
-	letter-spacing: -.045em;
-	line-height: 1.1;
-}
-
-.page-content .section-title::before,
-.field-guide h1::before {
-	display: block;
-	width: 1.65rem;
-	height: 2px;
-	margin-bottom: .7rem;
-	background: var(--text-accent);
-	content: "";
+	font-weight: 800;
+	letter-spacing: -.03em;
+	line-height: 1.05;
 }
 
 .board-notice {
 	margin-block: 1rem;
-	border-inline-start: 3px solid var(--brand-amber);
+	border: 1px solid var(--text-warning);
 	padding: .6rem .9rem;
 	background: var(--bg-surface-elevated);
 	color: var(--text-primary);

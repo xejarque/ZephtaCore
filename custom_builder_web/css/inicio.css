@@ -1,11 +1,4 @@
 /* Portada de ZephtaCore. Usa los colores de theme.css. */
-@font-face {
-	font-family: Overpass;
-	src: url(../fonts/overpass.woff2) format("woff2");
-	font-weight: 100 900;
-	font-display: swap;
-}
-
 .portada {
 	--mc: #6ef2e0;
 	--mt: #ffd085;
