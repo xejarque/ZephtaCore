@@ -484,6 +484,8 @@ static void getSetting(const RepeaterPrefs &p, const char *name, char *reply, si
 		zeroHopShow(p, reply, cap);
 	} else if (strcmp(name, "nodeinfo") == 0) {
 		snprintf(reply, cap, "> %u", (unsigned)p.nodeinfo_s);
+	} else if (strcmp(name, "position.interval") == 0) {
+		snprintf(reply, cap, "> %u", (unsigned)p.position_s);
 	} else if (strcmp(name, "telemetry") == 0) {
 		snprintf(reply, cap, "> %u", (unsigned)p.telemetry_s);
 	} else if (strcmp(name, "channel") == 0) {
@@ -535,6 +537,12 @@ static void setSetting(RepeaterPrefs &p, const char *name, const char *val, char
 		if (parseUint(val, 604800, u)) {
 			u = clampInterval(u, 600, 604800);
 			changed = p.nodeinfo_s != u; p.nodeinfo_s = u;
+			snprintf(reply, cap, "OK - %u s", (unsigned)u);
+		} else { snprintf(reply, cap, "Error: seconds, 0 (never) or 600-604800"); }
+	} else if (strcmp(name, "position.interval") == 0) {
+		if (parseUint(val, 604800, u)) {
+			u = clampInterval(u, 600, 604800);
+			changed = p.position_s != u; p.position_s = u;
 			snprintf(reply, cap, "OK - %u s", (unsigned)u);
 		} else { snprintf(reply, cap, "Error: seconds, 0 (never) or 600-604800"); }
 	} else if (strcmp(name, "telemetry") == 0) {

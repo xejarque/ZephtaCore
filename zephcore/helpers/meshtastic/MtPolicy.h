@@ -55,6 +55,36 @@ private:
 	bool _on = false;
 };
 
+/* When our position goes out unasked: soon after boot or after its own period changed, then once
+ * a period. A round that could not send it (no position yet, a busy channel, a full queue)
+ * comes again after kRetryMs, as PositionModule keeps trying. now_ms may wrap. */
+class PositionTimer {
+public:
+	static constexpr uint32_t kFirstMs = 30u * 1000u;
+	static constexpr uint32_t kRetryMs = 10u * 60u * 1000u;
+
+	/* period_s 0: off. The period it already has leaves the next round where it was. */
+	void apply(uint32_t now_ms, uint32_t period_s)
+	{
+		if (period_s == _period_s) {
+			return;
+		}
+		_period_s = period_s;
+		if (period_s) {
+			_timer.arm(now_ms, kFirstMs);
+		} else {
+			_timer.stop();
+		}
+	}
+	void done(uint32_t now_ms, bool sent) { _timer.arm(now_ms, sent ? _period_s * 1000u : kRetryMs); }
+	bool due(uint32_t now_ms) const { return _timer.due(now_ms); }
+	const Timer &timer() const { return _timer; }
+
+private:
+	Timer _timer;
+	uint32_t _period_s = 0;
+};
+
 /* Least time between two answers to a position request (PositionModule::allocReply): a
  * request within it gets nothing. now_ms may wrap. */
 class PositionReplyGate {

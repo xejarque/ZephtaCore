@@ -91,6 +91,12 @@ protected:
 		def("zh", _p->mt.zerohop);
 		def("zh_nodes", (void *)_p->mt.zerohop_nodes, sizeof(_p->mt.zerohop_nodes));
 		def("ni_s", _p->mt.nodeinfo_s);
+		/* A file older than pos_s with the NodeInfo off sent no position either; pos_s, written
+		 * after ni_s, has the last word. */
+		if (_context->op() == READ && _context->keyMatch(getDepth(), "ni_s") && _p->mt.nodeinfo_s == 0) {
+			_p->mt.position_s = 0;
+		}
+		def("pos_s", _p->mt.position_s);
 		def("tel_s", _p->mt.telemetry_s);
 		def("ch", _p->mt.channel, sizeof(_p->mt.channel));
 		def("psk_len", _p->mt.psk_len);

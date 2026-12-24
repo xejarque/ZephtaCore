@@ -153,10 +153,21 @@ window.ZEPHTACORE_COMMANDS = [
     type: "setting",
     params: "<segundos>",
     default: "43200",
-    desc: "Consulta o cambia el intervalo periódico en segundos: 0 desactiva el envío periódico, de lo contrario de 600 a 604800. El primero sale 30 s tras el arranque o tras un cambio. La posición (set lat / set lon) lo acompaña mientras advert.loc no sea none.",
-    descEn: "Read or change the periodic interval in seconds: 0 disables periodic sends, otherwise 600 to 604800. The first frame goes out 30 seconds after boot or a change. Position is included unless advert.loc is none.",
+    desc: "Consulta o cambia el intervalo periódico en segundos: 0 desactiva el envío periódico, de lo contrario de 600 a 604800. El primero sale 30 s tras el arranque o tras un cambio.",
+    descEn: "Read or change the periodic interval in seconds: 0 disables periodic sends, otherwise 600 to 604800. The first frame goes out 30 seconds after boot or a change.",
     example: "mt.nodeinfo.interval 43200",
     tags: ["meshtastic", "nodeinfo", "anuncio"]
+  },
+  {
+    name: "mt.position.interval",
+    category: "meshtastic",
+    type: "setting",
+    params: "<segundos>",
+    default: "86400",
+    desc: "Consulta o cambia cada cuántos segundos sale la posición (set lat / set lon) en Meshtastic: 0 desactiva el envío periódico, de lo contrario de 600 a 604800. La primera sale 30 s tras el arranque o tras cambiar este ajuste. Con advert.loc none no sale.",
+    descEn: "Read or change how often the position (set lat / set lon) goes out on Meshtastic, in seconds: 0 disables periodic sends, otherwise 600 to 604800. The first goes out 30 seconds after boot or after this setting changes. Nothing is sent while advert.loc is none.",
+    example: "mt.position.interval 86400",
+    tags: ["meshtastic", "posicion", "anuncio"]
   },
   {
     name: "mt.telemetry",

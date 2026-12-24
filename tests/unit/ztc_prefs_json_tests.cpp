@@ -33,6 +33,7 @@ TEST(pjson_server_mt, "ZTC-PJSON-001", "The repeater's Meshtastic settings survi
     p.mt.zerohop = mt::ZEROHOP_AUTO;
     p.mt.zerohop_nodes[1] = 0xA1B2C3D4u;
     p.mt.nodeinfo_s = 3600;
+    p.mt.position_s = 7200;
     p.mt.telemetry_s = 900;
     strcpy(p.mt.channel, "Mesh");
     p.mt.psk_len = 16;
@@ -45,7 +46,7 @@ TEST(pjson_server_mt, "ZTC-PJSON-001", "The repeater's Meshtastic settings survi
     CHECK(q.mt.enable == 0 && q.mt.role == mt::ROLE_ROUTER && q.mt.hops == 5);
     CHECK(q.mt.relay == mt::RELAY_ESSENTIAL && q.mt.relay_opaque == 0);
     CHECK(q.mt.zerohop == mt::ZEROHOP_AUTO && q.mt.zerohop_nodes[0] == 0 && q.mt.zerohop_nodes[1] == 0xA1B2C3D4u);
-    CHECK(q.mt.nodeinfo_s == 3600 && q.mt.telemetry_s == 900);
+    CHECK(q.mt.nodeinfo_s == 3600 && q.mt.position_s == 7200 && q.mt.telemetry_s == 900);
     CHECK(std::string(q.mt.channel) == "Mesh" && q.mt.psk_len == 16 && q.mt.psk[15] == 0x3F);
     CHECK(q.mt.defaults_rev == 2);
 
@@ -55,6 +56,21 @@ TEST(pjson_server_mt, "ZTC-PJSON-001", "The repeater's Meshtastic settings survi
     CHECK(d.mt.enable == 1 && d.mt.role == mt::ROLE_CLIENT_BASE && d.mt.relay == mt::RELAY_ESSENTIAL);
     CHECK(d.mt.zerohop == mt::ZEROHOP_OFF && d.mt.defaults_rev == 0);
     CHECK(std::string(d.mt.channel) == "SFNarrow" && d.mt.psk_len == 1 && d.mt.psk[0] == 1);
+}
+
+TEST(pjson_mt_position, "ZTC-PJSON-030", "A file without pos_s takes the default interval, or off when its NodeInfo is off; a stored pos_s wins") {
+    const struct { const char *json; uint32_t position_s; } kFiles[] = {
+        {"{name:\"R\",mt:{en:1,ni_s:43200,tel_s:0}}", 86400},
+        {"{name:\"R\",mt:{en:1,ni_s:0,tel_s:0}}", 0},
+        {"{name:\"R\",mt:{en:1,ni_s:0,pos_s:3600,tel_s:0}}", 3600},
+        {"{name:\"R\",mt:{en:1,ni_s:43200,pos_s:0,tel_s:0}}", 0},
+    };
+    for (const auto &f : kFiles) {
+        MemStream s(f.json);
+        NodePrefs p = defaults();
+        CHECK(serverPrefsFromJson(p, s));
+        CHECK(p.mt.position_s == f.position_s);
+    }
 }
 
 TEST(pjson_ping, "ZTC-PJSON-002", "The ping bot's settings survive prefs.json in both roles; an invalid command comes back off") {
