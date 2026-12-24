@@ -414,7 +414,7 @@ ${cfg.guestPass ? `CONFIG_ZEPHCORE_GUEST_PASSWORD=${kconfigString(cfg.guestPass)
       mapMarker = L.marker(startCenter, { icon: cyberPin, draggable: true }).addTo(map);
       attachMarkerEvents(mapMarker);
       if (mapStatus) {
-        mapStatus.innerHTML = `📍 Coordenadas fijas: <strong>${initLat.toFixed(6)}, ${initLon.toFixed(6)}</strong>`;
+        mapStatus.innerHTML = `Coordenadas fijas: <strong>${initLat.toFixed(6)}, ${initLon.toFixed(6)}</strong>`;
       }
     }
 
@@ -434,7 +434,7 @@ ${cfg.guestPass ? `CONFIG_ZEPHCORE_GUEST_PASSWORD=${kconfigString(cfg.guestPass)
       if (nodeLatInput) nodeLatInput.value = pos.lat.toFixed(6);
       if (nodeLonInput) nodeLonInput.value = pos.lng.toFixed(6);
       if (mapStatus) {
-        mapStatus.innerHTML = `📍 Coordenadas fijadas: <strong>${pos.lat.toFixed(6)}, ${pos.lng.toFixed(6)}</strong>`;
+        mapStatus.innerHTML = `Coordenadas fijadas: <strong>${pos.lat.toFixed(6)}, ${pos.lng.toFixed(6)}</strong>`;
       }
       updateOutputs();
     });
@@ -458,7 +458,7 @@ ${cfg.guestPass ? `CONFIG_ZEPHCORE_GUEST_PASSWORD=${kconfigString(cfg.guestPass)
     }
 
     if (mapStatus) {
-      mapStatus.innerHTML = `📍 Coordenadas seleccionadas: <strong>${lat.toFixed(6)}, ${lon.toFixed(6)}</strong>`;
+      mapStatus.innerHTML = `Coordenadas seleccionadas: <strong>${lat.toFixed(6)}, ${lon.toFixed(6)}</strong>`;
     }
     updateOutputs();
   }
@@ -478,7 +478,7 @@ ${cfg.guestPass ? `CONFIG_ZEPHCORE_GUEST_PASSWORD=${kconfigString(cfg.guestPass)
 
   // Fallback Geolocation via IP
   async function fetchIpLocation() {
-    if (mapStatus) mapStatus.textContent = "🌐 Consultando ubicación aproximada a ipwho.is (se le envía tu IP)...";
+    if (mapStatus) mapStatus.textContent = "Consultando ubicación aproximada a ipwho.is (se le envía tu IP)...";
     try {
       const res = await fetch("https://ipwho.is/");
       const data = await res.json();
@@ -489,14 +489,14 @@ ${cfg.guestPass ? `CONFIG_ZEPHCORE_GUEST_PASSWORD=${kconfigString(cfg.guestPass)
         if (map) map.setView([lat, lon], 13);
         const cityStr = [data.city, data.region].filter(Boolean).join(", ");
         if (mapStatus) {
-          mapStatus.innerHTML = `📍 Ubicación por red (${escapeHtml(cityStr || "Aproximada")}): <strong>${lat.toFixed(6)}, ${lon.toFixed(6)}</strong> <span style="color: var(--text-accent);">(Ajustable en el mapa)</span>`;
+          mapStatus.innerHTML = `Ubicación por red (${escapeHtml(cityStr || "Aproximada")}): <strong>${lat.toFixed(6)}, ${lon.toFixed(6)}</strong> <span style="color: var(--text-accent);">(Ajustable en el mapa)</span>`;
         }
       } else {
         throw new Error(data.message || "Sin respuesta");
       }
     } catch (err) {
       if (mapStatus) {
-        mapStatus.innerHTML = `⚠️ No se pudo obtener la ubicación automática (${escapeHtml(err.message)}). Haz clic directamente en el mapa para marcar tu posición.`;
+        mapStatus.innerHTML = `No se pudo obtener la ubicación automática (${escapeHtml(err.message)}). Haz clic directamente en el mapa para marcar tu posición.`;
       }
     }
   }
@@ -504,7 +504,7 @@ ${cfg.guestPass ? `CONFIG_ZEPHCORE_GUEST_PASSWORD=${kconfigString(cfg.guestPass)
   // Geolocation Button
   if (btnGeolocate) {
     btnGeolocate.addEventListener("click", () => {
-      if (mapStatus) mapStatus.innerHTML = "🛰️ Obteniendo ubicación GPS del dispositivo...";
+      if (mapStatus) mapStatus.innerHTML = "Obteniendo ubicación GPS del dispositivo...";
       if (!navigator.geolocation) {
         fetchIpLocation();
         return;
@@ -517,7 +517,7 @@ ${cfg.guestPass ? `CONFIG_ZEPHCORE_GUEST_PASSWORD=${kconfigString(cfg.guestPass)
           setCoordsFromMap(lat, lon);
           if (map) map.setView([lat, lon], 15);
           if (mapStatus) {
-            mapStatus.innerHTML = `✅ Ubicación detectada vía GPS/WiFi: <strong>${lat.toFixed(6)}, ${lon.toFixed(6)}</strong>`;
+            mapStatus.innerHTML = `Ubicación detectada vía GPS/WiFi: <strong>${lat.toFixed(6)}, ${lon.toFixed(6)}</strong>`;
           }
         },
         (err) => {
