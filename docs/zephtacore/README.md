@@ -1,7 +1,7 @@
 # ZephtaCore
 
 ZephCore with a Meshtastic bridge: one radio hears and speaks MeshCore and Meshtastic. The MeshCore app
-is the client. The project is preparing a **public beta**. See [Verification](#verification).
+is the client. It is in **public beta**. For an overview and a comparison with ZephCore, see the [project website](https://xejarque.github.io/ZephtaCore/?lang=en). See [Verification](#verification).
 
 ## What works
 
@@ -198,12 +198,12 @@ What has run on hardware is in the table below.
 
 Maintainer hardware testing with the Catalonia network preset has covered GAT562, Heltec V3, Heltec V4,
 Heltec T114, ThinkNode M1, ProMicro and SenseCAP T1000-E across several roles. The ThinkNode M1 has a
-dedicated dashboard. Very strong Meshtastic signals can cause packet loss on the T1000-E.
+dedicated dashboard.
 The table records individual bench and build checks.
 
 | Check | Result |
 | --- | --- |
-| Host tests (`python3 tests/run.py run`) | 501 pass on 1.18.3-ztc.1: AES against FIPS-197, channel hash (LongFast = 0x08, SFNarrow = 0x20), CTR keystream layout, protobuf golden bytes, bridge round trips, relay, rebroadcast timing, relay hash, false-positive bound, Dispatcher RX hook and foreign TX, PKI frames, foreign repeats in `Mesh` |
+| Host tests (`python3 tests/run.py run`) | Last recorded count: 501 pass on 1.18.3-ztc.1. The suite has grown since. It covers AES against FIPS-197, channel hash (LongFast = 0x08, SFNarrow = 0x20), CTR keystream layout, protobuf golden bytes, bridge round trips, relay, rebroadcast timing, relay hash, false-positive bound, Dispatcher RX hook and foreign TX, PKI frames, foreign repeats in `Mesh` |
 | Field numbers and nonce layout | Read against `mesh.proto` and `CryptoEngine.cpp` of the Meshtastic firmware |
 | Firmware build `wio_tracker_l1` (SX1262) | OK. Flash +4.6 KB (476724 vs 472084 B), RAM +1.3 KB (227168 vs 225824 B) |
 | Firmware builds `rak4631` (SX1262), companion and repeater with Meshtastic, and `wio_tracker_l1` companion | OK. Companion flash 449444 B and RAM 220264 B on `rak4631`; repeater flash 304360 B and RAM 86948 B; `wio_tracker_l1` companion flash 508264 B and RAM 230056 B. Run in CI as compile-only steps |
@@ -212,7 +212,7 @@ The table records individual bench and build checks.
 | Firmware build `wio_tracker_l1` repeater, feature off | OK |
 | SX126x patch | Applies to the pinned Zephyr (`add26c03`) |
 | Receive limits and reception statistics (repeater) | Host tests (`UNIT-FW-*`, `UNIT-RX-*`) and builds of `wio_tracker_l1` as repeater with and without Meshtastic and as companion. Not run on hardware |
-| **Recorded radio measurements** | ThinkNode M1 (SX1262, hybrid `0x14B4`) hears nearby MeshCore and Meshtastic frames. T1000-E (LR1110, timed RX prototype) matched 47/48 probes at SF7/BW62.5. Not done: text and direct messages exchanged with a Meshtastic node and its app, frames over 184 bytes, echo backoff, any LR2021 board, and a loss measurement against a build without the feature |
+| **Recorded radio measurements** | ThinkNode M1 (SX1262, hybrid `0x14B4`) hears nearby MeshCore and Meshtastic frames. T1000-E (LR1110, alternating receive) matched 47/48 probes at SF7/BW62.5. Not done: text and direct messages exchanged with a Meshtastic node and its app, frames over 184 bytes, echo backoff, any LR2021 board, and a loss measurement against a build without the feature |
 
 First on-air checks, in order: (1) a Meshtastic node on the same frequency, bandwidth, SF and CR sends text on
 `SFNarrow`: it must show in the app; (2) the app sends on `#mt-sfnarrow`: the Meshtastic node must show it;

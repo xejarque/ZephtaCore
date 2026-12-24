@@ -1,0 +1,326 @@
+/* Portada de ZephtaCore. Usa los colores de theme.css. */
+@font-face {
+	font-family: Overpass;
+	src: url(../fonts/overpass.woff2) format("woff2");
+	font-weight: 100 900;
+	font-display: swap;
+}
+
+.portada {
+	--mc: #6ef2e0;
+	--mt: #ffd085;
+	font: 400 1.0938rem/1.6 Overpass, system-ui, sans-serif;
+	color: var(--text-primary);
+	overflow-wrap: break-word;
+}
+
+html[data-theme="light"] .portada {
+	--mc: #0a7265;
+	--mt: #8a5200;
+}
+
+.portada :is(h1, h2, h3, p, ul, ol, figure) {
+	margin: 0;
+}
+
+.portada :is(h1, h2, h3) {
+	font-family: inherit;
+	color: inherit;
+}
+
+.portada a:not(.boton) {
+	color: var(--text-accent);
+	text-decoration: underline;
+	text-underline-offset: .22em;
+}
+
+.portada .ancho {
+	width: min(1180px, 100% - 2.5rem);
+	margin-inline: auto;
+}
+
+.cima {
+	position: relative;
+	isolation: isolate;
+	background: #0c1a35 url(../assets/repeater-ridge.webp) 50% 100% / cover no-repeat;
+	color: #f5f8fa;
+	min-height: min(56vw, 860px);
+	padding-block: clamp(3rem, 6.5vw, 6rem) 15rem;
+}
+
+.cima h1 {
+	font-size: clamp(2.7rem, 6.4vw, 5.6rem);
+	line-height: 1;
+	font-weight: 800;
+	letter-spacing: -.03em;
+	max-width: 13ch;
+}
+
+.cima p {
+	font-size: 1.2rem;
+	max-width: 34em;
+	margin-top: 1.4rem;
+}
+
+.cima .acciones {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 1rem 1.6rem;
+	margin-top: 1.8rem;
+}
+
+.portada .cima a:not(.boton) {
+	color: #ffd085;
+	background: #0c1a35cc;
+	padding: .45rem .7rem .35rem;
+}
+
+.boton {
+	background: #a2d6cc;
+	color: #15212d;
+	font-weight: 700;
+	padding: .85rem 1.5rem .75rem;
+	border-radius: 4px;
+	text-decoration: none;
+}
+
+.boton:hover {
+	background: #fff;
+	color: #15212d;
+}
+
+.portada section {
+	padding-block: clamp(3rem, 6vw, 5rem);
+	scroll-margin-top: 4rem;
+}
+
+.portada section.plano {
+	background: var(--bg-surface);
+}
+
+.portada h2 {
+	font-size: clamp(1.8rem, 3.6vw, 2.75rem);
+	line-height: 1.12;
+	font-weight: 750;
+	letter-spacing: -.02em;
+	max-width: 24ch;
+	margin-bottom: 1.25rem;
+}
+
+.portada .texto > p {
+	max-width: 42em;
+}
+
+.portada .texto > p + p,
+.portada .texto > .tabla + p {
+	margin-top: 1rem;
+}
+
+.perfil {
+	margin-top: 2.5rem;
+}
+
+.perfil svg {
+	display: block;
+	width: 100%;
+	height: auto;
+}
+
+.perfil .monte {
+	fill: var(--bg-surface-elevated);
+	stroke: var(--border-strong);
+	stroke-width: 2;
+}
+
+.perfil text {
+	font: 600 21px Overpass, system-ui, sans-serif;
+	fill: var(--text-primary);
+}
+
+.perfil .mc {
+	stroke: var(--mc);
+}
+
+.perfil .mt {
+	stroke: var(--mt);
+	stroke-dasharray: 2 11;
+}
+
+.perfil :is(.mc, .mt) {
+	fill: none;
+	stroke-width: 5;
+	stroke-linecap: round;
+}
+
+.perfil .pmc {
+	fill: var(--mc);
+}
+
+.perfil .pmt {
+	fill: var(--mt);
+}
+
+.perfil figcaption {
+	color: var(--text-secondary);
+	margin-top: .8rem;
+}
+
+.perfil .leyenda {
+	display: flex;
+	flex-wrap: wrap;
+	gap: .4rem 2rem;
+	color: var(--text-primary);
+}
+
+.leyenda span::before {
+	content: "";
+	display: inline-block;
+	width: 2.2rem;
+	margin-right: .6rem;
+	vertical-align: .3em;
+	border-top: 4px solid var(--mc);
+}
+
+.leyenda span:last-child::before {
+	border-top: 4px dotted var(--mt);
+}
+
+.portada .tabla {
+	overflow-x: auto;
+}
+
+.portada table {
+	width: 100%;
+	min-width: 44rem;
+	border-collapse: collapse;
+	text-align: left;
+}
+
+.portada :is(th, td) {
+	padding: .7rem 1.2rem .6rem 0;
+	border-bottom: 1px solid var(--border-subtle);
+	vertical-align: top;
+	font-weight: 400;
+}
+
+.portada thead th {
+	font-weight: 700;
+	border-bottom: 2px solid var(--border-strong);
+}
+
+.portada td {
+	color: var(--text-secondary);
+}
+
+.portada td:last-child {
+	color: var(--text-primary);
+	font-weight: 600;
+}
+
+.rasgos {
+	list-style: none;
+	padding: 0;
+	columns: 2;
+	column-gap: clamp(2rem, 6vw, 5rem);
+}
+
+.rasgos li {
+	break-inside: avoid;
+	padding-bottom: 1.6rem;
+}
+
+.rasgos h3 {
+	font-size: 1.15rem;
+	font-weight: 700;
+	margin-bottom: .2rem;
+}
+
+.rasgos p {
+	color: var(--text-secondary);
+}
+
+.par {
+	display: grid;
+	grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+	gap: clamp(2rem, 6vw, 5rem);
+	align-items: start;
+}
+
+.portada ol {
+	padding-left: 1.3em;
+}
+
+.portada ol li {
+	margin-bottom: .7rem;
+	padding-left: .3em;
+}
+
+.portada ol li::marker {
+	color: var(--text-accent);
+	font-weight: 750;
+}
+
+.portada code {
+	font-size: .9em;
+}
+
+.familia {
+	list-style: none;
+	padding: 0;
+}
+
+.familia li {
+	display: grid;
+	grid-template-columns: minmax(0, 15rem) minmax(0, 1fr);
+	gap: .1rem 2rem;
+	padding: .8rem 0;
+	border-top: 1px solid var(--border-subtle);
+}
+
+.familia a {
+	font-weight: 700;
+	font-size: 1.1rem;
+}
+
+.familia span {
+	color: var(--text-secondary);
+}
+
+.legal {
+	color: var(--text-secondary);
+	font-size: .95rem;
+	padding-bottom: 2rem;
+}
+
+.legal p {
+	max-width: 52em;
+}
+
+@media (max-width: 760px) {
+	.rasgos {
+		columns: 1;
+	}
+
+	.par,
+	.familia li {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.cima {
+		padding-bottom: 17rem;
+		background-size: auto 62%;
+	}
+
+	.cima::before {
+		content: "";
+		position: absolute;
+		inset: 0 0 40%;
+		z-index: -1;
+		background: linear-gradient(#0a1a3c 72%, transparent);
+	}
+
+	.perfil text {
+		font-size: 34px;
+	}
+}
