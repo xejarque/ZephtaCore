@@ -181,3 +181,44 @@ a:focus-visible, button:focus-visible, summary:focus-visible {
 	flex-wrap: wrap;
 	gap: .5rem;
 }
+
+.beta-header .brand-logo img {
+	width: 40px;
+	height: 40px;
+	border-radius: 10px;
+}
+
+@media (min-width: 941px) {
+	.beta-header .nav-center a {
+		font-size: 1rem;
+	}
+}
+
+.page-content .section-desc {
+	font-size: 1.15rem;
+}
+
+.page-content .card-title {
+	font-size: 1.45rem;
+	font-weight: 750;
+	letter-spacing: -.01em;
+}
+
+.page-content .card-subtitle,
+.page-content .form-label,
+.page-content .form-control,
+.page-content .form-help {
+	font-size: 1rem;
+}
+
+.page-content .form-control {
+	min-height: 3rem;
+}
+
+.page-content :is(.btn, .fold > summary) {
+	font-size: 1.05rem;
+}
+
+.page-content .install-hint {
+	font-size: .97rem;
+}
