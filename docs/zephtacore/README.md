@@ -19,7 +19,7 @@ is the client. The project is preparing a **public beta**. See [Verification](#v
 | Nodes on the map | Position packets set the coordinates of a node that is already a contact. |
 | Our name on Meshtastic | A NodeInfo is broadcast 30 s after boot, then at the `mt.nodeinfo.interval` setting (12 h), on the first Meshtastic channel, unless one of ours went out in the last 30 minutes or the channel is busy (ztc ADR 0022). |
 | Traceroute | A Meshtastic traceroute to the node is answered, and one it repeats carries the node and the SNR it heard it at, as on an official node (ztc ADR 0024). `mt.trace <node>` starts one, by node number, its last 4 hex digits or `@[contact]`; the route comes back to the console and the v-contact chat (ztc ADR 0027). |
-| Our position on Meshtastic | While the app shares the location in adverts, that position goes out after each NodeInfo, and an app's "request position" is answered with it, at most once every 3 minutes; without it the request gets a `NO_RESPONSE` NAK at once, as on an official node (ztc ADR 0025). |
+| Our position on Meshtastic | While the app shares the location in adverts, that position goes out 30 s after boot, then at the `mt.position.interval` setting (24 h, ztc ADR 0052), and an app's "request position" is answered with it, at most once every 3 minutes; without it the request gets a `NO_RESPONSE` NAK at once, as on an official node (ztc ADR 0025). |
 | Repeat Meshtastic floods | `mt.relay off\|essential\|all` (default `off` on the companion): repeats frames with `hop_limit` lowered, with the role's timing; same settings and code as the repeater. `essential` (default on the repeater): text, direct messages, ACKs, NodeInfo, traceroute and position, on every channel including those without a key. `all` adds telemetry and the other ports. |
 
 MeshCore behaves as before. A frame that does not decrypt on one of our Meshtastic channels is handled as MeshCore.
@@ -184,7 +184,7 @@ floods on) and sets `relay_node`. A frame first heard while it named another nod
 fallback, and the originator sending a frame again (`hop_start == hop_limit`, nobody ACKed) is repeated again, once per retry.
 A repeat heard from another repeater is not dropped if that repeater named this node.
 
-Our NodeInfo, our position and our device metrics (when enabled) go out on the primary channel only. The position is the MeshCore one (`set lat` / `set lon`), sent after each NodeInfo while `advert.loc` is not `none`. Name, identity, radio parameters and `repeat` stay MeshCore's; `mt.relay` is Meshtastic's own switch, independent of `repeat`.
+Our NodeInfo, our position and our device metrics (when enabled) go out on the primary channel only. The position is the MeshCore one (`set lat` / `set lon`), sent every `mt.position.interval` while `advert.loc` is not `none`. Name, identity, radio parameters and `repeat` stay MeshCore's; `mt.relay` is Meshtastic's own switch, independent of `repeat`.
 
 Companion and repeater keep one copy of the settings (`mt::RepeaterPrefs`), of the `mt.` commands (`CommonCLI::handleMtCmd`),
 of `prefs.json` `mt{}`, and of the timers and beacons (`MtRelayPort::apply/arm/tick`). The role supplies only what it has:

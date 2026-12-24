@@ -139,6 +139,7 @@ void MtRelayPort::arm(uint32_t now_ms, const mt::RepeaterPrefs &p)
 	} else {
 		_nodeinfo.stop();
 	}
+	_position.apply(now_ms, p.enable ? p.position_s : 0);
 	if (p.enable && p.telemetry_s) {
 		_telemetry.arm(now_ms, kFirstTelemetryMs);
 	} else {
@@ -170,11 +171,9 @@ void MtRelayPort::tick(uint32_t now_ms, const mt::RepeaterPrefs &p, uint8_t chan
 		    (n = _bridge.buildNodeInfo(channel, frame, sizeof(frame))) > 0) {
 			sendNodeInfoFrame(frame, n, now_ms, mt::OwnFrame::Message);
 		}
-		mt::Position pos = {};
-
-		if (src.position(pos) && (n = _bridge.buildPosition(channel, pos, frame, sizeof(frame))) > 0) {
-			send(frame, n);
-		}
+	}
+	if (_position.due(now_ms)) {
+		_position.done(now_ms, sendPosition(channel, now_ms, src));
 	}
 	if (_telemetry.due(now_ms)) {
 		_telemetry.rearm(now_ms, p.enable, p.telemetry_s);
@@ -194,6 +193,21 @@ static uint32_t uptimeS()
 
 /* Channel utilisation above which no NodeInfo goes out (AirTime::max_channel_util_percent). */
 static constexpr uint32_t kNodeInfoMaxUtil = 40;
+/* The same for our position (AirTime::polite_channel_util_percent). */
+static constexpr uint32_t kPositionMaxUtil = 25;
+
+bool MtRelayPort::sendPosition(uint8_t channel, uint32_t now_ms, Source &src)
+{
+	uint8_t frame[mt::kMaxTxFrame];
+	mt::Position pos = {};
+
+	if (!_util.below(now_ms, kPositionMaxUtil) || !src.position(pos)) {
+		return false;
+	}
+	const size_t n = _bridge.buildPosition(channel, pos, frame, sizeof(frame));
+
+	return n > 0 && send(frame, n);
+}
 
 void MtRelayPort::noteAirtime(uint32_t now_ms, uint32_t heard_ms)
 {
@@ -371,15 +385,16 @@ bool MtRelayPort::isOnline(uint32_t node) const
 
 bool MtRelayPort::nextAt(uint32_t &at_ms) const
 {
-	if (_nodeinfo.armed() && _telemetry.armed()) {
-		at_ms = (int32_t)(_telemetry.at() - _nodeinfo.at()) < 0 ? _telemetry.at() : _nodeinfo.at();
-		return true;
+	const mt::Timer *const timers[] = {&_nodeinfo, &_position.timer(), &_telemetry};
+	bool planned = false;
+
+	for (const mt::Timer *t : timers) {
+		if (t->armed() && (!planned || (int32_t)(t->at() - at_ms) < 0)) {
+			at_ms = t->at();
+			planned = true;
+		}
 	}
-	if (_nodeinfo.armed() || _telemetry.armed()) {
-		at_ms = _nodeinfo.armed() ? _nodeinfo.at() : _telemetry.at();
-		return true;
-	}
-	return false;
+	return planned;
 }
 
 void MtRelayPort::formatStats(char *out, size_t cap) const

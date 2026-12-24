@@ -1547,6 +1547,11 @@ TEST(mt_config_cli, "UNIT-MT-033", "mt. commands read and change the settings, r
     CHECK(mtCmd(p, "set z.mt.hops x", &ch).find("Error") == 0);
     CHECK(mtCmd(p, "set z.mt.nodeinfo 100", &ch) == "OK - 600 s" && p.nodeinfo_s == 600);  // raised to the floor
     CHECK(mtCmd(p, "set z.mt.nodeinfo 0", &ch) == "OK - 0 s" && p.nodeinfo_s == 0);
+    CHECK(mtCmd(p, "get z.mt.position.interval") == "> 86400");
+    CHECK(mtCmd(p, "set z.mt.position.interval 100", &ch) == "OK - 600 s" && ch && p.position_s == 600);
+    CHECK(mtCmd(p, "set z.mt.position.interval 604801", &ch).find("Error") == 0 && !ch && p.position_s == 600);
+    CHECK(mtCmd(p, "set z.mt.position.interval 0", &ch, false) == "OK - 0 s" && ch && p.position_s == 0);
+    CHECK(p.nodeinfo_s == 0);
     CHECK(mtCmd(p, "set z.mt.telemetry 30", &ch) == "OK - 60 s");
 }
 
@@ -1584,14 +1589,14 @@ TEST(mt_config_channel, "UNIT-MT-034", "The channel takes a name and an optional
 TEST(mt_config_sanitize, "UNIT-MT-035", "Out of range stored settings are put back in range") {
     RepeaterPrefs p;
     setDefaults(p, 3, RELAY_ALL, ROLE_CLIENT);
-    CHECK(p.enable == 1 && p.hops == 3 && p.relay == RELAY_ALL && p.nodeinfo_s == 43200);
+    CHECK(p.enable == 1 && p.hops == 3 && p.relay == RELAY_ALL && p.nodeinfo_s == 43200 && p.position_s == 86400);
     p.enable = 9; p.role = 77; p.hops = 99; p.relay = 9; p.relay_opaque = 3;
-    p.psk_len = 7; p.nodeinfo_s = 5; p.telemetry_s = 99999999;
+    p.psk_len = 7; p.nodeinfo_s = 5; p.position_s = 99999999; p.telemetry_s = 99999999;
     std::memset(p.channel, 0x01, sizeof(p.channel));  // control characters
     sanitize(p);
     CHECK(p.enable == 1 && p.role == ROLE_CLIENT && p.hops == 7 && p.relay == RELAY_ALL);
     CHECK(p.relay_opaque == 1 && p.psk_len == 1 && p.psk[0] == 1);
-    CHECK(p.nodeinfo_s == 600 && p.telemetry_s == 86400);
+    CHECK(p.nodeinfo_s == 600 && p.position_s == 604800 && p.telemetry_s == 86400);
     CHECK(std::string(p.channel) == "SFNarrow");
     CHECK(roleSendsEarly(ROLE_ROUTER) && !roleSendsEarly(ROLE_ROUTER_LATE));
 }
@@ -1736,6 +1741,28 @@ TEST(mt_config_roles, "UNIT-MT-039", "A companion has no channel or telemetry se
     CHECK(!t.armed());
     t.rearm(3000, true, 0);                        // on, but no period set
     CHECK(!t.armed());
+}
+
+TEST(mt_position_timer, "UNIT-MT-101", "Our position goes out once a period; another setting does not bring it forward, and a round not sent comes again") {
+    constexpr uint32_t kDayMs = 86400000u;
+    const uint32_t boot = 0xFFFFF000u;            // the clock wraps before the first round
+    const uint32_t first = boot + 30000u;
+    PositionTimer t;
+    CHECK(!t.due(boot) && !t.timer().armed());
+    t.apply(boot, 86400);
+    CHECK(!t.due(first - 1) && t.due(first));
+    t.done(first, true);
+    t.apply(first + 5000, 86400);                 // some other mt. setting changed
+    CHECK(!t.due(first + 5000 + 30000) && !t.due(first + kDayMs - 1) && t.due(first + kDayMs));
+    const uint32_t day = first + kDayMs;
+    t.done(day, false);                           // no position yet, or a busy channel
+    CHECK(!t.due(day + PositionTimer::kRetryMs - 1) && t.due(day + PositionTimer::kRetryMs));
+    t.apply(day, 3600);                           // its own period changed
+    CHECK(!t.due(day + 29999) && t.due(day + 30000));
+    t.apply(day, 0);
+    CHECK(!t.due(day + 30000) && !t.timer().armed());
+    t.apply(day, 3600);                           // on again
+    CHECK(t.due(day + 30000));
 }
 
 TEST(mt_discriminate_shapes, "UNIT-MT-040", "Every MeshCore payload type, route and path width passes the shape test; Meshtastic broadcast and version 2/3 first bytes never do") {

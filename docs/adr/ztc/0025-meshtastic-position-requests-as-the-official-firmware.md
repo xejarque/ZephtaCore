@@ -1,6 +1,6 @@
 # ADR 0025 — Meshtastic position requests as the official firmware handles them
 
-Status: accepted (2026-11-30).
+Status: accepted (2026-11-30). ADR 0052 replaces the position sent after each NodeInfo.
 
 ## Context
 
