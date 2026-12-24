@@ -38,8 +38,8 @@
           <!-- Step 1: Select Board -->
           <div class="card" style="margin-bottom: 1.5rem;">
             <div class="card-header">
-              <h2 class="card-title"><span data-en="1. Board">1. Selección de Placa de Hardware</span></h2>
-              <p class="card-subtitle"><span data-en="Filter by board model or processor.">Filtra por modelo o procesador (nRF52840, ESP32-S3, RP2040).</span></p>
+              <h2 class="card-title"><span data-en="1. Board">1. Elige tu placa</span></h2>
+              <p class="card-subtitle"><span data-en="Filter by board model or processor.">Busca por modelo o procesador, o desplázate por la lista.</span></p>
             </div>
             <div class="form-group">
               <input
@@ -49,14 +49,14 @@
                 placeholder="Buscar placa (ej. T1000-E, Heltec V3, XIAO, RAK4631)..." data-en-placeholder="Search boards (e.g. T1000-E, Heltec V3, XIAO, RAK4631)…"
               />
             </div>
-            <div id="boardsGrid" class="selection-grid"></div>
+            <div id="boardsGrid" class="selection-grid board-list"></div>
           </div>
 
           <!-- Step 2: Select Role -->
           <div class="card" style="margin-bottom: 1.5rem;">
             <div class="card-header">
-              <h2 class="card-title"><span data-en="2. Node role">2. Rol Operativo del Nodo</span></h2>
-              <p class="card-subtitle"><span data-en="Choose what the node does on the mesh.">Cada rol aplica perfiles de energía, hilos de ejecución y políticas de red específicas.</span></p>
+              <h2 class="card-title"><span data-en="2. Node role">2. Qué papel tendrá</span></h2>
+              <p class="card-subtitle"><span data-en="Choose what the node does on the mesh.">Decide qué hace el nodo dentro de la malla.</span></p>
             </div>
             <div id="rolesGrid" class="selection-grid"></div>
           </div>
@@ -65,7 +65,7 @@
           <div class="card" style="margin-bottom: 1.5rem;">
             <div class="card-header">
               <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem;">
-                <h2 class="card-title"><span data-en="3. Node name and passwords">3. Identidad &amp; Seguridad de Administración</span></h2>
+                <h2 class="card-title"><span data-en="3. Node name and passwords">3. Nombre y contraseñas</span></h2>
               </div>
               <p class="card-subtitle">
                 <span data-en="The name and passwords can be sent over USB after installation.">Define el nombre del nodo y las contraseñas. Se envían a la placa por USB después de grabar el firmware.</span>
@@ -103,7 +103,7 @@
           <div class="card" style="margin-bottom: 1.5rem;">
             <div class="card-header">
               <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem;">
-                <h2 class="card-title"><span data-en="4. Position and GPS">4. Posición Geográfica &amp; Mapa Interactivo</span></h2>
+                <h2 class="card-title"><span data-en="4. Position and GPS">4. Posición y GPS</span></h2>
               </div>
               <p class="card-subtitle">
                 <span data-en="Set the node coordinates for the map, radio position adverts and distance calculations.">Fija las coordenadas del nodo para el mapa de red, los anuncios de posición por radio y el cálculo de distancias.</span>
@@ -159,7 +159,7 @@
           <!-- Step 5: LoRa Modulation -->
           <div class="card" style="margin-bottom: 1.5rem;">
             <div class="card-header">
-              <h2 class="card-title"><span data-en="5. LoRa settings">5. Parámetros de Modulación LoRa</span></h2>
+              <h2 class="card-title"><span data-en="5. LoRa settings">5. Ajustes de radio</span></h2>
               <p class="card-subtitle"><span data-en="Match the network you want to join. Airtime updates as you change the radio settings.">Ajusta la capa física de radiofrecuencia. El cálculo de tiempo de transmisión se actualiza en vivo.</span></p>
             </div>
 
@@ -173,7 +173,7 @@
               <div class="form-group">
                 <label class="form-label" for="loraBw"><span data-en="Bandwidth">Ancho de Banda (Bandwidth)</span></label>
                 <select id="loraBw" class="form-control">
-                  <option value="62.5" selected data-en="62.5 kHz (SFNarrow)">62.5 kHz (Estándar SFNarrow - Mayor alcance)</option>
+                  <option value="62.5" selected data-en="62.5 kHz (SFNarrow)">62.5 kHz (más alcance)</option>
                   <option value="125" data-en="125 kHz">125 kHz (Meshtastic estándar)</option>
                   <option value="250" data-en="250 kHz">250 kHz (Alta velocidad)</option>
                 </select>
@@ -217,22 +217,22 @@
           <!-- Step 6: Dual-Mesh & Relay -->
           <div class="card" style="margin-bottom: 1.5rem;">
             <div class="card-header">
-              <h2 class="card-title"><span data-en="6. Meshtastic and repeater options">6. ZephtaCore Dual-Mesh &amp; Reenvío</span></h2>
+              <h2 class="card-title"><span data-en="6. Meshtastic and repeater options">6. Meshtastic y repetición</span></h2>
               <p class="card-subtitle"><span data-en="Choose what the node forwards on Meshtastic.">Qué repite el nodo de la red Meshtastic.</span></p>
             </div>
 
             <div class="grid-2">
               <div class="form-group">
-                <label class="form-label" for="mtRelay"><span data-en="Meshtastic relay policy">Meshtastic Relay Policy</span></label>
+                <label class="form-label" for="mtRelay"><span data-en="Meshtastic relay policy">Qué repite en Meshtastic</span></label>
                 <select id="mtRelay" class="form-control">
-                  <option value="off" data-en="off (no relaying)">off (No retransmitir tramas de Meshtastic)</option>
-                  <option value="essential" selected data-en="essential (messages and selected control traffic)">essential (Texto, DMs, ACKs y NodeInfo)</option>
-                  <option value="all" data-en="all (all packet types, including telemetry)">all (Todo tipo de paquetes, incluida telemetría)</option>
+                  <option value="off" data-en="off (no relaying)">Nada (off)</option>
+                  <option value="essential" selected data-en="essential (messages and selected control traffic)">Lo esencial, sin telemetría (essential)</option>
+                  <option value="all" data-en="all (all packet types, including telemetry)">Todo, incluida la telemetría (all)</option>
                 </select>
               </div>
 
               <div class="form-group">
-                <label class="form-label" for="mtHops"><span data-en="Hop limit (mt.hops)">Saltos Máximos (mt.hops)</span></label>
+                <label class="form-label" for="mtHops"><span data-en="Hop limit (mt.hops)">Saltos máximos (mt.hops)</span></label>
                 <input type="number" id="mtHops" class="form-control" value="7" min="1" max="7" />
               </div>
             </div>
