@@ -230,7 +230,7 @@ window.ZephtacoreSerial = (function () {
     const btn = connectBtn();
     const badge = statusBadge();
     if (btn) {
-      btn.textContent = connected ? t("🔌 Desconectar", "Disconnect") : t("⚡ Conectar Puerto Serie", "Connect serial port");
+      btn.textContent = connected ? t("Desconectar", "Disconnect") : t("Conectar Puerto Serie", "Connect serial port");
       btn.className = connected ? "btn btn-outline btn-sm" : "btn btn-primary btn-sm";
     }
     if (badge) {
