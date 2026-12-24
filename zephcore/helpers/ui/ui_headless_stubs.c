@@ -125,6 +125,9 @@ WEAK void ui_set_ble_enabled(bool enabled)
 	ARG_UNUSED(enabled);
 }
 
+WEAK void ui_set_ble_pin(uint32_t pin) { ARG_UNUSED(pin); }  /* ZTC */
+WEAK void ui_show_ble_pin(void) {}  /* ZTC */
+
 WEAK void ui_set_link_transports(uint8_t mask)
 {
 	ARG_UNUSED(mask);

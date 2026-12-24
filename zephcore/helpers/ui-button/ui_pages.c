@@ -1068,8 +1068,12 @@ static void render_bluetooth_mono(void)
 		draw_centered(centered_row(0, 2), "BLE: Connected");
 		draw_centered(centered_row(1, 2), "Press to Disable");
 	} else {
-		draw_centered(centered_row(0, 2), "BLE: Advertising");
-		draw_centered(centered_row(1, 2), "Press to Disable");
+		char buf[16];
+
+		draw_centered(centered_row(0, 3), "BLE: Advertising");
+		snprintf(buf, sizeof(buf), "PIN: %06u", (unsigned)state.ble_pin);  /* ZTC */
+		draw_centered(centered_row(1, 3), buf);
+		draw_centered(centered_row(2, 3), "Press to Disable");
 	}
 }
 
@@ -1086,6 +1090,13 @@ static void render_bluetooth_color(void)
 			      ble_link_up() ? "connected" : "advertising",
 			      color);
 	y += LINE_H + (FONT_H / 4);
+	if (state.ble_enabled && !ble_link_up()) {  /* ZTC */
+		char buf[16];
+
+		snprintf(buf, sizeof(buf), "PIN: %06u", (unsigned)state.ble_pin);
+		draw_centered_color(y, buf, UI_COLOR_VALUE);
+		y += LINE_H;
+	}
 	draw_centered_color(y,
 			    state.ble_enabled ? "Press to disable"
 					      : "Press to enable",

@@ -69,6 +69,8 @@ void mesh_reboot_to_ota_dfu(void);
  * poll mesh_ble_ota_remaining_s() (0 in builds without BLE OTA) to know
  * whether/when it actually opened. */
 void mesh_ble_ota_open(void);
+/* ZTC: ui_show_ble_pin() on the mesh thread; called from the Bluetooth one. */
+void mesh_show_ble_pin(void);
 uint32_t mesh_ble_ota_remaining_s(void);
 void mesh_save_brightness(uint8_t brightness);
 void mesh_save_and_restart(void);

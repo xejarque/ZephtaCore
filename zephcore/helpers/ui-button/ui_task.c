@@ -1174,6 +1174,27 @@ void ui_set_ble_enabled(bool enabled)
 	s->ble_enabled = enabled;
 }
 
+void ui_set_ble_pin(uint32_t pin)  /* ZTC */
+{
+	get_state()->ble_pin = pin;
+#if defined(CONFIG_ZEPHCORE_UI_DISPLAY) && !defined(ZEPHCORE_REPEATER)
+	if (ui_initialized && ui_pages_current() == UI_PAGE_BLUETOOTH) {
+		schedule_render();
+	}
+#endif
+}
+
+void ui_show_ble_pin(void)  /* ZTC */
+{
+#if defined(CONFIG_ZEPHCORE_UI_DISPLAY) && !defined(ZEPHCORE_REPEATER)
+	if (ui_initialized && !splash_active) {
+		ui_pages_set(UI_PAGE_BLUETOOTH);
+		mc_display_on();
+		schedule_render();
+	}
+#endif
+}
+
 void ui_set_link_transports(uint8_t mask)
 {
 	struct ui_state *s = get_state();

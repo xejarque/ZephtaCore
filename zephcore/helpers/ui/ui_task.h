@@ -186,6 +186,12 @@ void ui_set_gps_state(uint8_t state, uint32_t last_fix_age_s, uint32_t next_sear
  */
 void ui_set_ble_enabled(bool enabled);
 
+/** ZTC: Set the BLE pairing PIN the Bluetooth page shows. */
+void ui_set_ble_pin(uint32_t pin);
+
+/** ZTC: A phone is asking for the PIN: wake the display on the Bluetooth page. Main thread. */
+void ui_show_ble_pin(void);
+
 /**
  * Which companion transports have a client connected (UI_LINK_* bits).
  * Pushed on every link edge; the app-connected state itself comes from

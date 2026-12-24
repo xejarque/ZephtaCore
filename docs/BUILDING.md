@@ -148,7 +148,7 @@ Set them in a board conf or with `-DCONFIG_...=`. The full list with help texts 
 | `ZEPHCORE_MAX_CONTACTS` | 350 | Companion contact slots (boards short on RAM lower it; 510, the protocol's most, on boards with the RAM for it; contacts take one 4 KB block per 26, ztc ADR 0032) |
 | `ZEPHCORE_MAX_CHANNELS` | 40 | Companion channel slots |
 | `ZEPHCORE_OFFLINE_QUEUE_BYTES` | 22656 | Companion offline message queue, in bytes (128 full frames) |
-| `ZEPHCORE_BLE_PASSKEY` | 123456 | BLE pairing PIN |
+| `ZEPHCORE_BLE_PASSKEY` | 123456 | BLE pairing PIN while the user has set none. Left at 123456, a node with a screen uses a random one at each boot and shows it (ztc ADR 0053) |
 | `ZEPHCORE_GPS_POLL_INTERVAL_SEC` | 300 | Companion GPS interval between fixes (10 to 86400); the runtime setting is `set gps duty` |
 | `ZEPHCORE_GPS_FIRST_FIX_TIMEOUT_SEC` | 300 | Window for a fix after a full GPS power-off: boot, `gps on`, and every wake when the GPS interval is above `gps standby` |
 | `ZEPHCORE_REPEATER_GPS_INTERVAL_SEC` | 172800 | Repeater, room server and sensor GPS interval (48 h); 0 = always on |

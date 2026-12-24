@@ -824,6 +824,9 @@ static void auth_passkey_display(struct bt_conn *conn, unsigned int passkey)
 {
 	ARG_UNUSED(conn);
 	ARG_UNUSED(passkey);
+	if (ble_cbs && ble_cbs->on_passkey) {  /* ZTC */
+		ble_cbs->on_passkey();
+	}
 }
 
 static void auth_cancel(struct bt_conn *conn)

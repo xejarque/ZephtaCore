@@ -978,7 +978,7 @@ Full command reference with constraints and remote-admin restrictions: `CLI_comm
 ### 7.1 BLE (`adapters/ble/`)
 
 - Nordic UART Service (NUS) with AUTHEN permissions on CCC + RX (forces pairing)
-- Passkey-based MITM pairing (SC + MITM + Bonding), runtime configurable PIN via `app_passkey` callback
+- Passkey-based MITM pairing (SC + MITM + Bonding), runtime configurable PIN via `app_passkey` callback. With no PIN saved, a node with a working screen draws a random one at each boot (`helpers/BlePasskey.h`, ztc ADR 0053) and shows it on the Bluetooth page, which the button UI opens when a phone pairs, or in the joystick UI's "BLE Code"; the others use `ZEPHCORE_BLE_PASSKEY`
 - DisplayOnly IO capability — phone enters passkey displayed on device / known to user
 - Advertising always uses `BT_LE_ADV_OPT_USE_IDENTITY` — exposes the stable identity address even when privacy is enabled, preserving Android connect-from-app
 - `CONFIG_BT_PRIVACY` **disabled** on nRF52840 / MG24: identity address is advertised directly; both iOS and Android work without RPA. Android's Flutter BLE plugin fails `connectGatt()` to RPA-advertised devices from app context.
