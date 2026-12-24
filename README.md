@@ -18,14 +18,43 @@
 2. Follow the [companion quick start](https://xejarque.github.io/ZephtaCore/docs/guia-inicio.html?lang=en) or the [repeater guide](https://xejarque.github.io/ZephtaCore/docs/repetidor-solar.html?lang=en).
 3. Use [Configure](https://xejarque.github.io/ZephtaCore/builder.html?lang=en) if you want to prepare node settings. The default radio profile is the Catalonia network preset (869.618 MHz, 62.5 kHz bandwidth, SF7, CR 4/6). Use matching parameters and channel settings on the devices you want to reach.
 
-See the [migration and backups guide](https://xejarque.github.io/ZephtaCore/docs/guia-inicio.html?lang=en#datos) before changing firmware or roles.
+See the [migration and backups guide](https://xejarque.github.io/ZephtaCore/docs/guia-inicio.html?lang=en#datos) before changing firmware or roles. Coming from Meshtastic on an nRF52 board, choose a clean install.
+
+## What it adds to the original firmware
+
+[MeshCore](https://github.com/meshcore-dev/MeshCore) is the protocol and the original Arduino firmware. [ZephCore](https://github.com/liquidraver/ZephCore) rewrites it on Zephyr. ZephtaCore starts from ZephCore 1.19.1 and stays compatible with both.
+
+| | MeshCore | ZephCore | ZephtaCore |
+|---|---|---|---|
+| MeshCore network and app | Yes | Yes | Yes |
+| Base system | Arduino | Zephyr | Zephyr |
+| Meshtastic channels in the MeshCore app | No | No | Yes, as `#mt-*` |
+| Encrypted Meshtastic direct messages | No | No | Yes, with acknowledgement |
+| Repeater for both networks | No | No | Yes |
+| Relay wait | Fixed | Adjusts itself | Adjusts itself, on both networks |
+| Adaptive busy-channel detection | No | Yes | Yes |
+
+ZephtaCore also adds, over ZephCore:
+
+- **BBS inside the repeater.** Boards, mail, wall, polls and games, stored on the node and synced with other BBSs in range. Off by default (`mc.bbs.enable on`). For Heltec V4.3 and boards with external flash such as ThinkNode M1 or Wio Tracker L1.
+- **Virtual room.** A chat with its own identity on a repeater, open, read-only or with a password.
+- **Relay policies.** Nothing, the essentials or everything on Meshtastic, with limits per network and Zero-Hop between fixed repeaters.
+- **Diagnostics.** Statistics and neighbours per network, Meshtastic traces and an optional ping bot.
+- **Backups.** Over USB from the browser, and an internal rescue copy. The exported file is not encrypted.
+
+Off-grid mode, mesh time, duty-cycled listening, KISS, MQTT and Linux support come from ZephCore. ZephtaCore publishes companion and repeater firmware only; you have to compile the other roles.
+
+### Known limits
+
+- Both networks must share frequency, bandwidth and spreading factor.
+- Boards with an SX127x radio speak MeshCore only.
+- On LR11x0 radios, some messages from old MeshCore nodes with a short preamble may be lost.
+- With Meshtastic on, duty-cycled listening saves hardly any battery.
+- A position you share on Meshtastic goes out at full precision.
 
 ## Hardware
 
 ZephtaCore has run on GAT562, Heltec V3, Heltec V4, Heltec T114, ThinkNode M1, ProMicro and SenseCAP T1000-E with the Catalonia network preset.
-
-> [!NOTE]
-> SenseCAP T1000-E: Meshtastic packets can be lost when the received signal is very strong.
 
 Check the [board list](docs/supported_boards.md) for exact build targets and [Install](https://xejarque.github.io/ZephtaCore/flasher.html?lang=en) for the binaries available in the beta.
 
@@ -49,6 +78,16 @@ Check the [board list](docs/supported_boards.md) for exact build targets and [In
 - [CLI reference](docs/CLI_commands.md) and [Meshtastic bridge](docs/zephtacore/README.md)
 - [Architecture](docs/ARCHITECTURE.md), [design](docs/DESIGN.md) and [release notes](releasenotes/)
 
+## Related projects
+
+- [Meshtacore](https://xejarque.github.io/meshtacore-firmware/). Firmware. It starts from Meshtastic and adds MeshCore on the same radio, commands over the air and tools for remote nodes.
+- [MeshtaCore for Android](https://xejarque.github.io/nexus-android/). Phone app. Messages, nodes and map for both networks, with radio diagnostics and repeater administration.
+- [RemoteTerm](https://xejarque.github.io/Remote-Terminal-for-MeshCore/). Web server. Leave the radio at home and use it from the browser. This fork understands both firmwares.
+- [ZephBBS](https://xejarque.github.io/zephbbs-app/). Graphical app for the BBS over radio: boards, mail and games. It has a demo in the browser.
+- [zbbs](https://xejarque.github.io/zephbbs-cli/). The same BBS from a terminal window.
+
 ## Credits and license
 
 ZephtaCore builds on [ZephCore](https://github.com/liquidraver/ZephCore), [MeshCore](https://github.com/meshcore-dev/MeshCore) and [Zephyr](https://zephyrproject.org/), and thanks the MeshCore and Meshtastic communities. See [LICENSE](LICENSE) for the MIT license and the notices for third-party code, patches and assets.
+
+Meshtastic® is a registered trademark of Meshtastic LLC. ZephtaCore is independent and not affiliated with Meshtastic, MeshCore or ZephCore.
