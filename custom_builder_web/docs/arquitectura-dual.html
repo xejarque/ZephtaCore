@@ -19,7 +19,7 @@
 		<p data-en="ZephtaCore uses a hybrid LoRa sync word to receive frames from both networks with matching radio parameters. The transmitter uses the correct sync word for each frame.">ZephtaCore usa una palabra de sincronía LoRa híbrida para recibir tramas de ambas redes cuando comparten parámetros de radio. Al transmitir usa la palabra de sincronía correspondiente a cada trama.</p>
 		<ul>
 			<li><strong>SX126x</strong> <span data-en="uses 0x14B4 in hybrid receive mode.">usa 0x14B4 en recepción híbrida.</span></li>
-			<li><strong>LR1110 / LR2021</strong> <span data-en="use 0x22 in hybrid receive mode. On the T1000-E (LR1110), a very strong Meshtastic signal can cause packet loss.">usan 0x22 en recepción híbrida. En el T1000-E (LR1110), una señal Meshtastic muy fuerte puede causar pérdidas de paquetes.</span></li>
+			<li><strong>LR11x0 / LR2021</strong> <span data-en="cannot use that word. They alternate between 0x2B and 0x12 during the preamble. At SF7, some messages from old MeshCore nodes with a short preamble may be lost. LR2021 has not been tested on a board.">no pueden usar esa palabra. Alternan la escucha entre 0x2B y 0x12 durante el preámbulo. A SF7 puede perderse algún mensaje de nodos MeshCore antiguos con preámbulo corto. LR2021 no se ha probado en placa.</span></li>
 		</ul>
 		<section aria-labelledby="demo-title" class="radio-demo">
 			<h2 id="demo-title" data-en="Reception diagram">Esquema de recepción</h2>

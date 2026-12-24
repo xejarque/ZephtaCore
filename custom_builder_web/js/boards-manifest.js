@@ -345,10 +345,6 @@ window.ZEPHTACORE_BOARDS = [
     recommendedRoles: ["companion"],
     desc: "Tarjeta ultra-fina con GPS, acelerómetro, botón SOS y transceptor Semtech LR1110.",
     descEn: "Thin card with GPS, an accelerometer, an SOS button and an LR1110 radio.",
-    notice: [
-      "El T1000-E puede perder paquetes Meshtastic cuando la señal recibida es muy fuerte.",
-      "The T1000-E can lose Meshtastic packets when the received signal is very strong."
-    ],
     defaultOffset: "0x00"
   },
   {
