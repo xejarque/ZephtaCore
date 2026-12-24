@@ -635,7 +635,12 @@ int CompanionMesh::mtNameOfRelay(uint8_t relay, char *out, size_t cap)
 void CompanionMesh::MtSink::onNodeInfo(uint32_t from, const mt::User &user)
 {
 	const char *name = user.long_name[0] ? user.long_name : user.short_name;
+	uint8_t known[32];
 
+	if (!mt::nodeInfoTaken(m.mtPeerKey(from, known) ? known : nullptr, user.has_public_key, user.public_key)) {
+		LOG_WRN("mt: NodeInfo of %08x without its known key, dropped", (unsigned)from);
+		return;
+	}
 	m._mtport.neighbours().setName(from, user.short_name);
 	m._mtport.noteRole(from, user.role);
 	m.mtUpsertContact(from, name, mt::createsContact(name[0] != '\0', user.has_public_key), false,
@@ -1020,24 +1025,18 @@ void CompanionMesh::mtStoreKey(uint32_t node, const uint8_t key[32])
 {
 	ContactInfo *c = mtContactOf(node);
 	uint8_t have[32];
-	mt::ContactKey result = mt::ContactKey::Same;
 
 	if (c && c->sync_since == node) {
-		result = mt::contactKeyPut(c->out_path, key);
-		if (result == mt::ContactKey::Stored) {
-			markContactsDirty();
+		if (mt::contactKeyPut(c->out_path, key) != mt::ContactKey::Stored) {
+			return;
 		}
+		markContactsDirty();
 	} else if (!_mt_loose_keys.get(node, have)) {
 		_mt_loose_keys.put(node, key);
-		result = mt::ContactKey::Stored;
-	} else if (memcmp(have, key, sizeof(have)) != 0) {
-		result = mt::ContactKey::Conflict;
+	} else {
+		return;
 	}
-	if (result == mt::ContactKey::Stored) {
-		LOG_INF("mt: key of %08x stored", (unsigned)node);
-	} else if (result == mt::ContactKey::Conflict) {
-		LOG_WRN("mt: node %08x sent another key, keeping the first", (unsigned)node);
-	}
+	LOG_INF("mt: key of %08x stored", (unsigned)node);
 }
 
 /* The app does not carry the node number: a contact it restored has none, and its path bytes are

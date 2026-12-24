@@ -2546,15 +2546,7 @@ TEST(mt_key_cache, "UNIT-MT-071", "The key cache answers the nodes it holds, a n
     CHECK(!c.get(20, out) && !c.get(30, out));
 }
 
-TEST(mt_key_set_eviction, "UNIT-MT-090", "The stored-node set forgets the oldest; a full key file keeps nodes online and drops only the first others") {
-    mt::NodeSet<2> s;
-    CHECK(!s.has(0) && !s.has(7));
-    s.add(7); s.add(8); s.add(7);                                   // already held: 7 is not added twice
-    CHECK(s.has(7) && s.has(8));
-    s.add(9);                                                       // full: 7, added longest ago, goes
-    CHECK(!s.has(7) && s.has(8) && s.has(9));
-    s.clear();
-    CHECK(!s.has(9));
+TEST(mt_key_set_eviction, "UNIT-MT-090", "A full key file keeps nodes online and drops only the first others") {
     auto online = [](uint32_t n, void*) { return n % 2 == 0; };     // even nodes are online
     mt::KeyEviction e(online, nullptr, 2);
     std::vector<uint32_t> kept;

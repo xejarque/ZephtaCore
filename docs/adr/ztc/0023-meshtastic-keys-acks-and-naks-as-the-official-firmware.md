@@ -28,8 +28,8 @@ from its sender (`NextHopRouter`) and an ACK that itself asks for an ACK, at hop
   (`adapters/datastore/MtKeyFile`, shared by both stores). At 120 keys, the size of the NodeDB on nRF52
   (`MAX_NUM_NODES`), the 15 keys learned longest ago of nodes not heard in the last 2 hours (`mt::OnlineNodes`) make
   room (`mt::KeyEviction`): Meshtastic drops the node heard longest ago, one at a time, and this keeps the file from
-  being rewritten for every new node. `MtKeyFile` remembers the last 16 nodes it found or stored
-  (`mt::NodeSet`, which replaces the companion's own list), so their next NodeInfo reads no flash. It opens PKI
+  being rewritten for every new node. A NodeInfo from a node whose key is known counts only with that key, in both
+  roles (`mt::nodeInfoTaken`, as `NodeDB::updateUser`), so each one reads the file. It opens PKI
   messages to it, acknowledges a text one that asks for an ACK (the text goes nowhere, as on a router with no phone),
   answers an ACK that asks for an ACK, and answers a `PKI_UNKNOWN_PUBKEY` NAK with its NodeInfo (ADR 0022).
 - In both roles, `mt::Bridge::handleFrame` takes a frame to our node number that nothing opens as Meshtastic

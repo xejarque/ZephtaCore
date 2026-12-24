@@ -11,6 +11,7 @@
 #if IS_ENABLED(CONFIG_ZEPHTACORE_MESHTASTIC)
 
 #include <helpers/meshtastic/MtConfig.h>
+#include <helpers/meshtastic/MtContactKey.h>
 #include <helpers/battery_curve.h>
 #include <Serial.h>
 #include <stdio.h>
@@ -108,9 +109,6 @@ void RepeaterMesh::mtStoreKey(uint32_t node, const uint8_t key[32])
 	case MTKEY_STORED:
 		LOG_INF("mt: key of %08x stored", (unsigned)node);
 		break;
-	case MTKEY_CONFLICT:
-		LOG_WRN("mt: node %08x sent another key, keeping the first", (unsigned)node);
-		break;
 	case MTKEY_FAILED:
 		LOG_WRN("mt: key of %08x not stored", (unsigned)node);
 		break;
@@ -130,9 +128,16 @@ void RepeaterMesh::mtSendAck(uint32_t to, uint32_t request_id, uint8_t hop_limit
 
 void RepeaterMesh::MtSink::onNodeInfo(uint32_t from, const mt::User &user)
 {
+	uint8_t known[32];
+	const bool has_known = m._store->getMtKey(from, known);
+
+	if (!mt::nodeInfoTaken(has_known ? known : nullptr, user.has_public_key, user.public_key)) {
+		LOG_WRN("mt: NodeInfo of %08x without its known key, dropped", (unsigned)from);
+		return;
+	}
 	m._mtport.neighbours().setName(from, user.short_name);
 	m._mtport.noteRole(from, user.role);
-	if (user.has_public_key) {
+	if (user.has_public_key && !has_known) {
 		m.mtStoreKey(from, user.public_key);
 	}
 }
