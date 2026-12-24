@@ -41,4 +41,11 @@ inline ContactKey contactKeyPut(uint8_t *out_path, const uint8_t key[kContactKey
 	return ContactKey::Stored;
 }
 
+/* Whether a NodeInfo is taken: from a node whose key we know (null: none) it must carry that same
+ * key, or nothing of it is used (NodeDB::updateUser). */
+inline bool nodeInfoTaken(const uint8_t *known, bool has_key, const uint8_t key[kContactKeySz])
+{
+	return !known || (has_key && memcmp(known, key, kContactKeySz) == 0);
+}
+
 }  // namespace mt

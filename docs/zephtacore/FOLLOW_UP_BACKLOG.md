@@ -64,7 +64,7 @@ Referencias principales:
 - [ ] Revisar el comentario de `promicro_sx1262/board.conf` («10 dBm in, ~30 dBm at the antenna»): las medidas del E22-900M30S dan ≈17-21 dBm.
 - [ ] **T20**: revisar `TLS_PEER_VERIFY_NONE` en MQTT.
 - [ ] **T21**: tratamiento del fallo de entropía.
-- [ ] **T22**: actualización de nombre y rol antes de comprobar la clave en `onNodeInfo`.
+- [x] **T22**: actualización de nombre y rol antes de comprobar la clave en `onNodeInfo` (#159).
 - [ ] **T23**: semilla del RTC al arrancar.
 - [ ] **T24**: distinguir volumen vacío frente a error de lectura en datastore general antes de formatear.
 - [ ] **T26 / Post-release físico**: flujos BLE físicos en las 4 interfaces + `mc.room`, archivo testigo en `/ext` de ThinkNode M1 fuera de `/ext/bbs`, fallo de montaje y cortes de alimentación durante `repair`/`reset`/compactación (además de huecos de matriz/CLI).
