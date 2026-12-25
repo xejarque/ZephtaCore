@@ -2393,6 +2393,8 @@ static uint32_t createMatchFile(Backend* b, const char* path, FileHeader hdr, co
 	int free_slot = -1;
 	int oldest_done = -1;
 	uint32_t oldest_done_ts = 0xFFFFFFFFu;
+	int idle = -1;
+	uint32_t idle_ts = 0xFFFFFFFFu;
 	int active_white = 0;
 	int active_black = 0;
 
@@ -2410,8 +2412,13 @@ static uint32_t createMatchFile(Backend* b, const char* path, FileHeader hdr, co
 		}
 		if (tmp.id >= id && tmp.id < UINT32_MAX) id = tmp.id + 1;
 		if (tmp.status == GAME_ACTIVE) {
-			if (white_is_key && matchSideOf(tmp, white_pub) >= 0) active_white++;
-			if (black_is_key && matchSideOf(tmp, black_pub) >= 0) active_black++;
+			if (white_is_key && matchCountsFor(tmp, white_pub)) active_white++;
+			if (black_is_key && matchCountsFor(tmp, black_pub)) active_black++;
+			if (now >= tmp.updated_at && now - tmp.updated_at >= MATCH_IDLE_SECS &&
+			    tmp.updated_at < idle_ts) {
+				idle_ts = tmp.updated_at;
+				idle = i;
+			}
 		} else if (tmp.updated_at <= oldest_done_ts) {
 			oldest_done_ts = tmp.updated_at;
 			oldest_done = i;
@@ -2426,6 +2433,7 @@ static uint32_t createMatchFile(Backend* b, const char* path, FileHeader hdr, co
 		hdr.count = (uint16_t)(slots + 1);
 	}
 	if (target_slot < 0) target_slot = oldest_done;
+	if (target_slot < 0) target_slot = idle;
 	if (target_slot < 0) return 0;
 
 	if (id == UINT32_MAX) return 0;
@@ -2433,7 +2441,7 @@ static uint32_t createMatchFile(Backend* b, const char* path, FileHeader hdr, co
 
 	MatchT rec;
 	initFn(rec, id, white_pub, white_name, black_pub, black_name, vs_bot, now);
-	rec.bot_white = (vs_bot && bot_white) ? 1 : 0;
+	rec.bot_white = bot_white ? 1 : 0;
 	uint32_t ofs = (uint32_t)(sizeof(hdr) + (size_t)target_slot * sizeof(MatchT));
 	if (!b->replaceRecord(path, &hdr, sizeof(hdr), ofs, &rec, sizeof(rec),
 				     sizeof(hdr) + hdr.count * sizeof(rec))) {

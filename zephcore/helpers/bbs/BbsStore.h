@@ -270,6 +270,7 @@ public:
 	const BulletinRecord* getBulletinByKey(const char* key) const;
 
 	/* Games & Hall of Fame (Phase 2) */
+	/* bot_white: the caller has Black, against the bot or a user. 0 with no place left. */
 	uint32_t createChessMatch(const uint8_t* white_pub, const char* white_name,
 				  const uint8_t* black_pub, const char* black_name,
 				  bool vs_bot, bool bot_white, uint32_t now);

@@ -4847,3 +4847,61 @@ TEST(bbs_password_colon, "ZTC-BBS-087", "A BBS or room password with ':' is take
 	CHECK(send("@B1:ROOM_AUTH:3:x") == "@B1:ERR:3:0/0:BAD_PASS");
 	CHECK(send("@B1:ROOM_AUTH:4:x:y") == "@B1:OK:4:1/1:authed=1");
 }
+
+namespace {
+/* The same checks for both games, which share the match file code. */
+template <typename MatchT>
+void checkMatchLimits(uint32_t (bbs::BbsStore::*create)(const uint8_t*, const char*, const uint8_t*, const char*,
+							bool, bool, uint32_t),
+		      bool (bbs::BbsStore::*get)(uint32_t, MatchT&), bool (bbs::BbsStore::*save)(const MatchT&),
+		      int max_matches)
+{
+	MemBackend backend;
+	bbs::BbsStore store;
+	CHECK(store.begin(&backend, bbs::LANG_EN));
+	const uint32_t t0 = 1700000000u, days30 = 30u * 86400u;
+	const uint8_t none[32] = {}, victim[32] = {1}, foe[32] = {2};
+	auto start = [&](const uint8_t* w, const uint8_t* b, bool bot, bool black_starts, uint32_t now) {
+		return (store.*create)(w, "w", b, "b", bot, black_starts, now);
+	};
+	/* Challenges the victim never answered, whichever side it was given, take nothing from it. */
+	uint32_t ids[bbs::MAX_ACTIVE_MATCHES_PER_KEY];
+	for (int i = 0; i < bbs::MAX_ACTIVE_MATCHES_PER_KEY; i++) {
+		ids[i] = i % 2 ? start(foe, victim, false, false, t0) : start(victim, foe, false, true, t0);
+		CHECK(ids[i] != 0);
+	}
+	CHECK(start(foe, none, true, false, t0) == 0);
+	for (int i = 0; i < bbs::MAX_ACTIVE_MATCHES_PER_KEY - 1; i++) CHECK(start(victim, none, true, false, t0) != 0);
+	/* One it answered with a move does count. */
+	MatchT m;
+	CHECK((store.*get)(ids[0], m) && !bbs::botToMove(m));
+	m.turn = 1;
+	CHECK((store.*save)(m));
+	CHECK(start(victim, none, true, false, t0) == 0);
+
+	uint8_t key[32] = {3};
+	for (int n = 2 * bbs::MAX_ACTIVE_MATCHES_PER_KEY - 1; n < max_matches; n++) {
+		key[1] = (uint8_t)(n / bbs::MAX_ACTIVE_MATCHES_PER_KEY);
+		CHECK(start(key, none, true, false, t0 + 10) != 0);
+	}
+	/* Full: only the match longest without a move goes, and only after 30 days. */
+	CHECK((store.*get)(ids[1], m));
+	m.updated_at = t0 - 5;
+	CHECK((store.*save)(m));
+	key[1] = 0xFF;
+	CHECK(start(key, none, true, false, t0 - 6) == 0);
+	CHECK(start(key, none, true, false, t0 - 6 + days30) == 0);
+	CHECK(start(key, none, true, false, t0 - 5 + days30) == (uint32_t)max_matches + 1);
+	CHECK(!(store.*get)(ids[1], m) && (store.*get)(ids[0], m));
+	CHECK(start(key, none, true, false, t0 - 5 + days30) == 0);
+}
+}  // namespace
+
+TEST(bbs_match_limits, "ZTC-BBS-090", "A challenge counts for the challenged player once they move, and a full game file gives up a match idle for 30 days")
+{
+	using Store = bbs::BbsStore;
+	checkMatchLimits<bbs::ChessMatch>(&Store::createChessMatch, &Store::getChessMatch, &Store::saveChessMatch,
+					  bbs::MAX_CHESS_MATCHES);
+	checkMatchLimits<bbs::CheckersMatch>(&Store::createCheckersMatch, &Store::getCheckersMatch,
+					     &Store::saveCheckersMatch, bbs::MAX_CHECKERS_MATCHES);
+}

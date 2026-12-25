@@ -89,8 +89,10 @@ static constexpr uint32_t NOTIFY_COOLDOWN_SECS = 300;
 static constexpr uint16_t DEFAULT_ELO = 1200;
 static constexpr int MAX_CHESS_MATCHES = 16;
 static constexpr int MAX_CHECKERS_MATCHES = 16;
-/* Active matches one key may hold in each game; an active match is never evicted. */
+/* Active matches one key may hold in each game. */
 static constexpr int MAX_ACTIVE_MATCHES_PER_KEY = 4;
+/* A full game file gives up an active match only after this long without a move. */
+static constexpr uint32_t MATCH_IDLE_SECS = 30u * 86400u;
 /* Door points one user can earn per day. */
 static constexpr uint16_t DOORS_DAILY_POINTS_MAX = 100;
 

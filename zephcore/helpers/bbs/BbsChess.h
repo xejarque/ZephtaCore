@@ -41,7 +41,7 @@ struct ChessMatch {
 	uint8_t castling;   // bit0=WK, bit1=WQ, bit2=BK, bit3=BQ
 	int8_t ep_sq;       // -1 or 0..63
 	uint8_t halfmove;
-	uint8_t bot_white;  // vs_bot only: 1 when the bot has White
+	uint8_t bot_white;  // 1 when Black started the match, so with vs_bot the bot has White
 	uint16_t fullmove;
 	uint32_t id;
 	uint32_t updated_at;
@@ -64,6 +64,14 @@ inline int matchSideOf(const MatchT& m, const uint8_t* pub)
 	if (!bot_w && memcmp(m.white_pub, pub, PUBKEY_LEN) == 0) return 0;
 	if (!bot_b && memcmp(m.black_pub, pub, PUBKEY_LEN) == 0) return 1;
 	return -1;
+}
+
+/* Whether pub started the match or has moved in it: a challenge left unanswered takes none of its places. */
+template <typename MatchT>
+inline bool matchCountsFor(const MatchT& m, const uint8_t* pub)
+{
+	const int side = matchSideOf(m, pub);
+	return side == (m.bot_white ? 1 : 0) || (side >= 0 && (m.fullmove > 1 || m.turn > side));
 }
 
 template <typename MatchT>

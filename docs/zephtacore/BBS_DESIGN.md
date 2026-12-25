@@ -128,8 +128,10 @@ A user record is written
 5 s after it is created or edited; `last_seen` alone at most every 10 minutes. Adverts write nothing.
 
 - `/bbs/games/chess.dat`, `/bbs/games/checkers.dat` — header plus `ChessMatch` / `CheckersMatch` slots, written in
-  place. A key may have `MAX_ACTIVE_MATCHES_PER_KEY` (4) active matches of each game; a new match takes a free or
-  finished slot and never evicts an active one.
+  place. A key may have `MAX_ACTIVE_MATCHES_PER_KEY` (4) active matches of each game, counting those it started or has
+  moved in: challenges it never answered do not use up its places. A new match takes a free or finished slot; with
+  none left it replaces the active match longest without a move, if that is 30 days or more
+  (`MATCH_IDLE_SECS`), and is refused otherwise.
 
 - `/bbs/feeds/cache.dat` (feeds builds only) — header plus one `FeedCache` (weather, solar, up to 6 RSS items), one
   atomic replace per poll. It is derived data: one that cannot be read back is dropped and refetched, and a loaded one
