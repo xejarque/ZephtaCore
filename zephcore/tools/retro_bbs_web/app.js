@@ -193,7 +193,8 @@
     appendLog('line-rx', `<< [${fromHex.slice(0, 8)}${snrText}] ${text}`);
     tone(1320, 40, 'sine', 0.025);
 
-    if (!text.startsWith('@B1:')) {
+    // Any node can send us a text: only the BBS we talk to answers.
+    if (!text.startsWith('@B1:') || fromHex !== state.selectedPkHex) {
       return;
     }
     const parts = text.split(':');
@@ -730,9 +731,13 @@
     return out;
   }
 
+  // Chess: c;id;status;side;last;fen. Checkers: k;id;status;turn;[side;]last;board.
+  const GAME_PAYLOAD = /^(c;\d+;\d+;[wb];[^;]*;([^/; ]+\/){7}[^/; ]+( .*)?|k;\d+;\d+;[wb];([wb];)?[^;]*;[wWbB.]{32})$/;
+
   function applyGamePayload(payload) {
+    if (!GAME_PAYLOAD.test(payload)) return;
     const p = payload.split(';');
-    if (p[0] === 'c' && p.length >= 6) {
+    if (p[0] === 'c') {
       const id = Number(p[1]);
       const status = Number(p[2]);
       const fourth = p[3];
@@ -742,7 +747,7 @@
       const mySide = (state.activeGame && state.activeGame.id === id && state.activeGame.kind === 'c')
         ? state.activeGame.mySide : fourth;
       state.activeGame = { kind: 'c', id, status, turn: curTurn, mySide, lastMove: p[4], fenOrBoard: fen };
-    } else if (p[0] === 'k') {
+    } else {
       const id = Number(p[1]);
       const status = Number(p[2]);
       const turn = p[3];

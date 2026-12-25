@@ -82,6 +82,9 @@ async function connect(answer = () => null) {
   return { els, sent, v3, log, title: () => els["lbl-game-title"]?.textContent || "" };
 }
 
+const CHESS = "c;7;0;w;-;rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+const CHECKERS = "k;9;0;w;b;-;wwwwwwwwwwww........bbbbbbbbbbbb";
+
 test("a V3 text is shown without the last byte of its timestamp", async () => {
   const p = await connect();
   p.v3(OTHER, "hola");
@@ -93,4 +96,39 @@ test("a V3 reply of the BBS resolves the request it answers", async () => {
   const p = await connect((t) => (t.startsWith("@B1:HELLO:") ? `@B1:OK:${t.split(":")[2]}:1/1:n=Hill;lang=es;mail=3` : null));
   await p.els["btn-hello"].onclick();
   assert.equal(p.els["st-bbs"].textContent, "BBS: Hill (es)");
+});
+
+test("only the selected BBS answers a request or changes the game", async () => {
+  const p = await connect();
+  p.v3(OTHER, `@B1:OK:1:1/1:${CHESS}`);
+  await tick();
+  assert.equal(p.title(), "");
+  const hello = p.els["btn-hello"].onclick();
+  await tick();
+  p.v3(OTHER, "@B1:OK:1:1/1:n=Fake;lang=es");
+  await tick();
+  assert.equal(p.els["st-bbs"], undefined);  // the page has not touched its status bar
+  p.v3(BBS, "@B1:OK:1:1/1:n=Hill;lang=es");
+  await hello;
+  assert.equal(p.els["st-bbs"].textContent, "BBS: Hill (es)");
+  p.v3(BBS, `@B1:OK:x:1/1:${CHESS}`);
+  await tick();
+  assert.equal(p.title(), "Chess #7");
+});
+
+test("a game with missing fields is ignored and the page goes on", async () => {
+  const p = await connect();
+  for (const bad of ["k;9", "k;9;0;w;-", "k;9;0;w;b;-;ww", "k;x;0;w;b;-;" + ".".repeat(32), "k;9;0;;-;" + ".".repeat(32),
+    "c;7;0;w;-", "c;7;0;w;-;", "c;7;0;w;-;8/8 w", "c;7;0;;-;8/8/8/8/8/8/8/8 w"]) {
+    p.v3(BBS, `@B1:OK:x:1/1:${bad}`);
+    await tick();
+    assert.equal(p.title(), "", bad);
+  }
+  p.v3(BBS, `@B1:OK:x:1/1:${CHECKERS}`);
+  await tick();
+  assert.equal(p.title(), "Checkers #9");
+  p.v3(BBS, "@B1:OK:x:1/1:k;9;0;b;c3-d4;" + "w".repeat(32));
+  await tick();
+  assert.match(p.els["lbl-game-meta"].textContent, /Turn: B \| You: B \| Last: c3-d4/);
+  assert.ok(!p.log("terminal-log").some((l) => l.includes("Serial stopped")));
 });
