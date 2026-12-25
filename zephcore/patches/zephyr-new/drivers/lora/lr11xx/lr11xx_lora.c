@@ -868,15 +868,19 @@ static int lr11xx_rx_read(const struct device *dev, uint32_t irq, uint8_t *buf, 
 			 * SignalRssiPkt. Conversions as lr11xx_radio_get_lora_pkt_status(). */
 			static const uint8_t pkt_status_cmd[2] = { 0x02, 0x04 };
 			uint8_t pkt_raw[3] = { 0 };
+			uint8_t pld_len = MIN(rx_stat.pld_len_in_bytes, size);
 
-			lr11xx_hal_read(ctx, pkt_status_cmd, sizeof(pkt_status_cmd),
-					pkt_raw, sizeof(pkt_raw));
-			*rssi = -(int16_t)(pkt_raw[0] >> 1);
-			*snr = (int8_t)(((int8_t)pkt_raw[1] + 2) >> 2);
-			data->last_snr_x4 = (int8_t)pkt_raw[1];
-
-			len = MIN(rx_stat.pld_len_in_bytes, size);
-			lr11xx_regmem_read_buffer8(ctx, buf, rx_stat.buffer_start_pointer, len);
+			if (lr11xx_hal_read(ctx, pkt_status_cmd, sizeof(pkt_status_cmd), pkt_raw,
+					    sizeof(pkt_raw)) == LR11XX_HAL_STATUS_OK &&
+			    lr11xx_regmem_read_buffer8(ctx, buf, rx_stat.buffer_start_pointer,
+						       pld_len) == LR11XX_STATUS_OK) {
+				*rssi = -(int16_t)(pkt_raw[0] >> 1);
+				*snr = (int8_t)(((int8_t)pkt_raw[1] + 2) >> 2);
+				data->last_snr_x4 = (int8_t)pkt_raw[1];
+				len = pld_len;
+			} else {
+				LOG_ERR("RX: packet read failed");
+			}
 		} else {
 			LOG_WRN("RX: invalid length");
 		}

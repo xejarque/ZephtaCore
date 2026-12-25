@@ -1740,16 +1740,20 @@ static int lr20xx_rx_read(const struct device *dev, uint32_t irq, uint8_t *buf, 
 		return -EIO;
 	}
 
-	lr20xx_radio_common_get_rx_packet_length(ctx, &pkt_len);
-	if (pkt_len == 0 || pkt_len > 255) {
+	if (lr20xx_radio_common_get_rx_packet_length(ctx, &pkt_len) != LR20XX_STATUS_OK ||
+	    pkt_len == 0 || pkt_len > 255) {
 		LOG_WRN("RX: invalid len %d", pkt_len);
 		lr20xx_radio_fifo_clear_rx(ctx);
 		return -EIO;
 	}
 
-	lr20xx_radio_lora_get_packet_status(ctx, &pkt_stat);
 	len = MIN(pkt_len, size);
-	lr20xx_radio_fifo_read_rx(ctx, buf, (uint16_t)len);
+	if (lr20xx_radio_lora_get_packet_status(ctx, &pkt_stat) != LR20XX_STATUS_OK ||
+	    lr20xx_radio_fifo_read_rx(ctx, buf, (uint16_t)len) != LR20XX_STATUS_OK) {
+		LOG_ERR("RX: packet read failed");
+		lr20xx_radio_fifo_clear_rx(ctx);
+		return -EIO;
+	}
 
 	/* The packet RSSI, as on the other families. The callback carries whole
 	 * dB; the quarter-dB reading is kept for lr20xx_get_last_snr_x4(). */

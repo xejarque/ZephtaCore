@@ -10,6 +10,8 @@
 #define LOG_WRN(...) ((void)0)
 #define LOG_DBG(...) ((void)0)
 #define LOG_INF(...) ((void)0)
+#undef LOG_ERR
+#define LOG_ERR(...) ((void)0)
 #undef MIN
 #undef CLAMP
 #undef ARG_UNUSED
@@ -172,6 +174,48 @@ TEST(boost_lr20xx, "ZTC-LRRX-003", "LR20xx: RX boost changed during a CAD is wri
 		CHECK(lr20xx_rx_rearm_prep(&dev, false) == 0 && calls == 1);
 		lr20xx_set_rx_boost(&dev, !on);
 		CHECK(boost == !on && calls == 2);
+	}
+}
+
+TEST(read_lr11xx, "ZTC-LRRX-005", "LR11xx: a packet whose length, status or content could not be read is an error, not a packet") {
+	using namespace lr11;
+	const lr11xx_config cfg;
+	for (int fail = 0; fail <= 3; fail++) {
+		lr11xx_data d = {};
+		const struct device dev = {&d, &cfg};
+		uint8_t buf[8] = {};
+		int16_t rssi = 7;
+		int8_t snr = 7;
+		d.last_snr_x4 = 7;
+		calls = 0;
+		fail_at = fail;
+		const int len = lr11xx_rx_read(&dev, LR11XX_SYSTEM_IRQ_RX_DONE, buf, sizeof(buf), &rssi, &snr);
+		CHECK(d.in_standby);
+		if (fail == 0) {
+			CHECK(len == 3 && buf[2] == 0xA5 && rssi == -50 && snr == 10 && d.last_snr_x4 == 40);
+		} else {
+			CHECK(len == -EIO && rssi == 7 && snr == 7 && d.last_snr_x4 == 7);
+		}
+	}
+}
+
+TEST(read_lr20xx, "ZTC-LRRX-006", "LR20xx: a packet whose length, status or content could not be read is an error, and the FIFO is emptied") {
+	using namespace lr20;
+	for (int fail = 0; fail <= 3; fail++) {
+		lr20xx_data d = {};
+		const struct device dev = {&d};
+		uint8_t buf[8] = {};
+		int16_t rssi = 7;
+		int8_t snr = 7;
+		d.last_snr_x4 = 7;
+		calls = fifo_clears = 0;
+		fail_at = fail;
+		const int len = lr20xx_rx_read(&dev, LR20XX_SYSTEM_IRQ_RX_DONE, buf, sizeof(buf), &rssi, &snr);
+		if (fail == 0) {
+			CHECK(len == 3 && buf[2] == 0xA5 && rssi == -50 && snr == 10 && d.last_snr_x4 == 40 && fifo_clears == 0);
+		} else {
+			CHECK(len == -EIO && rssi == 7 && snr == 7 && d.last_snr_x4 == 7 && fifo_clears == 1);
+		}
 	}
 }
 
