@@ -25,8 +25,15 @@ execute_process(COMMAND "${Python3_EXECUTABLE}" "${ZTC_SX_HAL_EXTRACT}"
   "${SX126X_PATCH}" "${ZTC_LORA_RADIO_PATCH}" "${CMAKE_CURRENT_BINARY_DIR}/ztc_sx_hal.inc"
   COMMAND_ERROR_IS_FATAL ANY)
 
+set(ZTC_ROLES_EXTRACT "${CMAKE_CURRENT_LIST_DIR}/support/ztc_extract_roles.py")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+  "${ZTC_ROLES_EXTRACT}" "${PRODUCTION}/app/RepeaterRoom.cpp")
+execute_process(COMMAND "${Python3_EXECUTABLE}" "${ZTC_ROLES_EXTRACT}"
+  "${PRODUCTION}" "${CMAKE_CURRENT_BINARY_DIR}" COMMAND_ERROR_IS_FATAL ANY)
+
 target_sources(zephcore_unit PRIVATE
   unit/ztc_sx_hal_tests.cpp
+  unit/ztc_room_tests.cpp
   unit/ztc_sx_sync_tests.cpp
   unit/foreign_relay_tests.cpp
   unit/meshtastic_tests.cpp
