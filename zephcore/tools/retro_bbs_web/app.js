@@ -364,7 +364,7 @@
         const txt = new TextDecoder().decode(u8.slice(20));
         appendRoomLog('line-rx', pkHex, senderPrefix, ts, txt);
       } else {
-        const txt = new TextDecoder().decode(u8.slice(15));
+        const txt = new TextDecoder().decode(u8.slice(16));
         handleIncomingBbsText(pkHex, txt, ` ${(snrRaw / 4).toFixed(1)}dB`);
       }
       sendCompanionFrame(new Uint8Array([CMD_SYNC_NEXT_MSG]));
