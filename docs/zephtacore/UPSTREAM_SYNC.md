@@ -96,7 +96,7 @@ Every upstream-owned file modified by ZephtaCore is listed here with its reason.
 | `zephcore/adapters/transport/ZephyrUartStream.cpp` | Leave the ISR loop when the RX ring is full (patch 0023) | Upstream PR candidate |
 | `zephcore/adapters/board/zephyr_poweroff.{c,h}` & `app/PowerPolicy.{h,cpp}` | `zephcore_power_off_low_battery()`, `ZEPHCORE_BATTERY_WAKE` LPCOMP prep, `msUntilNextCheck()`, `AutoShutdownCli` | `AutoShutdownCli.h` (ADR 0017) |
 | `zephcore/app/RepeaterMesh.{h,cpp}` & `RepeaterUplink.cpp` | Meshtastic repeater hooks, `mc.fw.*` firewall, `#pong` ping bot, virtual room and BBS secondary identities, `setperm` role 0 also removing the key from the room ACL, BBS sync TX accounting, `mc.neighbors`, `zc.stats`/`zc.tx.stalls`, rescue note, `uplink` reply cap, advert timer jitter | `AdvertJitter.h`, `MtRelayPort.{h,cpp}`, `RepeaterMeshtastic.cpp`, `RepeaterRoom.cpp`, `PingBot.h`, `McFirewall.h`, `RxStats.h`, `VirtualRoom.h` |
-| `zephcore/app/RoomServerMesh.{h,cpp}` | Read-only guest reply/ACK, `timeSyncTick()` post/sync cursor shift, `zc.stats`/`zc.tx.stalls`, rescue hooks | `ZInfo.h`, `TxStall.h`, `MeshTimeSync.h` |
+| `zephcore/app/RoomServerMesh.{h,cpp}` | Read-only guest reply/ACK, failed-login limit under `allow_read_only`, `timeSyncTick()` post/sync cursor shift, `zc.stats`/`zc.tx.stalls`, rescue hooks | `ZInfo.h`, `TxStall.h`, `MeshTimeSync.h` |
 | `zephcore/src/server_main_common.cpp` | External BBS first-boot volume preservation and server `PowerPolicy` tick/wake (`ZEPHCORE_BATTERY_WAKE`) and `RescueCopy` boot sync/format preservation/command follow | `PowerPolicy.{h,cpp}`, `RescueCopy.{h,cpp}` |
 | `zephcore/helpers/LoRaConfig.h` & `zephcore/Kconfig` | Meshtastic CR=6 default, byte-budget `ZEPHCORE_OFFLINE_QUEUE_BYTES` (ADR 0030), `DT_HAS_COMPAT` `ZEPHCORE_UI_JOYSTICK` | `zephcore/Kconfig` |
 | `zephcore/boards/common/nrf52_partitions_sdv{6,7}.dtsi`, `.github/workflows/build.yml` | Expose the application origin and compile the internal reservation profiles without packaging | `bbs_lite.conf`, `bbs_lite.overlay` |
@@ -142,6 +142,7 @@ Generic improvements currently carried in ZephtaCore that do not depend on Mesht
 7. **Server & uplink polish:**
    - `RoomServerMesh`: ACK and reply `"Error: room is read-only"` when a guest attempts to post so companion apps stop retrying (`c6e4958c` drops without ACK).
    - `RoomServerMesh::timeSyncTick()`: shift `posts[k].post_timestamp`, `client->extra.room.sync_since`, and `push_post_timestamp` on a forward time-sync step.
+   - `RoomServerMesh::onAnonDataRecv()`: count a wrong non-blank password under `allow_read_only`, and with the limit spent give guest access without comparing passwords.
    - `RepeaterUplink`: bound `handleUplinkCommand()` replies with `cap` instead of `CLI_REPLY_SIZE`.
 8. **Build, DTS & board ergonomics:**
    - `cmake/zephyr_patches.cmake`: `file(LOCK ...)` guard so concurrent `west build` invocations sharing one Zephyr checkout do not race on patch application.

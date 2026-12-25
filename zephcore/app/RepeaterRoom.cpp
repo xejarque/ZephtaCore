@@ -472,7 +472,10 @@ void RepeaterMesh::onSecondaryAnonDataRecv(mesh::Packet *packet, const uint8_t *
 	}
 
 	if (client == nullptr) {
-		if (_room_login_fail_limiter.blocked(getRTCClock()->getCurrentTime())) {
+		/* With the failed-login limit spent no password counts, the right one included:
+		 * an open or read-only room still gives what its access mode gives. */
+		const bool blocked = _room_login_fail_limiter.blocked(getRTCClock()->getCurrentTime());
+		if (blocked && _prefs.vroom.access == vroom::ACCESS_PRIVATE) {
 			LOG_WRN("Room login rate-limited");
 			return;
 		}
@@ -486,10 +489,10 @@ void RepeaterMesh::onSecondaryAnonDataRecv(mesh::Packet *packet, const uint8_t *
 
 		bool admin_match = mesh::Utils::constantTimeEqual(received, admin_pw, sizeof(received));
 		bool room_pw_match = mesh::Utils::constantTimeEqual(received, room_pw, sizeof(received));
-		if (_prefs.password[0] == 0) {
+		if (blocked || _prefs.password[0] == 0) {
 			admin_match = false;
 		}
-		if (_prefs.vroom.password[0] == 0) {
+		if (blocked || _prefs.vroom.password[0] == 0) {
 			room_pw_match = false;
 		}
 
@@ -501,6 +504,9 @@ void RepeaterMesh::onSecondaryAnonDataRecv(mesh::Packet *packet, const uint8_t *
 				LOG_WRN("Incorrect virtual room password");
 			}
 			return;
+		}
+		if (!admin_match && !room_pw_match && !blocked && received[0] != 0) {
+			_room_login_fail_limiter.allow(getRTCClock()->getCurrentTime());
 		}
 
 		client = _room_acl.putClient(sender, 0);

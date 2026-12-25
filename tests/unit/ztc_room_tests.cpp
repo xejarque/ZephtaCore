@@ -1,4 +1,4 @@
-// The virtual room (app/RepeaterRoom.cpp), compiled from its source over a fake repeater.
+// The virtual room and the server roles' login and CLI paths, compiled from app/*.cpp over a fake mesh.
 #include "test.h"
 #include "dispatcher_fixture.h"
 #include <Serial.h>
@@ -168,6 +168,11 @@ struct RoleMesh : mesh::Mesh {
 	{
 		return createDatagram(type, dest, secret, data, len);
 	}
+	mesh::Packet *createPathReturn(const mesh::Identity &dest, const uint8_t *secret, const uint8_t *, uint8_t,
+				       uint8_t type, const uint8_t *data, size_t len)
+	{
+		return createDatagram(type, dest, secret, data, len);
+	}
 	mesh::Packet *createPathReturnFrom(const mesh::LocalIdentity &, const mesh::Identity &dest,
 					   const uint8_t *secret, const uint8_t *, uint8_t, uint8_t type,
 					   const uint8_t *data, size_t len)
@@ -230,7 +235,18 @@ struct RepeaterMesh : RoleMesh {
 	bool roomHandleCommand(uint32_t sender_timestamp, const char *command, char *reply);
 };
 
+struct RoomServerMesh : RoleMesh {
+	using RoleMesh::RoleMesh;
+
+	RateLimiter login_fail_limiter{4, 180};
+	uint32_t next_push = 0;
+
+	void onAnonDataRecv(mesh::Packet *packet, const uint8_t *secret, const mesh::Identity &sender, uint8_t *data,
+			    size_t len) override;
+};
+
 #define Utils RoleUtils
+#include "ztc_role_room_server.inc"
 #include "ztc_role_repeater.inc"
 #include "ztc_role_room.inc"
 #undef Utils
@@ -276,12 +292,59 @@ std::string hexKey(uint8_t n, size_t bytes = PUB_KEY_SIZE)
 	return hex;
 }
 
+/* Role in the login reply, -1 without a reply. */
+template <typename Node> int loginReply(Fixture<Node> &f, void (Node::*recv)(mesh::Packet *, const uint8_t *,
+				const mesh::Identity &, uint8_t *, size_t),
+				uint8_t n, const char *password, uint32_t timestamp, uint32_t sync_since)
+{
+	uint8_t data[64] = {};
+	uint8_t secret[PUB_KEY_SIZE] = {n};
+	memcpy(data, &timestamp, 4);
+	memcpy(&data[4], &sync_since, 4);
+	memcpy(&data[8], password, strlen(password));
+	mesh::Packet *pkt = f.mesh.obtainNewPacket();
+	CHECK(pkt != nullptr);
+	pkt->header = (PAYLOAD_TYPE_ANON_REQ << PH_TYPE_SHIFT) | ROUTE_TYPE_FLOOD;
+	pkt->path_len = 0;
+	f.mesh.sent.clear();
+	(f.mesh.*recv)(pkt, secret, key(n), data, 8 + 16);
+	f.pool.free(pkt);
+	f.drop();
+	if (f.mesh.sent.empty()) {
+		return -1;
+	}
+	CHECK(f.mesh.sent[0].dest.matches(key(n)));
+	return f.mesh.sent[0].data[7] & PERM_ACL_ROLE_MASK;
+}
+
+struct RoomServer : Fixture<RoomServerMesh> {
+	uint32_t stamp = RTC_START;
+
+	RoomServer()
+	{
+		strcpy(mesh._prefs.password, "admin-pw");
+		strcpy(mesh._prefs.guest_password, "member-pw");
+	}
+	int login(uint8_t n, const char *password)
+	{
+		return loginReply(*this, &RoomServerMesh::onAnonDataRecv, n, password, ++stamp, 0);
+	}
+};
+
 struct Room : Fixture<RepeaterMesh> {
+	uint32_t stamp = RTC_START;
+
 	Room()
 	{
 		mesh.store.room_id = mesh._room_id = key(2);
 		mesh._room_id_loaded = true;
 		mesh._prefs.vroom.enabled = 1;
+		strcpy(mesh._prefs.password, "admin-pw");
+		strcpy(mesh._prefs.vroom.password, "member-pw");
+	}
+	int login(uint8_t n, const char *password, uint32_t sync_since = 0)
+	{
+		return loginReply<RepeaterMesh>(*this, &RepeaterMesh::onSecondaryAnonDataRecv, n, password, ++stamp, sync_since);
 	}
 	std::string cli(const std::string &line)
 	{
@@ -405,4 +468,59 @@ TEST(ztc_room_setperm_prefix, "ZTC-ROOM-004", "A prefix names one client: the re
 	CHECK(f.cli("setperm 00 " + hexKey(a, 1)) == "OK");
 	CHECK(f.mesh._room_acl.getClient(key(a).pub_key, PUB_KEY_SIZE) == nullptr);
 	CHECK(f.mesh._room_acl.getClient(key(b).pub_key, PUB_KEY_SIZE) != nullptr);
+}
+
+TEST(ztc_room_login_limit, "ZTC-ROOM-005", "Guessing passwords in an open or read-only virtual room spends the limit, then only the mode's access is given") {
+	for (uint8_t access : {vroom::ACCESS_OPEN, vroom::ACCESS_READ_ONLY}) {
+		const int by_mode = access == vroom::ACCESS_OPEN ? PERM_ACL_READ_WRITE : PERM_ACL_GUEST;
+		Room f;
+		f.mesh._prefs.vroom.access = access;
+		CHECK(f.login(20, "admin-pw") == PERM_ACL_ADMIN);
+		CHECK(f.login(21, "member-pw") == PERM_ACL_READ_WRITE);
+		for (int i = 0; i < 10; i++) {
+			CHECK(f.login((uint8_t)(30 + i), "") == by_mode);   // a blank password is not a guess
+		}
+		for (int i = 0; i < 4; i++) {
+			CHECK(f.login(50, "wrong") == by_mode);
+		}
+		CHECK(f.login(50, "admin-pw") == by_mode);
+		CHECK(f.login(51, "member-pw") == by_mode);
+		CHECK(f.login(52, "") == by_mode);
+		CHECK(f.login(20, "admin-pw") == PERM_ACL_ADMIN);   // known clients keep their role
+		CHECK(f.login(20, "") == PERM_ACL_ADMIN);
+		CHECK(f.login(21, "member-pw") == PERM_ACL_READ_WRITE);
+
+		f.advance(180000);
+		CHECK(f.login(50, "admin-pw") == PERM_ACL_ADMIN);
+	}
+	Room p;
+	p.mesh._prefs.vroom.access = vroom::ACCESS_PRIVATE;
+	for (int i = 0; i < 4; i++) {
+		CHECK(p.login(50, "wrong") == -1);
+	}
+	CHECK(p.login(50, "admin-pw") == -1);
+}
+
+TEST(ztc_room_server_login_limit, "ZTC-ROOM-006", "Guessing passwords in a room server with allow.read.only spends the limit, then only guest access is given") {
+	RoomServer f;
+	f.mesh._prefs.allow_read_only = 1;
+	CHECK(f.login(20, "admin-pw") == PERM_ACL_ADMIN);
+	for (int i = 0; i < 10; i++) {
+		CHECK(f.login((uint8_t)(30 + i), "") == PERM_ACL_GUEST);
+	}
+	CHECK(f.login(21, "member-pw") == PERM_ACL_READ_WRITE);
+	for (int i = 0; i < 4; i++) {
+		CHECK(f.login(50, "wrong") == PERM_ACL_GUEST);
+	}
+	CHECK(f.login(50, "admin-pw") == PERM_ACL_GUEST);
+	CHECK(f.login(51, "member-pw") == PERM_ACL_GUEST);
+	CHECK(f.login(20, "admin-pw") == PERM_ACL_ADMIN);
+	f.advance(180000);
+	CHECK(f.login(50, "admin-pw") == PERM_ACL_ADMIN);
+
+	RoomServer closed;
+	for (int i = 0; i < 4; i++) {
+		CHECK(closed.login(50, "wrong") == -1);
+	}
+	CHECK(closed.login(50, "admin-pw") == -1);
 }
