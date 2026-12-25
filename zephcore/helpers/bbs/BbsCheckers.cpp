@@ -153,13 +153,14 @@ int evalBoard(const CheckersMatch& m)
 
 struct CkSearchCtx {
 	uint32_t nodes;
+	uint32_t limit;  // where the root move being searched stops
 	static constexpr uint32_t MAX_NODES = 3500;
 	CheckersMove lists[5][48];
 };
 
 int alphabeta(CheckersMatch& m, int depth, int alpha, int beta, CkSearchCtx& ctx)
 {
-	if (ctx.nodes >= CkSearchCtx::MAX_NODES || depth <= 0) {
+	if (ctx.nodes >= ctx.limit || depth <= 0) {
 		ctx.nodes++;
 		return evalBoard(m);
 	}
@@ -177,7 +178,7 @@ int alphabeta(CheckersMatch& m, int depth, int alpha, int beta, CkSearchCtx& ctx
 		if (sc > best) best = sc;
 		if (best > alpha) alpha = best;
 		if (alpha >= beta) break;
-		if (ctx.nodes >= CkSearchCtx::MAX_NODES) break;
+		if (ctx.nodes >= ctx.limit) break;
 	}
 	return best;
 }
@@ -299,12 +300,13 @@ bool checkersComputeBotMove(const CheckersMatch& m, char* move_out, size_t cap)
 	for (int i = 0; i < n; i++) {
 		CheckersMatch next = m;
 		applyMoveUnchecked(next, moves[i]);
+		/* An equal share of what is left, so the last moves are searched too. */
+		ctx.limit = ctx.nodes + (CkSearchCtx::MAX_NODES - ctx.nodes) / (uint32_t)(n - i);
 		int sc = -alphabeta(next, 3, -20000, 20000, ctx);
 		if (sc > best_score) {
 			best_score = sc;
 			best_idx = i;
 		}
-		if (ctx.nodes >= CkSearchCtx::MAX_NODES) break;
 	}
 	checkersMoveToStr(moves[best_idx], move_out, cap);
 	return true;

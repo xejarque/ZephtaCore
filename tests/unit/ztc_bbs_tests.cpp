@@ -4797,3 +4797,26 @@ TEST(bbs_inbox_pages, "ZTC-BBS-094", "A full mailbox is listed newest first page
 	const uint8_t nobody[32] = {0x79};
 	CHECK(store.listInboxPage(nobody, 1, 2, mail, total, pages) == 0 && total == 0 && pages == 1);
 }
+
+TEST(bbs_bot_node_shares, "ZTC-BBS-086", "The bots search every move they have: a late mate in one is played, a late safe move is found")
+{
+	const uint8_t w[32] = {1}, b[32] = {2};
+	char mv[20] = "";
+	bbs::ChessMatch c;
+	bbs::chessInit(c, 1, w, "Bot", b, "Bob", true, 1);
+	for (const char* uci : {"c2c3", "b7b6", "e2e3", "g7g5", "d1f3", "f7f6"}) CHECK(bbs::chessApplyUciMove(c, uci, 2));
+	CHECK(bbs::chessComputeBotMove(c, mv, sizeof(mv)));
+	CHECK(std::string(mv) == "f3h5");
+	CHECK(bbs::chessApplyUciMove(c, mv, 3) && c.status == bbs::GAME_WHITE_WIN);
+
+	bbs::CheckersMatch k;
+	bbs::checkersInit(k, 1, w, "Alice", b, "Bot", true, 1);
+	const char* board = "..B.B.B.B.b.........W.....WwW.W.";
+	for (int i = 0; i < 32; i++) {
+		k.board[i] = board[i] == 'w' ? bbs::CK_WM : board[i] == 'W' ? bbs::CK_WK :
+			     board[i] == 'b' ? bbs::CK_BM : board[i] == 'B' ? bbs::CK_BK : bbs::CK_EMPTY;
+	}
+	k.turn = 1;
+	CHECK(bbs::checkersComputeBotMove(k, mv, sizeof(mv)));
+	CHECK(std::string(mv) == "e3d2");
+}
