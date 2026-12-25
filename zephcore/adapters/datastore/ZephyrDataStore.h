@@ -32,7 +32,7 @@ public:
 	void loadPrefs(NodePrefs &prefs);
 	bool savePrefs(const NodePrefs &prefs);  /* ZTC */
 	void loadContacts(DataStoreHost *host);
-	void saveContacts(DataStoreHost *host);
+	bool saveContacts(DataStoreHost *host);  /* ZTC */
 
 	void loadChannels(DataStoreHost *host);
 	bool saveChannels(DataStoreHost *host);  /* ZTC */

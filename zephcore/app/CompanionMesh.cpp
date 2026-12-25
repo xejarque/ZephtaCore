@@ -327,13 +327,17 @@ void CompanionMesh::markChannelsDirty()
 #endif
 }
 
-void CompanionMesh::flushDirtyContacts()
+bool CompanionMesh::flushDirtyContacts()
 {
 	if (_dirty_contacts_expiry) {
 		LOG_INF("flushDirtyContacts: saving contacts (lazy write)");
-		_store->saveContacts(this);
+		if (!_store->saveContacts(this)) {  /* ZTC: still dirty */
+			_dirty_contacts_expiry = _ms->getMillis() + LAZY_WRITE_LIVENESS_MS;
+			return false;
+		}
 		_dirty_contacts_expiry = 0;
 	}
+	return true;
 }
 
 void CompanionMesh::flushDirtyChannels()
@@ -343,8 +347,8 @@ void CompanionMesh::flushDirtyChannels()
 		mtDropOrphanChannels();  /* ZTC */
 #endif
 		LOG_INF("flushDirtyChannels: saving channels (lazy write)");
-		_store->saveChannels(this);
-		_dirty_channels_expiry = 0;
+		/* ZTC: still dirty after a failed save */
+		_dirty_channels_expiry = _store->saveChannels(this) ? 0 : _ms->getMillis() + LAZY_WRITE_LIVENESS_MS;
 	}
 }
 

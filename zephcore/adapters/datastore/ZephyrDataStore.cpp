@@ -563,7 +563,7 @@ static bool next_contact_record(void *ctx, uint32_t *pos, uint8_t *rec)
 	return false;
 }
 
-void ZephyrDataStore::saveContacts(DataStoreHost *host)
+bool ZephyrDataStore::saveContacts(DataStoreHost *host)
 {
 	const char *path = contactsFile();
 	ContactSource src = { host, {} };
@@ -571,14 +571,15 @@ void ZephyrDataStore::saveContacts(DataStoreHost *host)
 
 	if (_contacts_unread) {  /* ZTC */
 		LOG_ERR("saveContacts: refused, %s was not read", path);
-		return;
+		return false;
 	}
 	if (!zephcore_chunks_save(path, CONTACT_DATA_SZ, next_contact_record, &src, &written)) {
 		LOG_ERR("saveContacts: saving %s failed", path);
-		return;
+		return false;
 	}
 	LOG_INF("saveContacts: saved %u contacts to %s (%u bytes)", (unsigned)written, path,
 		(unsigned)(written * CONTACT_DATA_SZ));
+	return true;
 }
 
 /* ── Channels ──────────────────────────────────────────────────────── */

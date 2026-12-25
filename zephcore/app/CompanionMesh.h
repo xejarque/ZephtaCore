@@ -619,7 +619,7 @@ private:
 
 	void markContactsDirty(bool substantive = true);
 	void markChannelsDirty();
-	void flushDirtyContacts();
+	bool flushDirtyContacts();  /* ZTC: false when changes are still not saved */
 	void flushDirtyChannels();
 
 	/* What the contact record held before the advert being processed, so
