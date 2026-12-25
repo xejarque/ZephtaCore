@@ -277,6 +277,19 @@ struct SensorMesh : RoleMesh {
 	void handleCommand(ClientInfo *from, uint32_t sender_timestamp, char *command, char *reply);
 };
 
+struct PasswordCli {
+	struct Callbacks {
+		const char *getRole() { return "repeater"; }
+	} callbacks, *_callbacks = &callbacks;
+	NodePrefs *_prefs;
+	bool savePrefs() { return true; }
+	void run(const char *command, char *reply);
+};
+
+#define CLI_REPLY_SIZE CLI_REMOTE_REPLY_SIZE
+#include "ztc_role_password.inc"
+#undef CLI_REPLY_SIZE
+
 #define Utils RoleUtils
 #include "ztc_role_sensor.inc"
 #include "ztc_role_room_server.inc"
@@ -624,4 +637,31 @@ TEST(ztc_remote_setperm_reply, "ZTC-ROOM-008", "The reply to a remote setperm th
 	CHECK(remoteRemove<RepeaterMesh>(1, 11) == nobody);
 	CHECK(remoteRemove<SensorMesh>(1, 10) == sender);
 	CHECK(remoteRemove<SensorMesh>(1, 11) == nobody);
+}
+
+TEST(ztc_room_password_distinct, "ZTC-ROOM-009", "The admin password and the virtual room's password cannot be the same") {
+	Room f;
+	NodePrefs &prefs = f.mesh._prefs;
+	char reply[CLI_REMOTE_REPLY_SIZE] = "";
+	const auto room = [&](const char *command) {
+		char routed[CLI_REMOTE_REPLY_SIZE];
+		CHECK(zcmd::route(command, true, true, false, routed, sizeof(routed)) == zcmd::Route::Ready);
+		CHECK(f.mesh.roomHandleCommand(0, routed, reply));
+		return std::string(reply);
+	};
+	CHECK(room("mc.room.password admin-pw") == "Error: must differ from the admin password");
+	CHECK(std::string(prefs.vroom.password) == "member-pw");
+	CHECK(room("mc.room.password other-pw") == "OK - room password set");
+
+	PasswordCli cli;
+	cli._prefs = &prefs;
+	cli.run("password other-pw", reply);
+	CHECK(std::string(reply) == "Error, must differ from room password");
+	CHECK(std::string(prefs.password) == "admin-pw");
+	cli.run("password new-pw", reply);
+	CHECK(std::string(prefs.password) == "new-pw");
+
+	CHECK(room("mc.room.password clear") == "OK - room password cleared");
+	cli.run("password other-pw", reply);
+	CHECK(std::string(prefs.password) == "other-pw");
 }

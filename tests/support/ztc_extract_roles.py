@@ -19,6 +19,11 @@ ROLES = (
 )
 
 
+# The `password` branch of CommonCLI::handleCommand(), as a function of its own.
+PASSWORD = ("helpers/CommonCLI.cpp", "ztc_role_password.inc",
+            '\t} else if (memcmp(command, "password ", 9) == 0) {', '\t} else if (memcmp(command, "clear stats"')
+
+
 def body(source, start, name):
     depth = 0
     for end in range(source.index("{", start), len(source)):
@@ -46,3 +51,8 @@ if __name__ == "__main__":
     for source, target, names in ROLES:
         (output / target).write_text(extract((production / source).read_text(encoding="utf-8"), names),
                                      encoding="utf-8")
+    source, target, first, last = PASSWORD
+    text = (production / source).read_text(encoding="utf-8")
+    begin = text.index(first)
+    (output / target).write_text("void PasswordCli::run(const char *command, char *reply)\n{\n\tif (false) {\n" +
+                                 text[begin:text.index(last, begin)] + "\t}\n}\n", encoding="utf-8")

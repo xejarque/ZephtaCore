@@ -1074,6 +1074,9 @@ bool RepeaterMesh::roomHandleCommand(uint32_t sender_timestamp, const char *comm
 			snprintf(reply, cap, "Error: password max %u chars",
 				 (unsigned)(sizeof(_prefs.vroom.password) - 1));
 			return true;
+		} else if (strcmp(val, _prefs.password) == 0) {
+			snprintf(reply, cap, "Error: must differ from the admin password");
+			return true;
 		} else {
 			StrHelper::strncpy(_prefs.vroom.password, val, sizeof(_prefs.vroom.password));
 		}
