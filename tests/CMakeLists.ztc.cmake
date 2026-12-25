@@ -27,7 +27,7 @@ execute_process(COMMAND "${Python3_EXECUTABLE}" "${ZTC_SX_HAL_EXTRACT}"
 
 set(ZTC_ROLES_EXTRACT "${CMAKE_CURRENT_LIST_DIR}/support/ztc_extract_roles.py")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-  "${ZTC_ROLES_EXTRACT}" "${PRODUCTION}/app/RepeaterRoom.cpp")
+  "${ZTC_ROLES_EXTRACT}" "${PRODUCTION}/app/RepeaterMesh.cpp" "${PRODUCTION}/app/RepeaterRoom.cpp")
 execute_process(COMMAND "${Python3_EXECUTABLE}" "${ZTC_ROLES_EXTRACT}"
   "${PRODUCTION}" "${CMAKE_CURRENT_BINARY_DIR}" COMMAND_ERROR_IS_FATAL ANY)
 

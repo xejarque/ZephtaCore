@@ -1,7 +1,9 @@
 // The virtual room (app/RepeaterRoom.cpp), compiled from its source over a fake repeater.
 #include "test.h"
 #include "dispatcher_fixture.h"
+#include <Serial.h>
 #include <helpers/ClientACL.h>
+#include <helpers/FwdFilter.h>
 #include <helpers/NodePrefs.h>
 #include <helpers/RateLimiter.h>
 #include <helpers/ReplyEchoGuard.h>
@@ -14,9 +16,13 @@
 #include <mesh/Mesh.h>
 #include <mesh/Utils.h>
 #include <zephyr/logging/log.h>
+#include <cstdio>
 #include <cstring>
 #include <string>
 #include <vector>
+
+ConsoleSerial Serial;
+size_t ConsoleSerial::write(const uint8_t *, size_t size) { return size; }
 
 namespace mesh {
 /* The host build has no SHA-256 or AES: any hash that depends on every byte will do. */
@@ -29,6 +35,12 @@ struct RoleUtils : Utils {
 		}
 		CHECK(hash_len == sizeof(h));
 		memcpy(hash, &h, hash_len);
+	}
+	static void toHex(char *dest, const uint8_t *src, size_t len)
+	{
+		for (size_t i = 0; i < len; i++) {
+			snprintf(dest + 2 * i, 3, "%02X", src[i]);
+		}
 	}
 	static bool constantTimeEqual(const void *a, const void *b, size_t len) { return memcmp(a, b, len) == 0; }
 };
@@ -97,11 +109,19 @@ struct FileAcl : ClientACL {
 struct Store {
 	mesh::LocalIdentity room_id;
 	FILESYSTEM *getFS() { return nullptr; }
-	bool loadRoomIdentity(mesh::LocalIdentity &id) { id = room_id; return true; }
+	void noteAdminCommand() {}
+	bool has_room_id = true;
+	bool loadRoomIdentity(mesh::LocalIdentity &id) { id = room_id; return has_room_id; }
 };
 
 struct Cli {
 	size_t replyCap(uint32_t) const { return CLI_REMOTE_REPLY_SIZE; }
+	void setReplyHeaderUsed(uint8_t) {}
+	void handleCommand(uint32_t, const char *, char *reply) { strcpy(reply, "common"); }
+};
+
+struct Filter {
+	FwdFilter::Cmd command(const char *, char *, size_t, uint16_t, bool) { return FwdFilter::CMD_NOT_OURS; }
 };
 
 struct BbsEngine {
@@ -123,6 +143,9 @@ struct RoleMesh : mesh::Mesh {
 	Cli _cli;
 	uint8_t reply_data[MAX_PACKET_PAYLOAD];
 	uint32_t _replay_floor = 0;
+	FileAcl acl;
+	uint32_t dirty_contacts_expiry = 0;
+	bool region_load_active = false;
 	int default_scope = 0;
 
 	RoleMesh(mesh::Radio &r, mesh::MillisecondClock &ms, mesh::RNG &rng, mesh::RTCClock &rtc,
@@ -151,6 +174,7 @@ struct RoleMesh : mesh::Mesh {
 	{
 		return createDatagram(type, dest, secret, data, len);
 	}
+	void handleRegionLoadLine(uint32_t, char *, char *) {}
 	void sendFloodScoped(int, mesh::Packet *pkt, uint32_t delay, uint8_t hash_size) { sendFlood(pkt, delay, hash_size); }
 	void sendFloodReply(mesh::Packet *pkt, uint32_t delay, uint8_t hash_size) { sendFlood(pkt, delay, hash_size); }
 };
@@ -165,6 +189,11 @@ struct RepeaterMesh : RoleMesh {
 	using RoleMesh::RoleMesh;
 
 	BbsEngine _bbs_engine;
+	Filter _filter;
+	uint16_t filterNow() { return 0; }
+	void saveFilter() {}
+	void sendNodeDiscoverReq() {}
+	void handleCommand(uint32_t sender_timestamp, char *command, char *reply);
 
 	mesh::LocalIdentity _room_id;
 	bool _room_id_loaded = false;
@@ -187,6 +216,8 @@ struct RepeaterMesh : RoleMesh {
 
 	void roomLoadAcl();
 	void roomSaveAcl();
+	bool roomOpenAcl();
+	bool roomRemoveClient(const uint8_t *pubkey, int key_len);
 	void roomDropMembers();
 	void roomOnAccessChanged();
 	void roomAddPost(const mesh::Identity &author, const char *postData);
@@ -200,6 +231,7 @@ struct RepeaterMesh : RoleMesh {
 };
 
 #define Utils RoleUtils
+#include "ztc_role_repeater.inc"
 #include "ztc_role_room.inc"
 #undef Utils
 
@@ -237,12 +269,27 @@ template <typename Node> struct Fixture {
 	}
 };
 
+std::string hexKey(uint8_t n, size_t bytes = PUB_KEY_SIZE)
+{
+	char hex[PUB_KEY_SIZE * 2 + 1];
+	mesh::RoleUtils::toHex(hex, key(n).pub_key, bytes);
+	return hex;
+}
+
 struct Room : Fixture<RepeaterMesh> {
 	Room()
 	{
 		mesh.store.room_id = mesh._room_id = key(2);
 		mesh._room_id_loaded = true;
 		mesh._prefs.vroom.enabled = 1;
+	}
+	std::string cli(const std::string &line)
+	{
+		std::vector<char> command(line.begin(), line.end());
+		command.push_back('\0');
+		char reply[CLI_REMOTE_REPLY_SIZE] = "";
+		mesh.handleCommand(0, command.data(), reply);
+		return reply;
 	}
 	ClientInfo *member(uint8_t n, uint8_t perms)
 	{
@@ -293,4 +340,69 @@ TEST(ztc_room_timers, "ZTC-ROOM-001", "Room deadlines hold after 49.7 days of up
 		CHECK(f.mesh.room_adverts == 1 && f.mesh._room_next_flood_advert == 0);
 		CHECK(f.mesh._room_dirty_acl_expiry == 0);
 	}
+}
+
+TEST(ztc_room_setperm_revokes, "ZTC-ROOM-002", "setperm with role 0 also removes the key from the virtual room and saves it") {
+	Room f;
+	const mesh::LocalIdentity self = key(1);
+	// An admin of both, one of the room only, one of the repeater only.
+	for (uint8_t n : {10, 12}) {
+		CHECK(f.mesh.acl.applyPermissions(self, key(n).pub_key, PUB_KEY_SIZE, PERM_ACL_ADMIN));
+	}
+	for (uint8_t n : {10, 11, 13}) {
+		f.member(n, PERM_ACL_ADMIN);
+	}
+	f.mesh.roomSaveAcl();
+	f.mesh._room_next_client_idx = 2;
+
+	CHECK(f.cli("setperm 00 " + hexKey(10)) == "OK");
+	CHECK(f.mesh.acl.getClient(key(10).pub_key, PUB_KEY_SIZE) == nullptr);
+	CHECK(f.mesh._room_acl.getClient(key(10).pub_key, PUB_KEY_SIZE) == nullptr);
+	CHECK(!f.mesh._room_acl.storedHas(key(10)) && f.mesh._room_acl.storedHas(key(11)));
+	CHECK(f.mesh._room_next_client_idx < f.mesh._room_acl.getNumClients());
+
+	CHECK(f.cli("setperm " + hexKey(11, 4) + " 0") == "OK");   // room only, by prefix
+	CHECK(!f.mesh._room_acl.storedHas(key(11)) && f.mesh._room_acl.storedHas(key(13)));
+	CHECK(f.cli("setperm 00 " + hexKey(12)) == "OK");          // repeater only
+	CHECK(f.cli("setperm 00 " + hexKey(12)) == "Err - invalid params");
+	CHECK(f.cli("setperm 00 ") == "Err - invalid params");     // an empty prefix matches nobody
+	CHECK(f.mesh._room_acl.getNumClients() == 1);
+	CHECK(f.cli("setperm 02 " + hexKey(13)) == "OK");          // another role stays with the repeater
+	CHECK(f.mesh._room_acl.getClient(key(13).pub_key, PUB_KEY_SIZE)->isAdmin());
+}
+
+TEST(ztc_room_setperm_room_off, "ZTC-ROOM-003", "setperm with role 0 reaches a room that has been off since boot") {
+	Room f;
+	f.member(10, PERM_ACL_ADMIN);
+	f.member(11, PERM_ACL_ADMIN);
+	f.mesh.roomSaveAcl();
+	static_cast<ClientACL &>(f.mesh._room_acl) = ClientACL();
+	f.mesh._room_id_loaded = false;
+	f.mesh._prefs.vroom.enabled = 0;
+
+	CHECK(f.cli("setperm 00 " + hexKey(10)) == "OK");
+	CHECK(!f.mesh._room_acl.storedHas(key(10)) && f.mesh._room_acl.storedHas(key(11)));
+
+	// No identity: the room was never used.
+	Room g;
+	g.mesh._room_id_loaded = false;
+	g.mesh.store.has_room_id = false;
+	CHECK(g.cli("setperm 00 " + hexKey(10)) == "Err - invalid params");
+}
+
+TEST(ztc_room_setperm_prefix, "ZTC-ROOM-004", "A prefix names one client: the repeater's match decides which key leaves the room") {
+	// Two keys that share their first byte.
+	uint8_t a = 10, b = 11;
+	while (key(b).pub_key[0] != key(a).pub_key[0]) {
+		if (++b == 0) {
+			b = (uint8_t)(++a + 1);
+		}
+	}
+	Room f;
+	f.mesh.acl.putClient(key(a), PERM_ACL_ADMIN);
+	f.member(b, PERM_ACL_ADMIN);
+	f.member(a, PERM_ACL_ADMIN);
+	CHECK(f.cli("setperm 00 " + hexKey(a, 1)) == "OK");
+	CHECK(f.mesh._room_acl.getClient(key(a).pub_key, PUB_KEY_SIZE) == nullptr);
+	CHECK(f.mesh._room_acl.getClient(key(b).pub_key, PUB_KEY_SIZE) != nullptr);
 }

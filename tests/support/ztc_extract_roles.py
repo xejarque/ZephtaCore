@@ -9,8 +9,9 @@ import sys
 from pathlib import Path
 
 ROLES = (
+    ("app/RepeaterMesh.cpp", "ztc_role_repeater.inc", ("handleCommand",)),
     ("app/RepeaterRoom.cpp", "ztc_role_room.inc", (
-        "roomSaveFilter", "roomLoadAcl", "roomSaveAcl", "roomDropMembers", "roomOnAccessChanged", "roomAddPost",
+        "roomSaveFilter", "roomLoadAcl", "roomSaveAcl", "roomOpenAcl", "roomRemoveClient", "roomDropMembers", "roomOnAccessChanged", "roomAddPost",
         "roomPushPostToClient", "roomProcessAck", "onSecondaryAnonDataRecv", "roomLoop",
         "roomMsUntilNextMaintenance", "roomHandleCommand")),
 )

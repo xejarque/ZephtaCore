@@ -1939,11 +1939,22 @@ void RepeaterMesh::handleCommand(uint32_t sender_timestamp, char* command, char*
       int hex_len = strlen(hex);
       if (hex_len > PUB_KEY_SIZE * 2) hex_len = PUB_KEY_SIZE * 2;
       if (mesh::Utils::fromHex(pubkey, hex_len / 2, hex)) {
+        bool room_removed = false;
+#if IS_ENABLED(CONFIG_ZEPHCORE_REPEATER_ROOM)
+        // ZTC: a removed client leaves the virtual room too; a prefix is resolved by this ACL first
+        if ((perms & PERM_ACL_ROLE_MASK) == PERM_ACL_GUEST && hex_len >= 2) {
+          ClientInfo* known = acl.getClient(pubkey, hex_len / 2);
+          room_removed = known ? roomRemoveClient(known->id.pub_key, PUB_KEY_SIZE)
+                               : roomRemoveClient(pubkey, hex_len / 2);
+        }
+#endif
         if (acl.applyPermissions(self_id, pubkey, hex_len / 2, perms)) {
           if (!dirty_contacts_expiry) dirty_contacts_expiry = futureMillis(LAZY_CONTACTS_WRITE_DELAY);
           ClientInfo* c = acl.getClient(pubkey, hex_len / 2);  // ZEPHCORE: a new entry starts at the floor
           if (c && c->last_timestamp < _replay_floor) c->last_timestamp = _replay_floor;
           if (c && c->last_req_timestamp < _replay_floor) c->last_req_timestamp = _replay_floor;
+          strcpy(reply, "OK");
+        } else if (room_removed) {  // ZTC
           strcpy(reply, "OK");
         } else {
           strcpy(reply, "Err - invalid params");

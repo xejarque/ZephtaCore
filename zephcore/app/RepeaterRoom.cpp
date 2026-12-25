@@ -204,6 +204,35 @@ void RepeaterMesh::roomScheduleStaggeredAdvert(bool flood)
 	}
 }
 
+/* The ACL in RAM, also when the room has been off since boot and it is only in
+ * the file. False without an identity: the room was never used. */
+bool RepeaterMesh::roomOpenAcl()
+{
+	if (_room_id_loaded) {
+		return true;
+	}
+	if (!_store || !_store->loadRoomIdentity(_room_id) ||
+	    !vroom::isValidSecondaryHash(self_id.pub_key, _room_id.pub_key)) {
+		return false;
+	}
+	_room_id_loaded = true;
+	roomLoadAcl();
+	return true;
+}
+
+/* `setperm` with role 0: any client, admins included. False if the room has no such key. */
+bool RepeaterMesh::roomRemoveClient(const uint8_t *pubkey, int key_len)
+{
+	if (!roomOpenAcl() || !_room_acl.applyPermissions(_room_id, pubkey, key_len, PERM_ACL_GUEST)) {
+		return false;
+	}
+	if (_room_next_client_idx >= _room_acl.getNumClients()) {
+		_room_next_client_idx = 0;
+	}
+	roomSaveAcl();
+	return true;
+}
+
 /* Ends what the room's password or access gave: every /room pass, and the logins.
  * Private removes every non-admin client; read-only turns read-write into guest. */
 void RepeaterMesh::roomDropMembers()
@@ -211,14 +240,8 @@ void RepeaterMesh::roomDropMembers()
 #if IS_ENABLED(CONFIG_ZEPHCORE_REPEATER_BBS)
 	_bbs_engine.revokeRoomAuth();
 #endif
-	if (!_room_id_loaded) {
-		/* Off since boot: its members are only in the file. No identity, no members. */
-		if (!_store || !_store->loadRoomIdentity(_room_id) ||
-		    !vroom::isValidSecondaryHash(self_id.pub_key, _room_id.pub_key)) {
-			return;
-		}
-		_room_id_loaded = true;
-		roomLoadAcl();
+	if (!roomOpenAcl()) {
+		return;
 	}
 	bool dirty = false;
 	for (int i = _room_acl.getNumClients() - 1; i >= 0; i--) {
