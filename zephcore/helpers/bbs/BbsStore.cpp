@@ -531,11 +531,47 @@ static bool recoverOptionalArray(Backend* backend, const char* path, T* records,
 	return recoverArray(backend, path, records, capacity, repaired);
 }
 
+/* boards.dat is the last file the first start writes. Until it exists nobody has used the
+ * volume, so what a power cut left half written is removed and what it left whole is put in place. */
+static void settleFirstStart(Backend* backend)
+{
+	static const char* const kFiles[] = {
+		"boards.dat", "users.dat",
+#ifndef CONFIG_ZEPHCORE_BBS_LITE
+		"wall.dat", "polls.dat", "bulletins.dat",
+#endif
+#ifdef CONFIG_ZEPHCORE_REPEATER_BBS_MEDIA
+		BbsStore::MEDIA_INDEX_PATH,
+#endif
+		"mail.dat",
+	};
+	if (backend->probe("boards.dat") != 0) return;
+	for (const char* path : kFiles) {
+		char temporary[48];
+		snprintf(temporary, sizeof(temporary), "%s.tmp", path);
+		if (backend->probe(path) != 0 || backend->probe(temporary) <= 0) continue;
+		const uint32_t size = backend->fileSize(temporary);
+		FileHeader hdr{};
+		size_t n = 0;
+		if (size >= sizeof(hdr) &&
+		    (!backend->readFile(temporary, 0, &hdr, sizeof(hdr), &n) || n != sizeof(hdr))) continue;
+		const bool known = n && headerKnown(hdr);
+		if (known && hdr.count && hdr.record_size >= PACKED_BOARD) continue;
+		if (known && size >= sizeof(hdr) + (size_t)hdr.count * hdr.record_size) {
+			if (!backend->renameFile(temporary, path) || path == kFiles[0]) return;
+		} else {
+			backend->removeFile(temporary);
+		}
+	}
+}
+
 bool BbsStore::repair(Backend* backend, uint8_t lang, unsigned& verified, unsigned& repaired)
 {
 	verified = repaired = 0;
 	if (!backend) return false;
 	_indexed_board = 0;
+	settleFirstStart(backend);
+	if (backend->probe("boards.dat") == 0) return begin(backend, lang);
 	if (!recoverArray(backend, "users.dat", _users, MAX_USERS, repaired)) {
 		_failed_file = "users.dat";
 		return false;
@@ -597,6 +633,8 @@ bool BbsStore::begin(Backend* backend, uint8_t default_lang)
 		return false;
 	}
 #endif
+
+	settleFirstStart(_backend);
 
 	uint32_t unused = 0;
 #ifdef CONFIG_ZEPHCORE_REPEATER_BBS_MEDIA
@@ -694,15 +732,6 @@ bool BbsStore::begin(Backend* backend, uint8_t default_lang)
 
 void BbsStore::seedDefaults(uint8_t default_lang)
 {
-	if (countBoards() == 0) {
-		addBoard("General");
-		addBoard(default_lang == LANG_EN ? "Emergency" : "Emergencias");
-		if (MAX_BOARDS > 3) {
-			addBoard(default_lang == LANG_EN ? "Tech" : "RadioTech");
-			addBoard(default_lang == LANG_EN ? "Market" : "Mercadillo");
-		}
-	}
-
 #ifndef CONFIG_ZEPHCORE_BBS_LITE
 	bool has_bulletin = false;
 	for (int i = 0; i < MAX_BULLETINS; i++) {
@@ -726,6 +755,15 @@ void BbsStore::seedDefaults(uint8_t default_lang)
 	}
 #endif
 
+	/* Last: settleFirstStart() takes boards.dat as the end of the first start. */
+	if (countBoards() == 0) {
+		addBoard("General");
+		addBoard(default_lang == LANG_EN ? "Emergency" : "Emergencias");
+		if (MAX_BOARDS > 3) {
+			addBoard(default_lang == LANG_EN ? "Tech" : "RadioTech");
+			addBoard(default_lang == LANG_EN ? "Market" : "Mercadillo");
+		}
+	}
 }
 
 #ifdef CONFIG_ZEPHCORE_REPEATER_BBS_MEDIA

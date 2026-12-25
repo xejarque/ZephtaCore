@@ -124,7 +124,9 @@ record, widened with zeroed new fields and saved at once as version 3.
   a full poll takes no more votes) and SysOp bulletins (`CONFIG_ZEPHCORE_BBS_MAX_BULLETINS`).
 
 `users.dat`, `boards.dat`, `wall.dat`, `polls.dat` and `bulletins.dat` are written whole in one atomic replace
-(temporary file, sync, rename). New posts, mail and game matches stream a replacement so the record and
+(temporary file, sync, rename). While `boards.dat`, the last file the first start writes, does not exist, a start
+puts the complete temporary files in place and removes the half-written ones; afterwards a missing file with a
+temporary copy needs `mc.bbs.repair`. New posts, mail and game matches stream a replacement so the record and
 next-ID header commit together. The board catalogue derives post counts from the record file at boot.
 A user record is written
 5 s after it is created or edited; `last_seen` alone at most every 10 minutes. Adverts write nothing.

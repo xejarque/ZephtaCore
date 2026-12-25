@@ -4942,3 +4942,35 @@ TEST(bbs_mailbox_quota, "ZTC-BBS-089", "One mailbox holds at most a quarter of t
 	CHECK(store.sendMail(from, "f", victim, "y", t0, &err) == 0 && err == bbs::MailError::Full);
 	CHECK(store.sendMail(from, "f", victim, "y", t0 + bbs::MAIL_UNREAD_KEEP_SECS, &err) != 0);
 }
+
+TEST(bbs_first_start_cut, "ZTC-BBS-088", "A power cut while the first start creates a file does not keep the BBS from starting; a complete temporary is put in place")
+{
+	/* The order in which the first start writes them. */
+	const std::vector<std::string> order = {
+		"users.dat", "wall.dat", "polls.dat",
+#ifdef CONFIG_ZEPHCORE_REPEATER_BBS_MEDIA
+		"media/index.dat",
+#endif
+		"mail.dat", "bulletins.dat", "boards.dat"};
+	MemBackend done;
+	{
+		bbs::BbsStore store;
+		CHECK(store.begin(&done, bbs::LANG_EN));
+	}
+	for (size_t cut = 0; cut < order.size(); cut++) {
+		const std::vector<uint8_t> whole = done.files.at(order[cut]);
+		for (size_t len : {(size_t)0, sizeof(bbs::FileHeader) - 1, whole.size() - 1, whole.size()}) {
+			for (bool repair : {false, true}) {
+				MemBackend b = done;
+				for (size_t i = cut; i < order.size(); i++) b.files.erase(order[i]);
+				b.files[order[cut] + ".tmp"].assign(whole.begin(), whole.begin() + (long)len);
+				bbs::BbsStore store;
+				unsigned verified, repaired;
+				CHECK(repair ? store.repair(&b, bbs::LANG_EN, verified, repaired) : store.begin(&b, bbs::LANG_EN));
+				CHECK(!b.exists((order[cut] + ".tmp").c_str()));
+				CHECK(store.countBoards() == 4 && store.bulletinCount() == 2);
+				if (len == whole.size()) CHECK(b.files.at(order[cut]) == whole);
+			}
+		}
+	}
+}
