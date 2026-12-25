@@ -4820,3 +4820,30 @@ TEST(bbs_bot_node_shares, "ZTC-BBS-086", "The bots search every move they have: 
 	CHECK(bbs::checkersComputeBotMove(k, mv, sizeof(mv)));
 	CHECK(std::string(mv) == "e3d2");
 }
+
+TEST(bbs_password_colon, "ZTC-BBS-087", "A BBS or room password with ':' is taken whole from PASS and ROOM_AUTH")
+{
+	MemBackend b;
+	bbs::BbsStore store;
+	CHECK(store.begin(&b, bbs::LANG_EN));
+	bbs::Config cfg;
+	bbs::init(cfg);
+	cfg.access = bbs::ACCESS_READ_ONLY;
+	strcpy(cfg.password, "a:b:");
+	bbs::BbsEngine eng;
+	eng.begin(&store, &cfg);
+	FakeRoomBridge bridge;
+	bridge.password = "x:y";
+	eng.setRoomBridge(&bridge);
+	const uint8_t user[32] = {0x51};
+	char reply[151];
+	bbs::NotifyEvent nev;
+	auto send = [&](const char* msg) {
+		eng.handleMessage(user, "alice", 100, msg, sampleNode(), false, reply, sizeof(reply), nev);
+		return std::string(reply);
+	};
+	CHECK(send("@B1:PASS:1:a") == "@B1:ERR:1:0/0:BAD_PASS");
+	CHECK(send("@B1:PASS:2:a:b:") == "@B1:OK:2:1/1:authed=1");
+	CHECK(send("@B1:ROOM_AUTH:3:x") == "@B1:ERR:3:0/0:BAD_PASS");
+	CHECK(send("@B1:ROOM_AUTH:4:x:y") == "@B1:OK:4:1/1:authed=1");
+}

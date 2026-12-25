@@ -1803,9 +1803,8 @@ void BbsEngine::handleClientB1(Session& s, UserRecord& u, int user_idx, uint32_t
 	p = nextColonField(p, seq, sizeof(seq));
 
 	if (strcmp(cmd, "PASS") == 0) {
-		char pw[20];
-		nextColonField(p, pw, sizeof(pw));
-		switch (tryPassword(s, pw, now_secs)) {
+		/* The rest of the frame: a password may hold ':'. */
+		switch (tryPassword(s, p, now_secs)) {
 		case Pass::Ok:
 			formatB1Reply(reply, cap, "OK", seq, 1, 1, "authed=1");
 			break;
@@ -2827,9 +2826,7 @@ void BbsEngine::handleClientB1(Session& s, UserRecord& u, int user_idx, uint32_t
 			formatB1Reply(reply, cap, "ERR", seq, 0, 0, "ROOM_OFF");
 			return;
 		}
-		char pw[20];
-		nextColonField(p, pw, sizeof(pw));
-		const RoomPostResult res = _room_bridge->authenticate(u.pubkey, pw, now_secs);
+		const RoomPostResult res = _room_bridge->authenticate(u.pubkey, p, now_secs);
 		if (res == RoomPostResult::Ok) {
 			s.room_authed = 1;
 			formatB1Reply(reply, cap, "OK", seq, 1, 1, "authed=1");
