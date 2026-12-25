@@ -524,3 +524,28 @@ TEST(ztc_room_server_login_limit, "ZTC-ROOM-006", "Guessing passwords in a room 
 	}
 	CHECK(closed.login(50, "admin-pw") == -1);
 }
+
+TEST(ztc_room_blank_relogin_marks, "ZTC-ROOM-007", "A repeated blank re-login does not move sync_since back; it still resets the request mark") {
+	Room f;
+	ClientInfo *c = f.member(10, PERM_ACL_READ_WRITE);
+	c->last_timestamp = RTC_START;
+	const auto relogin = [&](const char *password, uint32_t timestamp, uint32_t sync_since) {
+		return loginReply<RepeaterMesh>(f, &RepeaterMesh::onSecondaryAnonDataRecv, 10, password, timestamp, sync_since);
+	};
+	CHECK(relogin("", RTC_START + 10, 500) == PERM_ACL_READ_WRITE);
+	CHECK(c->last_req_timestamp == RTC_START + 10 && c->extra.room.sync_since == 500);
+
+	c->last_req_timestamp = RTC_START + 60;   // a forged request mark, and pushes since then
+	c->extra.room.sync_since = 900;
+	CHECK(relogin("", RTC_START + 10, 500) == PERM_ACL_READ_WRITE);
+	CHECK(c->last_req_timestamp == RTC_START + 10 && c->extra.room.sync_since == 900);
+
+	CHECK(relogin("", RTC_START + 70, 1000) == PERM_ACL_READ_WRITE);
+	CHECK(c->last_req_timestamp == RTC_START + 70 && c->extra.room.sync_since == 1000);
+	CHECK(relogin("", RTC_START + 80, 0) == PERM_ACL_READ_WRITE);
+	CHECK(c->extra.room.sync_since == 1000 && c->last_timestamp == RTC_START);
+
+	// A password login still sets both.
+	CHECK(relogin("member-pw", RTC_START + 20, 500) == PERM_ACL_READ_WRITE);
+	CHECK(c->last_req_timestamp == RTC_START + 20 && c->extra.room.sync_since == 500);
+}

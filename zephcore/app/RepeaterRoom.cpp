@@ -548,13 +548,14 @@ void RepeaterMesh::onSecondaryAnonDataRecv(mesh::Packet *packet, const uint8_t *
 			}
 		}
 	} else {
-		/* ZTC: 1.18.3 LLD 07 §28 — blank re-login clears forged request mark without moving last_timestamp. */
+		/* ZTC: 1.18.3 LLD 07 §28 — blank re-login clears forged request mark without moving last_timestamp.
+		 * So it can be replayed: sync_since only moves forward. */
 		if (sender_timestamp <= client->last_timestamp) {
 			LOG_WRN("Possible virtual room login replay attack");
 			return;
 		}
 		client->last_req_timestamp = sender_timestamp;
-		if (sender_sync_since > 0) {
+		if (sender_sync_since > client->extra.room.sync_since) {
 			client->extra.room.sync_since = sender_sync_since;
 		}
 		if (!client->isAdmin()) {

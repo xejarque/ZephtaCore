@@ -890,7 +890,7 @@ Build with `boards/common/forwarder.conf` plus a conf that adds `lora1` (rak4631
 
 Headless store-and-forward shared message room (BBS). Clients log in with the admin or guest password and post messages; the server pushes each new post to every other logged-in client (per-client sync cursor + ACK). Reuses the repeater's ACL, region filtering, and USB CLI, and its composition root: `main_room_server.cpp` hands `server_main_common.cpp` a `ServerRole`, so the room runs the repeater's deadline-driven loop, where the post push engine is one more deadline (`RoomServerMesh::msUntilNextPush()`). Build with `boards/common/room_server.conf`.
 
-The ZephtaCore virtual room uses the same request timestamp rule (including rejection of an equal timestamp), flags malformed post or CLI text with `ERR_EVENT_DIAG1`, and refuses a new login when its separate ACL contains only admins. Its access modes and room password remain independent of the repeater's `ro.password`.
+The ZephtaCore virtual room uses the same request timestamp rule (including rejection of an equal timestamp), flags malformed post or CLI text with `ERR_EVENT_DIAG1`, and refuses a new login when its separate ACL contains only admins. A blank-password re-login there resets `last_req_timestamp` as in the room server, but only moves `sync_since` forward: it can be replayed, and only a password login sets `sync_since` back. Its access modes and room password remain independent of the repeater's `ro.password`.
 
 ### 6.4.1 SensorMesh
 
