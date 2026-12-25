@@ -745,7 +745,8 @@ void CompanionMesh::MtSink::onTraceAnswer(const mt::TraceAnswer &answer)
 
 bool CompanionMesh::MtSource::position(mt::Position &pos)
 {
-	return MtRelayPort::advertPosition(m.prefs, m.getRTCClock()->getCurrentTime(), pos);
+	/* The companion's adverts carry prefs, where main() puts each fix. */
+	return MtRelayPort::advertPosition(m.prefs, m.prefs.node_lat, m.prefs.node_lon, m.getRTCClock()->getCurrentTime(), pos);
 }
 
 bool CompanionMesh::MtSink::peerKey(uint32_t node, uint8_t key[32])

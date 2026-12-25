@@ -61,8 +61,9 @@ public:
 
 	static Policy policyFor(const mt::RepeaterPrefs &p);
 	/* The position MeshCore adverts carry, false when they carry none; time 0 while the clock
-	 * is unset. */
-	static bool advertPosition(const NodePrefs &p, uint32_t now_s, mt::Position &pos);
+	 * is unset. live_lat, live_lon: what the role's adverts carry with advert.loc share. */
+	static bool advertPosition(const NodePrefs &p, double live_lat, double live_lon, uint32_t now_s,
+				   mt::Position &pos);
 
 	/* Puts the settings into the bridge. Channels and keys are the role's. */
 	void apply(const mt::RepeaterPrefs &p);

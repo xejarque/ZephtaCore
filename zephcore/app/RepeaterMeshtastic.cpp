@@ -10,6 +10,7 @@
 
 #if IS_ENABLED(CONFIG_ZEPHTACORE_MESHTASTIC)
 
+#include <adapters/sensors/ZephyrSensorManager.h>
 #include <helpers/meshtastic/MtConfig.h>
 #include <helpers/meshtastic/MtContactKey.h>
 #include <helpers/battery_curve.h>
@@ -26,7 +27,7 @@ static constexpr uint8_t kBotChannel = 1;
 /* The position MeshCore adverts carry, the battery and the radio's utilisation. */
 bool RepeaterMesh::MtSource::position(mt::Position &pos)
 {
-	return MtRelayPort::advertPosition(m._prefs, m.getRTCClock()->getCurrentTime(), pos);
+	return MtRelayPort::advertPosition(m._prefs, sensors.node_lat, sensors.node_lon, m.getRTCClock()->getCurrentTime(), pos);
 }
 
 /* Channel utilisation is the share of the time since the last report that the

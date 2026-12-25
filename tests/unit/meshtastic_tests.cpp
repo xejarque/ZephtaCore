@@ -6,6 +6,7 @@
 #include <helpers/ContactChange.h>
 #include <helpers/meshtastic/MtBridge.h>
 #include <helpers/meshtastic/MtPolicy.h>
+#include <helpers/meshtastic/MtPosition.h>
 #include <helpers/meshtastic/MtNodeInfo.h>
 #include <helpers/meshtastic/MtDiscriminate.h>
 #include <helpers/meshtastic/MtConfig.h>
@@ -2817,4 +2818,19 @@ TEST(mt_direct_ids, "ZTC-MT-004", "A retry keeps the id of its first try, unless
     CHECK(ids.find(0xA1u, 100) == 0x44u);
     for (uint32_t i = 0; i < DirectIds::kKeep; i++) ids.note(0xC3u, i, 0x50u + i);
     CHECK(ids.find(0xA1u, 100) == 0 && ids.find(0xC3u, 0) == 0x50u);
+}
+
+TEST(mt_advert_position, "ZTC-MT-005", "Meshtastic gets the position of the MeshCore adverts: the live one with share, the stored one with prefs") {
+    NodePrefs p = {};
+    p.node_lat = 41.5;
+    p.node_lon = 2.25;
+    Position pos = {};
+    p.advert_loc_policy = ADVERT_LOC_NONE;
+    CHECK(!advertLatLon(p, 40.5, -3.25, pos) && !pos.has_lat);
+    p.advert_loc_policy = ADVERT_LOC_PREFS;
+    CHECK(advertLatLon(p, 40.5, -3.25, pos) && pos.lat_i == 415000000 && pos.lon_i == 22500000);
+    p.advert_loc_policy = ADVERT_LOC_SHARE;
+    CHECK(advertLatLon(p, 40.5, -3.25, pos) && pos.has_lat && pos.has_lon);
+    CHECK(pos.lat_i == 405000000 && pos.lon_i == -32500000);
+    CHECK(!advertLatLon(p, 0, 0, pos));  // no fix and no stored position to start from
 }

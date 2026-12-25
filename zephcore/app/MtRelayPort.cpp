@@ -9,6 +9,7 @@
 
 #include <helpers/meshtastic/MtConfig.h>
 #include <helpers/meshtastic/MtDiscriminate.h>
+#include <helpers/meshtastic/MtPosition.h>
 #include <stdio.h>
 #include <mesh/ContentionTracker.h>
 #include <mesh/Utils.h>
@@ -112,14 +113,12 @@ MtRelayPort::Policy MtRelayPort::policyFor(const mt::RepeaterPrefs &p)
 		p.zerohop == mt::ZEROHOP_AUTO, p.zerohop_nodes};
 }
 
-bool MtRelayPort::advertPosition(const NodePrefs &p, uint32_t now_s, mt::Position &pos)
+bool MtRelayPort::advertPosition(const NodePrefs &p, double live_lat, double live_lon, uint32_t now_s,
+				 mt::Position &pos)
 {
-	if (p.advert_loc_policy == ADVERT_LOC_NONE || (p.node_lat == 0 && p.node_lon == 0)) {
+	if (!mt::advertLatLon(p, live_lat, live_lon, pos)) {
 		return false;
 	}
-	pos.has_lat = pos.has_lon = true;
-	pos.lat_i = (int32_t)(p.node_lat * 1e7);
-	pos.lon_i = (int32_t)(p.node_lon * 1e7);
 	pos.time = now_s > kClockSetAfter ? now_s : 0;
 	return true;
 }
