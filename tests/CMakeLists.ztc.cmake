@@ -55,6 +55,7 @@ target_sources(zephcore_unit PRIVATE
   unit/ztc_prefs_json_tests.cpp
   unit/ztc_radio_tests.cpp
   unit/ztc_timesync_tests.cpp
+  unit/ztc_ui_text_tests.cpp
   unit/ztc_bbs_tests.cpp
   unit/ztc_advert_default_tests.cpp
   unit/ztc_vsx_tests.cpp
