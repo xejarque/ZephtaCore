@@ -108,11 +108,16 @@ union BoardScratch {
 	}
 };
 
+/* Local posts one new post can take the place of: enough of the shortest for the longest one. */
+static constexpr unsigned POST_VICTIMS = 4;
+static_assert(POST_VICTIMS * (PackedMessage<BoardPost>::prefix + 4) >= sizeof(PackedMessage<BoardPost>),
+	      "the longest post must fit in the place of POST_VICTIMS short ones");
+
 // One sorted page in RAM. The packed file remains the only persistent index.
 struct PostWindow {
 	PostKey* keys;
 	PostKey after{};
-	PostKey victim{};
+	PostKey victims[POST_VICTIMS] = {};  // the first ones to give up, in that order
 	uint32_t highest = 0;
 	uint16_t live = 0;
 	uint16_t size = 0;
@@ -120,6 +125,11 @@ struct PostWindow {
 	explicit PostWindow(PostKey* buffer) : keys(buffer) {}
 	void accept(PostKey key);
 	void sort();
+};
+
+struct RecordCut {
+	uint32_t offset;
+	uint32_t len;
 };
 
 class Backend {
@@ -136,10 +146,12 @@ public:
 	virtual bool replaceFile(const char* rel_path, const void* head, size_t head_len,
 				 const void* body, size_t body_len) = 0;
 	/* Keep the existing records around one replacement or append, committing the
-	 * new header and record in the same atomic replacement. */
+	 * new header and record in the same atomic replacement. It also leaves out
+	 * the cuts, which come after the replaced record in file order. */
 	virtual bool replaceRecord(const char* rel_path, const void* head, size_t head_len,
 				   uint32_t offset, const void* record, size_t record_len,
-				   uint32_t end, size_t removed = 0) = 0;
+				   uint32_t end, size_t removed = 0,
+				   const RecordCut* cuts = nullptr, unsigned cut_count = 0) = 0;
 	virtual bool writeFileAt(const char* rel_path, uint32_t offset, const void* data, size_t len) = 0;
 	virtual bool removeFile(const char* rel_path) = 0;
 	/* Moves a file in one step, replacing to when it exists. */
@@ -372,7 +384,7 @@ private:
 	uint16_t _window_start = 0;
 	uint16_t _window_size = 0;
 	uint32_t _highest_seq = 0;
-	PostKey _victim{};
+	PostKey _victims[POST_VICTIMS] = {};
 	bool indexBoard(uint8_t board, const char* path, const FileHeader& hdr, unsigned rank = 0);
 	bool findPost(uint8_t board, uint32_t seq, BoardPost& post, char (&path)[32], uint32_t& offset);
 	PostKey* _post_keys = nullptr;

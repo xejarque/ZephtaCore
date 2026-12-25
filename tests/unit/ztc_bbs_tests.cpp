@@ -111,10 +111,14 @@ public:
 	}
 
 	bool replaceRecord(const char *path, const void *head, size_t head_len,
-			   uint32_t offset, const void *record, size_t record_len, uint32_t end, size_t removed) override
+			   uint32_t offset, const void *record, size_t record_len, uint32_t end, size_t removed,
+			   const bbs::RecordCut *cuts, unsigned cut_count) override
 	{
 		if (fail_path == path || unwritable == path) return false;
 		auto updated = files.at(path);
+		for (unsigned i = cut_count; i-- > 0;) {
+			updated.erase(updated.begin() + cuts[i].offset, updated.begin() + cuts[i].offset + cuts[i].len);
+		}
 		if (removed) {
 			updated.erase(updated.begin() + offset, updated.begin() + offset + removed);
 			updated.insert(updated.begin() + offset, record_len, 0);
@@ -4973,4 +4977,65 @@ TEST(bbs_first_start_cut, "ZTC-BBS-088", "A power cut while the first start crea
 			}
 		}
 	}
+}
+
+TEST(bbs_rotate_several, "ZTC-BBS-091", "A long post on a full board takes the place of as many old short ones as it needs, in one replacement")
+{
+	MemBackend b;
+	b.capacity = 160 * 1024;
+	const size_t budget = b.capacity / 10 - 2 * 4096;
+	bbs::BbsStore store;
+	CHECK(store.begin(&b, bbs::LANG_EN));
+	const uint8_t user[32] = {5};
+	const std::string path = "boards/b1.dat", text(sizeof(bbs::BoardPost::text) - 1, 'y');
+	uint32_t seq = store.addPost(1, user, "a", "x", 100);
+	const size_t small = b.files.at(path).size() - sizeof(bbs::FileHeader);
+	auto count = [&]() {
+		bbs::FileHeader hdr;
+		memcpy(&hdr, b.files.at(path).data(), sizeof(hdr));
+		return (unsigned)hdr.count;
+	};
+	do {
+		seq = store.addPost(1, user, "a", "x", 100);
+		CHECK(seq);
+	} while (b.files.at(path).size() + small <= budget);
+	CHECK(b.files.at(path).size() == sizeof(bbs::FileHeader) + seq * small);
+	bool pinned = false;
+	CHECK(store.togglePin(1, 2, pinned) && pinned);
+	CHECK(store.deletePost(1, 10, user));
+
+	/* A cut in the middle leaves the board as it was. */
+	const auto before = b.files.at(path);
+	b.interrupted_record = path;
+	CHECK(store.addPost(1, user, "12345678", text.c_str(), 100) == 0);
+	CHECK(b.files.at(path) == before);
+	b.interrupted_record.clear();
+
+	/* The deleted one goes first, then the oldest without a pin. */
+	const unsigned writes = (unsigned)b.writes[path];
+	CHECK(store.addPost(1, user, "12345678", text.c_str(), 100) == seq + 1);
+	CHECK((unsigned)b.writes[path] == writes + 1);
+	CHECK(b.files.at(path).size() <= budget && b.files.at(path).size() + small > budget);
+	const unsigned gone = seq + 1 - count();
+	CHECK(gone > 1);
+	for (int restart = 0; restart < 2; restart++) {
+		bbs::BoardPost post;
+		CHECK(store.getPost(1, 2, post) && post.pinned);
+		CHECK(!store.getPost(1, 10, post) && !store.getPost(1, 1, post) && !store.getPost(1, gone, post));
+		CHECK(store.getPost(1, gone + 1, post) && store.getPost(1, seq, post));
+		CHECK(store.getPost(1, seq + 1, post) && text == post.text);
+		bbs::BoardPost page[1];
+		int total = 0, pages = 0;
+		store.listPostsPage(1, 1, 1, page, total, pages);
+		CHECK(total == (int)count());
+		CHECK(store.begin(&b, bbs::LANG_EN));
+	}
+
+	/* Pinned posts are never taken, not even when only some are. */
+	for (uint32_t i = gone + 2; i <= seq + 1; i++) {
+		if (i != 10) CHECK(store.togglePin(1, i, pinned) && pinned);
+	}
+	const auto kept = b.files.at(path);
+	CHECK(store.addPost(1, user, "12345678", text.c_str(), 100) == 0);
+	CHECK(b.files.at(path) == kept);
 }

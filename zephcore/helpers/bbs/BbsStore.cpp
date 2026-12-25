@@ -1530,9 +1530,22 @@ static bool earlier(const PostKey& a, const PostKey& b)
 	return a.offset < b.offset;
 }
 
+/* Deleted posts first, then the oldest without a pin. */
+static bool leavesFirst(const PostKey& a, const PostKey& b)
+{
+	return a.valid != b.valid ? !a.valid : earlier(b, a);
+}
+
 void PostWindow::accept(PostKey key)
 {
-	if (!victim.offset || (victim.valid && (!key.valid || earlier(victim, key)))) victim = key;
+	PostKey next = key;
+	for (auto& victim : victims) {
+		if (victim.offset && !leavesFirst(next, victim)) continue;
+		const PostKey moved = victim;
+		victim = next;
+		next = moved;
+		if (!next.offset) break;
+	}
 	if (key.seq > highest) highest = key.seq;
 	if (!key.valid) return;
 	++live;
@@ -1588,7 +1601,7 @@ bool BbsStore::indexBoard(uint8_t board, const char* path, const FileHeader& hdr
 		_post_keys = window.keys;
 		_indexed_count = window.live;
 		_highest_seq = window.highest;
-		_victim = window.victim;
+		memcpy(_victims, window.victims, sizeof(_victims));
 		_indexed_board = board;
 	}
 	return true;
@@ -1646,26 +1659,35 @@ uint32_t BbsStore::addPost(uint8_t board_id, const uint8_t* author_pub, const ch
 	if (end < sizeof(hdr)) return 0;
 	const uint32_t budget = total / 10 - 2 * block;
 	uint32_t ofs = end;
-	size_t removed = 0;
-	bool replacing = false;
+	RecordCut cuts[POST_VICTIMS] = {};
+	unsigned cut_count = 0;
+	int live_removed = 0;
 	if (_boards[bidx].post_count < slots || slots >= UINT16_MAX ||
 	    end + packed.size() > budget || used >= total - total / 10) {
 		if (!slots || !indexBoard(board_id, path, hdr)) return 0;
-		replacing = _indexed_count == slots;
-		const auto& key = _victim;
-		if (key.valid && key.pinned) return 0;
-		ofs = key.offset;
-		BoardPost old;
-		removed = readMessage(_backend, path, ofs, old, old.author_name);
-		if (!removed || ofs + removed > end || end - removed + packed.size() > budget) return 0;
-	} else {
-		++hdr.count;
+		uint32_t left = end;
+		do {
+			if (cut_count == POST_VICTIMS) return 0;
+			const PostKey& key = _victims[cut_count];
+			if (!key.offset || (key.valid && key.pinned)) return 0;
+			BoardPost old;
+			const uint32_t len = readMessage(_backend, path, key.offset, old, old.author_name);
+			if (!len || key.offset + len > end) return 0;
+			unsigned i = cut_count++;
+			for (; i && cuts[i - 1].offset > key.offset; i--) cuts[i] = cuts[i - 1];
+			cuts[i] = {key.offset, len};
+			live_removed += key.valid;
+			left -= len;
+		} while (left + packed.size() > budget);
+		ofs = cuts[0].offset;
 	}
+	hdr.count = (uint16_t)(slots - cut_count + 1);
 	if (!_backend->replaceRecord(path, &hdr, sizeof(hdr), ofs, &packed, packed.size(),
-				     removed ? end : end + packed.size(), removed)) return 0;
+				     cut_count ? end : end + packed.size(), cuts[0].len,
+				     cuts + 1, cut_count ? cut_count - 1 : 0)) return 0;
 
 	_indexed_board = 0;
-	if (!replacing) ++_boards[bidx].post_count;
+	_boards[bidx].post_count += 1 - live_removed;
 	_boards[bidx].next_seq = hdr.next_id;
 	if (ok) *ok = true;
 	return seq;
