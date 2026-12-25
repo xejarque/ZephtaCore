@@ -2981,7 +2981,7 @@ bool CompanionMesh::handleCmdImportPrivateKey(const uint8_t *data, size_t len)
 				self_id = new_identity;
 				deriveVContactKey();
 #if IS_ENABLED(CONFIG_ZEPHTACORE_MESHTASTIC)
-				mtDeriveNodeSecret();  /* ZTC */
+				mtRekeyContacts();  /* ZTC */
 				_mt_ready = false;  /* set up again as the new node */
 #endif
 				/* New identity → old advert timestamp is meaningless. Clear
