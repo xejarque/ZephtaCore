@@ -711,6 +711,10 @@ Handles the binary BLE protocol with ~50 command opcodes. Key features:
 - **Routes that delivered** (`helpers/RouteHold.h`, RAM only, 8 contacts): a route over which a direct text was ACKed is kept when a path return brings another; the path return's ACK or response is still taken. The hold ends after two direct texts in a row get no ACK within the time given to the app, when the app resets the path, or when the contact repeats a text we ACKed
 - **Flood wait**: the `est_timeout` given to the app for a flooded text, request or login is `500 + 24 x airtime` ms (upstream 16), so the app does not send its next flood before the first can be answered; direct waits are upstream's
 - **Lost ACK**: the first repeat of a text already received (same sender and timestamp, `TextRepeats`, 8 texts) is ACKed by flood instead of over the route; a flooded text is answered with a flooded path return as before
+- **Remote CLI replay** (`helpers/CliReplay.h`, RAM only, 8 senders): a command from a contact with remote CLI permission
+  runs only if its timestamp is newer than the last one taken from that contact, or, for the first one, than our clock at
+  boot less 10 s, as the servers' replay floor and with its limit: the clock has to survive the reboot. A refused command
+  gets no reply
 - **Contact iteration**: Streaming protocol with `lastmod` filtering for incremental sync. The dump advances only
   while a client is connected and the client that asked for it has room; it is cancelled when the last client leaves
 - **Lazy write batching**: dirty contacts and channels are written 5 s after the last change, so a burst (a contacts import) is written once; a contact change that only refreshes liveness waits up to an hour (`LAZY_WRITE_LIVENESS_MS`)

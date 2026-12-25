@@ -105,6 +105,7 @@ CompanionMesh::CompanionMesh(mesh::Radio &radio, mesh::MillisecondClock &ms, mes
 void CompanionMesh::begin()
 {
 	BaseChatMesh::begin();
+	_cli_replay.begin(getRTCClock()->getCurrentTime());  /* ZTC */
 
 	/* Derive the v-contact pubkey from our identity: stable per node, unique
 	 * per device. A real Ed25519 point (strict clients reject anything else),
@@ -1118,6 +1119,11 @@ void CompanionMesh::onCLICommandRecv(const ContactInfo &contact, mesh::Packet *p
 		 * local console (privileged commands) with replyCap(0) sizing the
 		 * reply past onPeerDataRecv's temp[166]. Drop it unexecuted. */
 		if (sender_timestamp == 0) {
+			return;
+		}
+		/* ZTC: a recorded command heard again does not run again */
+		if (!_cli_replay.accept(contact.id.pub_key, sender_timestamp)) {
+			LOG_WRN("remote CLI: possible replay from '%s'", contact.name);
 			return;
 		}
 		if (!handleCommand(text, sender_timestamp, reply)) {

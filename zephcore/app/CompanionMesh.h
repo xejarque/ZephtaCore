@@ -7,6 +7,7 @@
 
 /* ZTC: Companion extensions (OfflineQueue, NeighbourList, PingBot, UI dashboard, Meshtastic) */
 #include <helpers/ContactChange.h>
+#include <helpers/CliReplay.h>
 #include <helpers/RateLimiter.h>
 #include <helpers/BaseChatMesh.h>
 #include <helpers/BaseSerialInterface.h>
@@ -586,6 +587,7 @@ private:
 			      uint32_t &ack, uint32_t &timeout);
 	RouteHold _route_hold;      /* routes that delivered (LLD 06) */
 	TextRepeats _text_repeats;  /* received texts, for a lost ACK (LLD 06) */
+	CliReplay _cli_replay;      /* ZTC: remote CLI commands already run */
 
 	AdvertPath _advert_paths[ADVERT_PATH_TABLE_SIZE];
 
