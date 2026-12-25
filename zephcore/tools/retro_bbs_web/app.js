@@ -1357,17 +1357,32 @@
     }
   }
 
+  // Reads of one sync: with its ROOM_INFO they stay under the BBS's 12 requests in 30 s.
+  const ROOM_SYNC_READS = 10;
+
   async function syncLocalBbsRoom(incremental = true) {
     const info = await sendB1('ROOM_INFO');
     if (!info.ok) { el('lbl-room-status').textContent = info.payload; return; }
     const kv = parseKvPayload(info.payload);
     if (kv.on === '0') { el('lbl-room-status').textContent = 'Local BBS Room is off.'; return; }
     el('lbl-room-status').textContent = `${kv.n} [${kv.acc}] posts=${kv.cnt} cli=${kv.cl}`;
-    const arg = (incremental && state.roomLastTs > 0) ? `s=${state.roomLastTs}` : '1';
-    const res = await sendB1(`ROOM_READ:${arg}`);
-    if (!res.ok) { el('lbl-room-status').textContent = res.payload; return; }
-    if (!res.payload) return;
-    for (const item of res.payload.split('|')) {
+    // s=<ts> gives the two oldest posts after ts and how many pages are left: read on from the last one.
+    for (let reads = 1; ; reads++) {
+      const since = incremental ? state.roomLastTs : 0;
+      const res = await sendB1(`ROOM_READ:${since > 0 ? `s=${since}` : '1'}`);
+      if (!res.ok) { el('lbl-room-status').textContent = res.payload; return; }
+      showRoomPosts(kv.pk || 'local', res.payload);
+      const pages = Number(res.pageStr.split('/')[1]) || 1;
+      if (since === 0 || pages <= 1 || state.roomLastTs <= since) return;
+      if (reads === ROOM_SYNC_READS) {
+        el('lbl-room-status').textContent += ' (more posts: sync again)';
+        return;
+      }
+    }
+  }
+
+  function showRoomPosts(roomPk, payload) {
+    for (const item of payload.split('|')) {
       const at = item.indexOf('@');
       const col = item.indexOf(':', at + 1);
       if (at > 0 && col > at) {
@@ -1375,7 +1390,7 @@
         const author = item.slice(at + 1, col);
         const text = item.slice(col + 1);
         if (ts > state.roomLastTs) state.roomLastTs = ts;
-        appendRoomLog('line-rx', kv.pk || 'local', author, ts, text);
+        appendRoomLog('line-rx', roomPk, author, ts, text);
       }
     }
   }

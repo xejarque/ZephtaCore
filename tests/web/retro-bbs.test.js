@@ -132,3 +132,57 @@ test("a game with missing fields is ignored and the page goes on", async () => {
   assert.match(p.els["lbl-game-meta"].textContent, /Turn: B \| You: B \| Last: c3-d4/);
   assert.ok(!p.log("terminal-log").some((l) => l.includes("Serial stopped")));
 });
+
+// A BBS room holding posts at the given times, answering as BbsEngine does: page 1 newest first, or
+// the two oldest after s=<ts> with the pages left.
+function room(times, reads) {
+  return (t) => {
+    const [, cmd, seq, arg] = t.split(":");
+    if (cmd === "ROOM_INFO") return `@B1:OK:${seq}:1/1:on=1;acc=open;n=Room;pk=aabb;cnt=${times.length};cl=1`;
+    if (cmd !== "ROOM_READ") return null;
+    reads.push(arg);
+    const since = arg.startsWith("s=") ? Number(arg.slice(2)) : 0;
+    const left = since ? times.filter((x) => x > since) : [...times].reverse();
+    return `@B1:OK:${seq}:1/${Math.max(1, Math.ceil(left.length / 2))}:${left.slice(0, 2).map((x) => `${x}@ana:p${x}`).join("|")}`;
+  };
+}
+
+async function sync(p) {
+  p.els["sel-room-target"].value = "local-bbs";
+  p.els["btn-room-sync"].onclick();
+  for (let i = 0; i < 60; i++) await tick();
+}
+
+test("syncing the room reads on until no new post is left", async () => {
+  const times = [1000, 1010];
+  const reads = [];
+  const p = await connect(room(times, reads));
+  await sync(p);
+  assert.deepEqual(reads, ["1"]);
+  times.push(1020, 1030, 1040, 1050, 1060);
+  await sync(p);
+  assert.deepEqual(reads, ["1", "s=1010", "s=1030", "s=1050"]);
+  assert.deepEqual(p.log("room-log").map((l) => l.split(": ")[1]).slice(2), ["p1020", "p1030", "p1040", "p1050", "p1060"]);
+});
+
+test("a room sync ends when it does not advance, and is bounded", async () => {
+  const times = [1000];
+  const reads = [];
+  let stuck = false;
+  const answer = room(times, reads);
+  const p = await connect((t) => {
+    const reply = answer(t);
+    return stuck && t.includes("ROOM_READ") ? `@B1:OK:${t.split(":")[2]}:1/9:900@ana:old` : reply;
+  });
+  await sync(p);
+  stuck = true;
+  await sync(p);
+  assert.deepEqual(reads, ["1", "s=1000"]);
+  stuck = false;
+  for (let i = 1; i <= 40; i++) times.push(1000 + i);
+  await sync(p);
+  assert.equal(reads.length, 2 + 10);
+  assert.match(p.els["lbl-room-status"].textContent, /more/i);
+  await sync(p);
+  assert.equal(p.log("room-log").at(-1).split(": ")[1], "p1040");
+});
