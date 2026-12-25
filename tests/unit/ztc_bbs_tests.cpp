@@ -992,6 +992,7 @@ TEST(bbs_mail_quota, "ZTC-BBS-013", "Recent unread mail is never evicted: a send
 	uint8_t from[32] = {};
 	bbs::MailError err;
 	from[0] = 0x50;
+	rcpt[1] = 0;
 	for (int i = 0; i < bbs::MAIL_UNREAD_PER_SENDER; i++) {
 		CHECK(store.sendMail(from, "f", rcpt, "x", 100, &err) != 0 && err == bbs::MailError::None);
 	}
@@ -999,18 +1000,21 @@ TEST(bbs_mail_quota, "ZTC-BBS-013", "Recent unread mail is never evicted: a send
 
 	for (int i = bbs::MAIL_UNREAD_PER_SENDER; i < bbs::MAX_MAIL; i++) {
 		from[1] = (uint8_t)(1 + i / bbs::MAIL_UNREAD_PER_SENDER);
+		rcpt[1] = (uint8_t)(i * 4 / bbs::MAX_MAIL);
 		CHECK(store.sendMail(from, "f", rcpt, "x", 100, &err) != 0);
 	}
 	from[1] = 0xFF;
+	rcpt[1] = 4;
 	CHECK(store.sendMail(from, "f", rcpt, "x", 100, &err) == 0 && err == bbs::MailError::Full);
-	CHECK(store.countUnreadMail(rcpt) == bbs::MAX_MAIL);
+	rcpt[1] = 0;
+	CHECK(store.countUnreadMail(rcpt) == bbs::MAX_MAIL / 4);
 
 	bbs::MailRecord m;
 	CHECK(store.readMail(rcpt, 5, m));
 	const uint32_t id = store.sendMail(from, "f", rcpt, "y", 101, &err);
 	CHECK(id != 0 && err == bbs::MailError::None);
 	CHECK(!store.readMail(rcpt, 5, m));
-	CHECK(store.countUnreadMail(rcpt) == bbs::MAX_MAIL);
+	CHECK(store.countUnreadMail(rcpt) == bbs::MAX_MAIL / 4);
 }
 
 TEST(bbs_mail_expiry, "ZTC-BBS-085", "A mailbox full of unread mail gives up its oldest after 30 days, one per new mail; read mail goes first, and a clock behind expires nothing")
@@ -1027,9 +1031,11 @@ TEST(bbs_mail_expiry, "ZTC-BBS-085", "A mailbox full of unread mail gives up its
 	/* Mail 1 is short and the rest long, so a wrong offset would break the file. */
 	for (int i = 0; i < bbs::MAX_MAIL; i++) {
 		from[1] = (uint8_t)(i / bbs::MAIL_UNREAD_PER_SENDER);
+		rcpt[1] = (uint8_t)(i * 4 / bbs::MAX_MAIL);
 		CHECK(store.sendMail(from, "f", rcpt, i == 0 ? "x" : "a longer text", t0 + (uint32_t)i, &err) == (uint32_t)(i + 1));
 	}
 	from[1] = 0xFF;
+	rcpt[1] = 4;
 	CHECK(store.sendMail(from, "f", rcpt, "new", t0 + days30 - 1, &err) == 0 && err == bbs::MailError::Full);
 	CHECK(store.sendMail(from, "f", rcpt, "new", t0 - 1, &err) == 0 && err == bbs::MailError::Full);
 
@@ -1037,8 +1043,10 @@ TEST(bbs_mail_expiry, "ZTC-BBS-085", "A mailbox full of unread mail gives up its
 	const uint32_t id = store.sendMail(from, "f", rcpt, "new", t0 + days30, &err);
 	CHECK(id == (uint32_t)bbs::MAX_MAIL + 1 && err == bbs::MailError::None);
 	CHECK(store.sendMail(from, "f", rcpt, "more", t0 + days30, &err) == 0 && err == bbs::MailError::Full);
+	CHECK(store.countUnreadMail(rcpt) == 1);
+	rcpt[1] = 0;
 	CHECK(!store.readMail(rcpt, 1, m));
-	CHECK(store.countUnreadMail(rcpt) == bbs::MAX_MAIL);
+	CHECK(store.countUnreadMail(rcpt) == bbs::MAX_MAIL / 4 - 1);
 
 	/* With one read, that one goes and the expired ones stay. */
 	CHECK(store.readMail(rcpt, 9, m) && std::string(m.text) == "a longer text");
@@ -1047,6 +1055,7 @@ TEST(bbs_mail_expiry, "ZTC-BBS-085", "A mailbox full of unread mail gives up its
 
 	bbs::BbsStore again;
 	CHECK(again.begin(&backend, bbs::LANG_EN));
+	rcpt[1] = 4;
 	CHECK(again.readMail(rcpt, id, m) && std::string(m.text) == "new");
 }
 
@@ -4904,4 +4913,32 @@ TEST(bbs_match_limits, "ZTC-BBS-090", "A challenge counts for the challenged pla
 					  bbs::MAX_CHESS_MATCHES);
 	checkMatchLimits<bbs::CheckersMatch>(&Store::createCheckersMatch, &Store::getCheckersMatch,
 					     &Store::saveCheckersMatch, bbs::MAX_CHECKERS_MATCHES);
+}
+
+TEST(bbs_mailbox_quota, "ZTC-BBS-089", "One mailbox holds at most a quarter of the store in recent unread mail, so filling it leaves room for the others")
+{
+	MemBackend backend;
+	bbs::BbsStore store;
+	CHECK(store.begin(&backend, bbs::LANG_EN));
+	const uint32_t t0 = 1700000000u;
+	const int box = bbs::MAX_MAIL / 4;
+	const uint8_t victim[32] = {0x77}, other[32] = {0x78};
+	uint8_t from[32] = {0x50};
+	bbs::MailError err;
+	bbs::MailRecord m;
+	for (int i = 0; i < box; i++) {
+		from[1] = (uint8_t)(i / bbs::MAIL_UNREAD_PER_SENDER);
+		CHECK(store.sendMail(from, "f", victim, "x", t0, &err) == (uint32_t)(i + 1));
+	}
+	from[1] = 0xFF;
+	CHECK(store.sendMail(from, "f", victim, "x", t0, &err) == 0 && err == bbs::MailError::Full);
+	CHECK(store.countUnreadMail(victim) == box);
+	CHECK(store.sendMail(from, "f", other, "x", t0, &err) != 0);
+	CHECK(store.sendMail(from, "sysop", victim, "x", t0, &err, true) != 0);
+
+	/* The owner makes room by reading; what is 30 days old no longer counts. */
+	CHECK(store.readMail(victim, 1, m) && store.readMail(victim, 2, m));
+	CHECK(store.sendMail(from, "f", victim, "y", t0, &err) != 0);
+	CHECK(store.sendMail(from, "f", victim, "y", t0, &err) == 0 && err == bbs::MailError::Full);
+	CHECK(store.sendMail(from, "f", victim, "y", t0 + bbs::MAIL_UNREAD_KEEP_SECS, &err) != 0);
 }

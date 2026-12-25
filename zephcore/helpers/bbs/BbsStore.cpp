@@ -1768,6 +1768,7 @@ uint32_t BbsStore::sendMail(const uint8_t* from_pub, const char* from_name,
 	const int cap = dynamicPackedLimit(_backend, sizeof(MailRecord), MAX_MAIL);
 	const int sender_quota = (cap / 8 > MAIL_UNREAD_PER_SENDER) ? MAIL_UNREAD_PER_SENDER :
 				 (cap / 8 > 0 ? cap / 8 : 1);
+	const int box_quota = cap > MAIL_BOX_SHARE ? cap / MAIL_BOX_SHARE : 1;
 	int slots = (hdr.count < MAX_MAIL) ? (int)hdr.count : MAX_MAIL;
 	int free_slot = -1;
 	uint32_t free_ofs = 0, oldest_ofs = 0;
@@ -1778,6 +1779,7 @@ uint32_t BbsStore::sendMail(const uint8_t* from_pub, const char* from_name,
 	uint32_t expired_id = 0xFFFFFFFFu, expired_ofs = 0;
 	size_t expired_len = 0;
 	int unread_from_sender = 0;
+	int unread_in_box = 0;
 
 	uint32_t id = hdr.next_id ? hdr.next_id : 1;
 	MailRecord tmp;
@@ -1794,8 +1796,9 @@ uint32_t BbsStore::sendMail(const uint8_t* from_pub, const char* from_name,
 		if (tmp.id >= id && tmp.id < UINT32_MAX) id = tmp.id + 1;
 		if (tmp.unread) {
 			if (memcmp(tmp.from_pub, from_pub, PUBKEY_LEN) == 0) unread_from_sender++;
-			if (now >= tmp.timestamp && now - tmp.timestamp >= MAIL_UNREAD_KEEP_SECS &&
-			    tmp.id < expired_id) {
+			if (now < tmp.timestamp || now - tmp.timestamp < MAIL_UNREAD_KEEP_SECS) {
+				if (memcmp(tmp.to_pub, to_pub, PUBKEY_LEN) == 0) unread_in_box++;
+			} else if (tmp.id < expired_id) {
 				expired_id = tmp.id;
 				expired_slot = i;
 				expired_ofs = ofs;
@@ -1811,6 +1814,10 @@ uint32_t BbsStore::sendMail(const uint8_t* from_pub, const char* from_name,
 
 	if (!bypass_quota && unread_from_sender >= sender_quota) {
 		e = MailError::Quota;
+		return 0;
+	}
+	if (!bypass_quota && unread_in_box >= box_quota) {
+		e = MailError::Full;
 		return 0;
 	}
 	int target_slot = free_slot;

@@ -116,7 +116,9 @@ record, widened with zeroed new fields and saved at once as version 3.
   bounded by `CONFIG_ZEPHCORE_BBS_MAX_POSTS_PER_BOARD`. See [ztc ADR 0037](../adr/ztc/0037-bbs-volume-limit.md).
 - `/bbs/mail.dat` — header plus up to `CONFIG_ZEPHCORE_BBS_MAX_MAIL` packed mails across all recipients (unread
   flag, sender, recipient, text). When it is full, read mail is replaced first, then the oldest unread mail of 30 days or more; one sender may hold `MAX_MAIL/8`
-  unread mails.
+  unread mails and one recipient a quarter of the store in unread mail newer than 30 days (`MAIL_BOX_SHARE`), so a
+  flooded mailbox does not refuse mail to the others. SysOps skip both quotas. Senders that spread their mail over
+  four or more recipients can still fill the store until it is read or 30 days old.
 - `/bbs/wall.dat`, `/bbs/polls.dat`, `/bbs/bulletins.dat` — the wall ring
   (`CONFIG_ZEPHCORE_BBS_MAX_WALL`), polls with up to `POLL_MAX_VOTERS` voter hashes (`CONFIG_ZEPHCORE_BBS_MAX_POLLS`;
   a full poll takes no more votes) and SysOp bulletins (`CONFIG_ZEPHCORE_BBS_MAX_BULLETINS`).

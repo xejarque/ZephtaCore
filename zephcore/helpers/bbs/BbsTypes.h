@@ -40,6 +40,8 @@ static constexpr int MAX_MAIL = 128;
 /* Unread mails one sender may have in the store; read mail is evicted first. */
 static constexpr int MAIL_UNREAD_PER_SENDER =
 	(MAX_MAIL / 8 > 20) ? 20 : (MAX_MAIL / 8 > 0 ? MAX_MAIL / 8 : 1);
+/* One mailbox may hold 1/MAIL_BOX_SHARE of the store in unread mail newer than MAIL_UNREAD_KEEP_SECS. */
+static constexpr int MAIL_BOX_SHARE = 4;
 /* A full mailbox with nothing read gives up unread mail this old: else it stays full for good. */
 static constexpr uint32_t MAIL_UNREAD_KEEP_SECS = 30u * 86400u;
 
