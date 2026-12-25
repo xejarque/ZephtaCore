@@ -929,30 +929,26 @@ int BbsStore::upsertUser(const uint8_t* pubkey, const char* default_name, uint8_
 		return idx;
 	}
 
-	/* Free slot, or the least recently seen user that is neither SysOp nor banned. */
+	/* Free slot, or the least recently seen automatic user, or the least recently seen of the
+	 * others if that is long ago. Never a SysOp or a banned user. */
 	int slot = -1;
-	int oldest_idx = -1;
-	uint32_t oldest_ts = 0xFFFFFFFFu;
 	for (int i = 0; i < MAX_USERS; i++) {
-		if (!_users[i].valid) {
+		const UserRecord& c = _users[i];
+		if (!c.valid) {
 			slot = i;
 			break;
 		}
-		if (!_users[i].isSysOp() && !_users[i].isBanned() && _users[i].last_seen <= oldest_ts) {
-			oldest_ts = _users[i].last_seen;
-			oldest_idx = i;
-		}
+		if (c.isSysOp() || c.isBanned() ||
+		    (!c.isAuto() && (now < c.last_seen || now - c.last_seen < USER_IDLE_SECS))) continue;
+		if (slot < 0 || (c.isAuto() != _users[slot].isAuto() ? c.isAuto()
+								     : c.last_seen < _users[slot].last_seen)) slot = i;
 	}
-	if (slot < 0) {
-		slot = oldest_idx;
-	}
-	if (slot < 0) {
-		return -1;
-	}
+	if (slot < 0) return -1;
 
 	UserRecord& u = _users[slot];
 	u.clear();
 	u.valid = 1;
+	u.flags = USER_FLAG_AUTO;
 	u.lang = (default_lang == LANG_EN) ? LANG_EN : LANG_ES;
 	memcpy(u.pubkey, pubkey, PUBKEY_LEN);
 	u.last_seen = now;
@@ -967,6 +963,14 @@ int BbsStore::upsertUser(const uint8_t* pubkey, const char* default_name, uint8_
 	_users_dirty = true;
 	if (is_new) *is_new = true;
 	return slot;
+}
+
+void BbsStore::keepUser(int idx)
+{
+	UserRecord* u = getUserMut(idx);
+	if (!u || !u->isAuto()) return;
+	u->flags &= (uint8_t)~USER_FLAG_AUTO;
+	_users_dirty = true;
 }
 
 bool BbsStore::setHandle(int idx, const char* handle)
@@ -991,6 +995,7 @@ bool BbsStore::setHandle(int idx, const char* handle)
 		return false;
 	}
 	safeCopy(u->handle, sizeof(u->handle), handle);
+	keepUser(idx);
 	_users_dirty = true;
 	return true;
 }
@@ -1000,6 +1005,7 @@ bool BbsStore::setBio(int idx, const char* bio)
 	UserRecord* u = getUserMut(idx);
 	if (!u || !bio) return false;
 	safeCopy(u->bio, sizeof(u->bio), bio);
+	keepUser(idx);
 	_users_dirty = true;
 	return true;
 }
@@ -1009,6 +1015,7 @@ bool BbsStore::setLang(int idx, uint8_t lang)
 	UserRecord* u = getUserMut(idx);
 	if (!u) return false;
 	u->lang = (lang == LANG_EN) ? LANG_EN : LANG_ES;
+	keepUser(idx);
 	_users_dirty = true;
 	return true;
 }
@@ -1019,6 +1026,7 @@ bool BbsStore::setNotify(int idx, bool enabled)
 	if (!u) return false;
 	if (enabled) u->flags |= USER_FLAG_NOTIFY;
 	else u->flags &= (uint8_t)~USER_FLAG_NOTIFY;
+	keepUser(idx);
 	_users_dirty = true;
 	return true;
 }
@@ -1622,6 +1630,7 @@ uint32_t BbsStore::addPost(uint8_t board_id, const uint8_t* author_pub, const ch
 		safeCopy(post.text, sizeof(post.text), text);
 		uint32_t seq;
 		if (storeShared(board_id, post, &seq, author_pub) != Import::Stored) return 0;
+		keepUser(findUserByPubKey(author_pub));
 		if (ok) *ok = true;
 		return seq;
 	}
@@ -1689,6 +1698,7 @@ uint32_t BbsStore::addPost(uint8_t board_id, const uint8_t* author_pub, const ch
 	_indexed_board = 0;
 	_boards[bidx].post_count += 1 - live_removed;
 	_boards[bidx].next_seq = hdr.next_id;
+	keepUser(findUserByPubKey(author_pub));
 	if (ok) *ok = true;
 	return seq;
 }
@@ -1919,6 +1929,7 @@ uint32_t BbsStore::sendMail(const uint8_t* from_pub, const char* from_name,
 	if (!_backend->replaceRecord("mail.dat", &hdr, sizeof(hdr), ofs, &packed, packed.size(),
 				     append ? cursor + packed.size() : cursor, removed)) return 0;
 	_next_mail_id = hdr.next_id;
+	keepUser(findUserByPubKey(from_pub));
 	e = MailError::None;
 	return id;
 }
@@ -2129,6 +2140,7 @@ uint32_t BbsStore::addWall(const uint8_t* author_pub, const char* author_name,
 	if (!_backend->replaceRecord("wall.dat", &hdr, sizeof(hdr), ofs, &packed, packed.size(),
 				     append ? cursor + packed.size() : cursor, removed)) return 0;
 	_next_wall_id = hdr.next_id;
+	keepUser(findUserByPubKey(author_pub));
 	return id;
 }
 
@@ -2741,11 +2753,13 @@ void BbsStore::updateMatchElo(const uint8_t* white_pub, const uint8_t* black_pub
 	if (wi >= 0) {
 		if (is_chess) _users[wi].chess_elo = (uint16_t)n_rw;
 		else _users[wi].checkers_elo = (uint16_t)n_rw;
+		keepUser(wi);
 		_users_dirty = true;
 	}
 	if (bi >= 0) {
 		if (is_chess) _users[bi].chess_elo = (uint16_t)n_rb;
 		else _users[bi].checkers_elo = (uint16_t)n_rb;
+		keepUser(bi);
 		_users_dirty = true;
 	}
 }
@@ -2765,6 +2779,7 @@ uint16_t BbsStore::addDoorsScore(int user_idx, uint16_t pts, uint32_t now)
 	u->doors_day_pts = (uint16_t)(u->doors_day_pts + award);
 	u->doors_score = (u->doors_score <= (uint16_t)(65535u - award)) ? (uint16_t)(u->doors_score + award)
 									 : 65535u;
+	u->flags &= (uint8_t)~USER_FLAG_AUTO;
 	_users_touched = true;
 	return award;
 }

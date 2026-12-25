@@ -120,7 +120,11 @@ enum UserFlags : uint8_t {
 	USER_FLAG_BANNED = 0x01,
 	USER_FLAG_NOTIFY = 0x02,
 	USER_FLAG_SYSOP = 0x04,
+	USER_FLAG_AUTO = 0x08,  // made on first contact and nothing of its own since
 };
+
+/* A full user table gives up a user that is not USER_FLAG_AUTO only after this long unseen. */
+static constexpr uint32_t USER_IDLE_SECS = 30u * 86400u;
 
 struct UserRecord {
 	uint8_t valid;
@@ -148,6 +152,7 @@ struct UserRecord {
 	bool isBanned() const { return (flags & USER_FLAG_BANNED) != 0; }
 	bool notifyEnabled() const { return (flags & USER_FLAG_NOTIFY) != 0; }
 	bool isSysOp() const { return (flags & USER_FLAG_SYSOP) != 0; }
+	bool isAuto() const { return (flags & USER_FLAG_AUTO) != 0; }
 };
 
 struct BoardMeta {

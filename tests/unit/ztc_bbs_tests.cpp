@@ -5039,3 +5039,115 @@ TEST(bbs_rotate_several, "ZTC-BBS-091", "A long post on a full board takes the p
 	CHECK(store.addPost(1, user, "12345678", text.c_str(), 100) == 0);
 	CHECK(b.files.at(path) == kept);
 }
+
+TEST(bbs_users_guest, "ZTC-BBS-092", "On a private BBS a key takes a user place only once it has the password")
+{
+	MemBackend backend;
+	bbs::BbsStore store;
+	CHECK(store.begin(&backend, bbs::LANG_EN));
+	bbs::Config cfg;
+	bbs::init(cfg);
+	cfg.access = bbs::ACCESS_PRIVATE;
+	cfg.default_lang = bbs::LANG_EN;
+	strcpy(cfg.password, "right");
+	bbs::BbsEngine eng;
+	eng.begin(&store, &cfg);
+	const uint8_t alice[32] = {1};
+	const int ia = store.upsertUser(alice, "alice", bbs::LANG_EN, 100);
+	char reply[151];
+	bbs::NotifyEvent nev;
+	uint32_t now = 1000;
+	auto send = [&](const uint8_t* key, const char* msg) {
+		eng.handleMessage(key, "eve", now, msg, sampleNode(), false, reply, sizeof(reply), nev);
+		return std::string(reply);
+	};
+	uint8_t key[32] = {2};
+	for (int i = 0; i < 2 * bbs::MAX_USERS; i++, now += 10) {
+		key[1] = (uint8_t)i;
+		CHECK(send(key, "@B1:HELLO:1") == "@B1:ERR:1:0/0:AUTH_REQ");
+		CHECK(send(key, "/menu") == bbs::tr(bbs::LANG_EN, bbs::STR_PRIVATE_LOCK));
+	}
+	CHECK(store.countUsers() == 1 && store.findUserByPubKey(alice) == ia);
+
+	now += 3600;
+	CHECK(send(key, "/pass wrong") == bbs::tr(bbs::LANG_EN, bbs::STR_PASS_BAD));
+	for (int i = 1; i < bbs::BbsEngine::FAIL_MAX_ATTEMPTS; i++, now += 10) send(key, "/pass wrong");
+	CHECK(send(key, "@B1:PASS:2:right") == "@B1:ERR:2:0/0:RATE_LIMIT");
+	CHECK(store.countUsers() == 1);
+
+	key[0] = 3;
+	CHECK(send(key, "@B1:PASS:3:right") == "@B1:OK:3:1/1:authed=1");
+	const int ie = store.findUserByPubKey(key);
+	CHECK(ie >= 0 && std::string(store.getUser(ie)->handle) == "eve");
+	CHECK(send(key, "@B1:HELLO:4").compare(0, 9, "@B1:OK:4:") == 0);
+}
+
+TEST(bbs_users_full, "ZTC-BBS-093", "A full user table gives up users with nothing of their own first, the others only after 30 days, and says so when it is full")
+{
+	MemBackend backend;
+	const uint32_t t0 = 1700000000u, days30 = 30u * 86400u;
+	uint8_t key[32] = {1}, late[32] = {9};
+	bbs::Config cfg;
+	bbs::init(cfg);
+	cfg.access = bbs::ACCESS_OPEN;
+	cfg.default_lang = bbs::LANG_EN;
+	char reply[151];
+	bbs::NotifyEvent nev;
+	{
+		bbs::BbsStore store;
+		CHECK(store.begin(&backend, bbs::LANG_EN));
+		for (int i = 0; i < bbs::MAX_USERS; i++) {
+			key[1] = (uint8_t)i;
+			const int idx = store.upsertUser(key, nullptr, bbs::LANG_EN, t0 + (uint32_t)i);
+			CHECK(idx >= 0);
+			const std::string handle = store.getUser(idx)->handle;
+			bool ok = true;
+			/* Users 7 and 8 leave nothing of their own. */
+			switch (i % 9) {
+			case 0: CHECK(store.setHandle(idx, ("n" + std::to_string(i)).c_str())); break;
+			case 1: CHECK(store.setBio(idx, "hello")); break;
+			case 2: CHECK(store.setLang(idx, bbs::LANG_ES)); break;
+			case 3: CHECK(store.setNotify(idx, true)); break;
+			case 4: CHECK(store.addPost(1, key, handle.c_str(), "post", t0, &ok) && ok); break;
+			case 5: CHECK(store.sendMail(key, handle.c_str(), key, "mail", t0)); break;
+			case 6: CHECK(store.addDoorsScore(idx, 5, t0)); break;
+			default:
+				if (i == 7 || i == 8) break;
+				if (i % 9 == 7) CHECK(store.addWall(key, handle.c_str(), "wall", t0));
+				else store.updateMatchElo(key, late, true, bbs::GAME_WHITE_WIN);
+				break;
+			}
+		}
+		store.flush();
+	}
+	bbs::BbsStore store;
+	CHECK(store.begin(&backend, bbs::LANG_EN));
+	bbs::BbsEngine eng;
+	eng.begin(&store, &cfg);
+	auto known = [&](int i) {
+		uint8_t k[32] = {1, (uint8_t)i};
+		return store.findUserByPubKey(k) >= 0;
+	};
+	/* Two places, then each newcomer takes that of the one before it. */
+	const uint32_t now = t0 + 1000;
+	for (int i = 0; i < 2 * bbs::MAX_USERS; i++) {
+		key[0] = 2;
+		key[1] = (uint8_t)i;
+		CHECK(store.upsertUser(key, nullptr, bbs::LANG_EN, now + (uint32_t)i) >= 0);
+	}
+	for (int i = 0; i < bbs::MAX_USERS; i++) CHECK(known(i) == (i != 7 && i != 8));
+
+	/* Once those two post, there is nobody to give up. */
+	for (int i = 2 * bbs::MAX_USERS - 2; i < 2 * bbs::MAX_USERS; i++) {
+		key[1] = (uint8_t)i;
+		CHECK(store.addPost(1, key, "x", "post", now));
+	}
+	eng.handleMessage(late, "late", now + 500, "/menu", sampleNode(), false, reply, sizeof(reply), nev);
+	CHECK(std::string(reply) == bbs::tr(bbs::LANG_EN, bbs::STR_USERS_FULL));
+	eng.handleMessage(late, "late", now + 500, "@B1:HELLO:7", sampleNode(), false, reply, sizeof(reply), nev);
+	CHECK(std::string(reply) == "@B1:ERR:7:0/0:USERS_FULL");
+	CHECK(store.upsertUser(late, "late", bbs::LANG_EN, t0 + days30 - 1) < 0);
+	CHECK(store.countUsers() == bbs::MAX_USERS && known(0));
+	CHECK(store.upsertUser(late, "late", bbs::LANG_EN, t0 + days30) >= 0);
+	CHECK(!known(0) && known(1));
+}

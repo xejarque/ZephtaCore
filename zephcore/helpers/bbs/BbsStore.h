@@ -207,7 +207,8 @@ public:
 	int findUserByHexPrefix(const char* hex) const;
 	const UserRecord* getUser(int idx) const;
 	UserRecord* getUserMut(int idx);
-	/* A known user only has last_seen touched (written by flush()); a new one marks users dirty. */
+	/* A known user only has last_seen touched (written by flush()); a new one marks users dirty.
+	 * -1 when the table is full and nobody can be evicted. */
 	int upsertUser(const uint8_t* pubkey, const char* default_name, uint8_t default_lang,
 		       uint32_t now, bool* is_new = nullptr);
 	/* Fails for an invalid, taken or reserved ("SysOp") handle. */
@@ -376,6 +377,9 @@ private:
 #ifdef CONFIG_ZEPHCORE_REPEATER_BBS_MEDIA
 	uint32_t _next_media_id = 1;
 #endif
+
+	/* The user did something of its own: it is no longer among the first to evict. */
+	void keepUser(int idx);
 
 	UserRecord _users[MAX_USERS];
 	BoardMeta _boards[MAX_BOARDS];
