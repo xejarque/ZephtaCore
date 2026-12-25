@@ -1249,7 +1249,11 @@ void RepeaterMesh::onPeerDataRecv(mesh::Packet *packet, uint8_t type, int sender
       if (is_retry) {
         *reply = 0;
       } else {
+        const mesh::Identity sender = client->id;
         handleCommand(sender_timestamp, command, reply);
+        // ZTC: setperm can remove a client, which shifts the table.
+        client = acl.getClient(sender.pub_key, PUB_KEY_SIZE);
+        if (client == NULL) return;  // it removed itself
       }
       int text_len = strlen(reply);
       if (text_len > 0) {

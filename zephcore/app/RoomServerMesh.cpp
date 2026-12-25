@@ -599,7 +599,11 @@ void RoomServerMesh::onPeerDataRecv(mesh::Packet* packet, uint8_t type, int send
           if (is_retry) {
             temp[5] = 0;
           } else {
+            const mesh::Identity sender = client->id;
             handleCommand(sender_timestamp, (char*)&data[5], (char*)&temp[5]);
+            // ZTC: setperm can remove a client, which shifts the table.
+            client = acl.getClient(sender.pub_key, PUB_KEY_SIZE);
+            if (client == NULL) return;  // it removed itself
             temp[4] = (TXT_TYPE_CLI_DATA << 2);
           }
         } else {

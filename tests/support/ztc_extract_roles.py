@@ -9,8 +9,9 @@ import sys
 from pathlib import Path
 
 ROLES = (
-    ("app/RepeaterMesh.cpp", "ztc_role_repeater.inc", ("handleCommand",)),
-    ("app/RoomServerMesh.cpp", "ztc_role_room_server.inc", ("onAnonDataRecv",)),
+    ("app/RepeaterMesh.cpp", "ztc_role_repeater.inc", ("onPeerDataRecv", "handleCommand")),
+    ("app/RoomServerMesh.cpp", "ztc_role_room_server.inc", ("onAnonDataRecv", "onPeerDataRecv", "handleCommand")),
+    ("app/SensorMesh.cpp", "ztc_role_sensor.inc", ("onPeerDataRecv", "handleCommand")),
     ("app/RepeaterRoom.cpp", "ztc_role_room.inc", (
         "roomSaveFilter", "roomLoadAcl", "roomSaveAcl", "roomOpenAcl", "roomRemoveClient", "roomDropMembers", "roomOnAccessChanged", "roomAddPost",
         "roomPushPostToClient", "roomProcessAck", "onSecondaryAnonDataRecv", "roomLoop",
@@ -35,7 +36,7 @@ def extract(source, names):
             raise ValueError("Function missing: " + name)
         found.append(body(source, start.start(), name))
     text = "\n\n".join(found) + "\n"
-    defines = [f"#undef {m[1]}\n{m[0]}\n" for m in re.finditer(r"^#define (\w+) +\S.*$", source, re.M)
+    defines = [f"#undef {m[1]}\n{m[0]}\n" for m in re.finditer(r"^ *#define (\w+) +\S.*$", source, re.M)
                if re.search(r"\b" + m[1] + r"\b", text)]
     return "".join(defines) + "\n" + text.replace("unsigned long", "uint32_t")
 

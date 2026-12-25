@@ -146,6 +146,8 @@ struct RoleMesh : mesh::Mesh {
 	FileAcl acl;
 	uint32_t dirty_contacts_expiry = 0;
 	bool region_load_active = false;
+	int matching_peer_indexes[MAX_CLIENTS] = {};
+	ReplyEchoGuard _reply_echo;
 	int default_scope = 0;
 
 	RoleMesh(mesh::Radio &r, mesh::MillisecondClock &ms, mesh::RNG &rng, mesh::RTCClock &rtc,
@@ -198,6 +200,10 @@ struct RepeaterMesh : RoleMesh {
 	uint16_t filterNow() { return 0; }
 	void saveFilter() {}
 	void sendNodeDiscoverReq() {}
+	void noteClientSide(ClientInfo *) {}
+	int handleRequest(ClientInfo *, uint32_t, uint8_t *, size_t) { return 0; }
+	void onPeerDataRecv(mesh::Packet *packet, uint8_t type, int sender_idx, const uint8_t *secret, uint8_t *data,
+			    size_t len) override;
 	void handleCommand(uint32_t sender_timestamp, char *command, char *reply);
 
 	mesh::LocalIdentity _room_id;
@@ -243,9 +249,36 @@ struct RoomServerMesh : RoleMesh {
 
 	void onAnonDataRecv(mesh::Packet *packet, const uint8_t *secret, const mesh::Identity &sender, uint8_t *data,
 			    size_t len) override;
+	void addPost(ClientInfo *, const char *) {}
+	void addSystemPost(const char *) {}
+	uint8_t getUnsyncedCount(ClientInfo *) { return 0; }
+	int handleRequest(ClientInfo *, uint32_t, uint8_t *, size_t) { return 0; }
+	void onPeerDataRecv(mesh::Packet *packet, uint8_t type, int sender_idx, const uint8_t *secret, uint8_t *data,
+			    size_t len) override;
+	void handleCommand(uint32_t sender_timestamp, char *command, char *reply);
+};
+
+struct Board {
+	uint32_t getGpio() { return 0; }
+	void setGpio(uint32_t) {}
+};
+
+struct SensorMesh : RoleMesh {
+	using RoleMesh::RoleMesh;
+
+	Board _board;
+	uint8_t handleRequest(ClientInfo *, uint32_t, uint8_t, uint8_t *, size_t) { return 0; }
+	bool handleIncomingMsg(ClientInfo &, uint32_t, uint8_t *, uint8_t, size_t) { return false; }
+	void sendAckTo(const ClientInfo &, uint32_t, uint8_t) {}
+	bool handleCustomCommand(uint32_t, char *, char *) { return false; }
+	void handleRegionLoadLine(ClientInfo *, uint32_t, char *, char *) {}
+	void onPeerDataRecv(mesh::Packet *packet, uint8_t type, int sender_idx, const uint8_t *secret, uint8_t *data,
+			    size_t len) override;
+	void handleCommand(ClientInfo *from, uint32_t sender_timestamp, char *command, char *reply);
 };
 
 #define Utils RoleUtils
+#include "ztc_role_sensor.inc"
 #include "ztc_role_room_server.inc"
 #include "ztc_role_repeater.inc"
 #include "ztc_role_room.inc"
@@ -548,4 +581,47 @@ TEST(ztc_room_blank_relogin_marks, "ZTC-ROOM-007", "A repeated blank re-login do
 	// A password login still sets both.
 	CHECK(relogin("member-pw", RTC_START + 20, 500) == PERM_ACL_READ_WRITE);
 	CHECK(c->last_req_timestamp == RTC_START + 20 && c->extra.room.sync_since == 500);
+}
+
+/* Client `from` (its slot) sends `setperm 00 <remove>` over the mesh; returns the first bytes of who was answered. */
+template <typename Node> std::vector<uint8_t> remoteRemove(int from, uint8_t remove)
+{
+	Fixture<Node> f;
+	for (uint8_t n : {10, 11, 12}) {
+		CHECK(f.mesh.acl.applyPermissions(f.mesh.self_id, key(n).pub_key, PUB_KEY_SIZE, PERM_ACL_ADMIN));
+	}
+	f.mesh.matching_peer_indexes[0] = from;
+
+	const std::string command = "setperm 00 " + hexKey(remove);
+	uint8_t data[MAX_PACKET_PAYLOAD] = {};
+	const uint32_t timestamp = RTC_START + 5;
+	memcpy(data, &timestamp, 4);
+	data[4] = TXT_TYPE_CLI_DATA << 2;
+	memcpy(&data[5], command.data(), command.size());
+	const uint8_t secret[PUB_KEY_SIZE] = {};
+	mesh::Packet *pkt = f.mesh.obtainNewPacket();
+	CHECK(pkt != nullptr);
+	pkt->header = (PAYLOAD_TYPE_TXT_MSG << PH_TYPE_SHIFT) | ROUTE_TYPE_FLOOD;
+	pkt->path_len = 0;
+	f.mesh.onPeerDataRecv(pkt, PAYLOAD_TYPE_TXT_MSG, 0, secret, data, 5 + command.size());
+	f.pool.free(pkt);
+	CHECK(f.mesh.acl.getNumClients() == 2);
+
+	std::vector<uint8_t> answered;
+	for (const Sent &s : f.mesh.sent) {
+		CHECK(s.data.substr(5) == "OK");
+		answered.push_back(s.dest.pub_key[0]);
+	}
+	return answered;
+}
+
+TEST(ztc_remote_setperm_reply, "ZTC-ROOM-008", "The reply to a remote setperm that removes a client goes to its sender, and to nobody when it removed itself") {
+	const std::vector<uint8_t> sender = {key(11).pub_key[0]}, nobody;
+	CHECK(remoteRemove<RoomServerMesh>(1, 10) == sender);
+	CHECK(remoteRemove<RoomServerMesh>(1, 12) == sender);
+	CHECK(remoteRemove<RoomServerMesh>(1, 11) == nobody);
+	CHECK(remoteRemove<RepeaterMesh>(1, 10) == sender);
+	CHECK(remoteRemove<RepeaterMesh>(1, 11) == nobody);
+	CHECK(remoteRemove<SensorMesh>(1, 10) == sender);
+	CHECK(remoteRemove<SensorMesh>(1, 11) == nobody);
 }
