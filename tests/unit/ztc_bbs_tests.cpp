@@ -5151,3 +5151,33 @@ TEST(bbs_users_full, "ZTC-BBS-093", "A full user table gives up users with nothi
 	CHECK(store.upsertUser(late, "late", bbs::LANG_EN, t0 + days30) >= 0);
 	CHECK(!known(0) && known(1));
 }
+
+TEST(bbs_sync_peer_route, "ZTC-BBS-SYNC-014", "A Discover gives a first route, never replaces one that works, and is what is tried when that one fails")
+{
+	using bbs::sync::PeerRoute;
+	const uint8_t one = 0x01, two = 0x42;  // 1 hop of 1 byte, 2 hops of 2 bytes
+	const uint8_t good[] = {0xAA}, heard[] = {1, 2, 3, 4}, heard_back[] = {3, 4, 1, 2};
+	uint8_t back[MAX_PATH_SIZE];
+	CHECK(bbs::sync::reversePath(back, heard, two) == two && !memcmp(back, heard_back, 4));
+
+	PeerRoute r;
+	CHECK(!r.known() && !r.lost());
+	/* First contact: there is nothing better to use. */
+	CHECK(r.offer(heard, two) && r.known() && r.len == two && !memcmp(r.path, heard_back, 4));
+
+	/* A recording sent again over another way leaves the route alone. */
+	r.set(good, one);
+	CHECK(!r.offer(heard, two) && r.len == one && r.path[0] == 0xAA);
+	/* An answer to our own nonce shows that the route works: the recording is forgotten. */
+	r.proven();
+	CHECK(!r.lost() && !r.known());
+
+	/* The peer did move or start again: after one timeout its way is used, and only once. */
+	r.set(good, one);
+	CHECK(!r.offer(heard, two));
+	CHECK(r.lost() && r.known() && r.len == two && !memcmp(r.path, heard_back, 4));
+	CHECK(!r.lost() && !r.known());
+
+	/* A direct neighbour has an empty path, which is a route. */
+	CHECK(r.offer(heard, 0x40) && r.known() && r.len == 0x40);
+}
