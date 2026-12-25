@@ -24,7 +24,8 @@ table (best SNR first); other roles, directs, busy-channel retries and our own f
 tested). `RepeaterMesh::logRx()` feeds every received packet, duplicates included, to two RAM tables of 32 entries
 (512 B, 48 h expiry, oldest dropped first) keyed by the first byte of the path hash: who is heard directly (the last hop
 of a flood, or the owner of a repeater advert at 0 hops) and which peers not heard directly sit next to a last hop (the
-hop before it, or the owner of a repeater advert at 1 hop). `RepeaterMesh::getRetransmitDelay()` adds one airtime plus the
+hop before it, or the owner of a repeater advert at 1 hop). A pair is used once heard in three different 15 min periods, so
+that one burst of forged paths teaches nothing. `RepeaterMesh::getRetransmitDelay()` adds one airtime plus the
 LBT window plus two slots when a hidden peer of the node the flood came from ranks above this one for the packet. One
 level only, and it does not check whether that peer will forward the packet: see the ADR for what that costs.
 

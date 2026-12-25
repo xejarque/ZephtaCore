@@ -21,6 +21,10 @@ public:
 	static constexpr int ENTRIES = 32;
 	/* Longer than the 47 h flood advert interval of installed and upstream nodes. */
 	static constexpr uint32_t EXPIRY_S = 48U * 3600U;
+	/* A pair counts once heard in this many different periods: paths are not
+	 * authenticated, and one burst of forged ones must not teach any. */
+	static constexpr uint8_t SIGHTINGS = 3;
+	static constexpr uint32_t PERIOD_S = 15U * 60U;
 
 	/* Learn from a packet as received, duplicates included. */
 	void noteReceived(const Packet &pkt, uint8_t self, uint32_t now_s)
@@ -63,7 +67,7 @@ public:
 		const uint32_t self_rank = rank(self, pkt_hash);
 
 		for (const Entry &e : _pairs) {
-			if (isFresh(e, now_s) && e.via == last_hop && rank(e.peer, pkt_hash) > self_rank &&
+			if (e.sightings >= SIGHTINGS && isFresh(e, now_s) && e.via == last_hop && rank(e.peer, pkt_hash) > self_rank &&
 			    !isDirect(e.peer, now_s)) {
 				return true;
 			}
@@ -83,7 +87,7 @@ private:
 		uint32_t heard_s;
 		uint8_t via;   /* the node heard; 0 in _direct */
 		uint8_t peer;
-		bool used;
+		uint8_t sightings;  /* periods it was heard in, up to SIGHTINGS; 0: free */
 	};
 	Entry _direct[ENTRIES] = {};
 	Entry _pairs[ENTRIES] = {};
@@ -107,7 +111,7 @@ private:
 		return (pkt.payload[data] & 0x0F) == ADV_TYPE_REPEATER;
 	}
 
-	static bool isFresh(const Entry &e, uint32_t now_s) { return e.used && now_s - e.heard_s <= EXPIRY_S; }
+	static bool isFresh(const Entry &e, uint32_t now_s) { return e.sightings && now_s - e.heard_s <= EXPIRY_S; }
 
 	bool isDirect(uint8_t peer, uint32_t now_s) const
 	{
@@ -132,17 +136,23 @@ private:
 	static void note(Entry (&table)[ENTRIES], uint8_t via, uint8_t peer, uint32_t now_s)
 	{
 		Entry *slot = &table[0];
+		uint8_t sightings = 1;
 
 		for (Entry &e : table) {
-			if (e.used && e.via == via && e.peer == peer) {
+			if (e.sightings && e.via == via && e.peer == peer) {
+				if (isFresh(e, now_s)) {
+					const bool again = e.sightings < SIGHTINGS && now_s / PERIOD_S != e.heard_s / PERIOD_S;
+
+					sightings = uint8_t(e.sightings + again);
+				}
 				slot = &e;
 				break;
 			}
-			if (slot->used && (!e.used || now_s - e.heard_s > now_s - slot->heard_s)) {
+			if (slot->sightings && (!e.sightings || now_s - e.heard_s > now_s - slot->heard_s)) {
 				slot = &e;
 			}
 		}
-		*slot = {now_s, via, peer, true};
+		*slot = {now_s, via, peer, sightings};
 	}
 };
 

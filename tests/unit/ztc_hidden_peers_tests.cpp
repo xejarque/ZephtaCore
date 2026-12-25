@@ -7,7 +7,7 @@
 
 namespace {
 
-constexpr uint32_t NOW = 1000;
+constexpr uint32_t NOW = 100000;
 constexpr uint8_t X = 0x58, R1 = 0x11, R2 = 0x22;
 
 mesh::Packet flood(std::initializer_list<uint8_t> path, uint8_t hash_size = 1)
@@ -34,9 +34,17 @@ mesh::Packet advert(uint8_t id, uint8_t type, std::initializer_list<uint8_t> pat
     return p;
 }
 
+// Hears the packet as often as a pair needs to count, the last time now.
+void hear(mesh::HiddenPeers &t, const mesh::Packet &p, uint8_t self, uint32_t now = NOW)
+{
+    for (uint32_t ago = mesh::HiddenPeers::SIGHTINGS; ago-- > 0;) {
+        t.noteReceived(p, self, now - ago * mesh::HiddenPeers::PERIOD_S);
+    }
+}
+
 void learn(mesh::HiddenPeers &t, uint8_t self, uint8_t peer, uint32_t now = NOW)
 {
-    t.noteReceived(flood({peer, X}), self, now);
+    hear(t, flood({peer, X}), self, now);
 }
 
 void pktHash(uint32_t n, uint8_t *h)
@@ -101,7 +109,7 @@ TEST(hidden_peers_path, "ZTC-HIDDEN-003", "The node a flood came from is read fr
     for (int peer = 1; peer < 255; peer++) {
         if (peer == R1 || peer == X) continue;
         mesh::HiddenPeers t;
-        t.noteReceived(flood({uint8_t(peer), X}, 2), R1, NOW);
+        hear(t, flood({uint8_t(peer), X}, 2), R1);
         const bool y = t.shouldYield(flood({X, R1}), R1, NOW);
         CHECK(t.shouldYield(flood({0x44, X, R1}, 3), R1, NOW) == y);
         CHECK(!t.shouldYield(flood({X, 0x44, R1}), R1, NOW));
@@ -122,14 +130,15 @@ TEST(hidden_peers_age, "ZTC-HIDDEN-004", "Entries expire, a sighting refreshes t
 
     mesh::HiddenPeers full;
     for (int i = 0; i < mesh::HiddenPeers::ENTRIES; i++) {
-        full.noteReceived(flood({R2, uint8_t(0x80 + i)}), R1, NOW + i);
+        hear(full, flood({R2, uint8_t(0x80 + i)}), R1, NOW + i);
     }
     full.noteReceived(flood({R2, 0x80}), R1, NOW + 100);                // 0x80 refreshed: 0x81 is now the oldest
-    full.noteReceived(flood({R2, 0x70}), R1, NOW + 101);
-    CHECK(yields(full, R1, 0x80, NOW + 101) > 50);
-    CHECK(yields(full, R1, 0x81, NOW + 101) == 0);
-    CHECK(yields(full, R1, 0x82, NOW + 101) > 50);
-    CHECK(yields(full, R1, 0x70, NOW + 101) > 50);
+    const uint32_t then = NOW + 101 + 2 * mesh::HiddenPeers::PERIOD_S;
+    hear(full, flood({R2, 0x70}), R1, then);
+    CHECK(yields(full, R1, 0x80, then) > 50);
+    CHECK(yields(full, R1, 0x81, then) == 0);
+    CHECK(yields(full, R1, 0x82, then) > 50);
+    CHECK(yields(full, R1, 0x70, then) > 50);
 }
 
 TEST(hidden_peers_same_byte, "ZTC-HIDDEN-005", "Two repeaters with the same first hash byte do not yield to each other") {
@@ -140,18 +149,39 @@ TEST(hidden_peers_same_byte, "ZTC-HIDDEN-005", "Two repeaters with the same firs
 
 TEST(hidden_peers_advert, "ZTC-HIDDEN-006", "A repeater's advert relayed by X tells of a hidden peer; a companion's does not") {
     mesh::HiddenPeers t;
-    t.noteReceived(advert(R2, ADV_TYPE_CHAT, {X}), R1, NOW);
+    hear(t, advert(R2, ADV_TYPE_CHAT, {X}), R1);
     CHECK(yields(t, R1) == 0);
     mesh::Packet cut = advert(R2, ADV_TYPE_REPEATER, {X});
     cut.payload_len--;                                                   // no application data
-    t.noteReceived(cut, R1, NOW);
+    hear(t, cut, R1);
     CHECK(yields(t, R1) == 0);
     mesh::Packet direct = flood({R2, X});
     direct.header = (PAYLOAD_TYPE_TXT_MSG << PH_TYPE_SHIFT) | ROUTE_TYPE_DIRECT;  // hops still to go, not hops done
-    t.noteReceived(direct, R1, NOW);
+    hear(t, direct, R1);
     CHECK(yields(t, R1) == 0);
-    t.noteReceived(advert(R2, ADV_TYPE_REPEATER, {X}), R1, NOW);
+    hear(t, advert(R2, ADV_TYPE_REPEATER, {X}), R1);
     CHECK(yields(t, R1) > 50);
+}
+
+TEST(hidden_peers_burst, "ZTC-HIDDEN-008", "A burst of forged paths teaches no pair; it takes sightings in three different periods, each within the expiry") {
+    using HP = mesh::HiddenPeers;
+    const uint32_t start = NOW / HP::PERIOD_S * HP::PERIOD_S;
+    mesh::HiddenPeers t;
+    auto burst = [&](uint32_t now) {
+        for (int i = 0; i < HP::ENTRIES; i++) t.noteReceived(flood({uint8_t(0x80 + i), X}), R1, now + i);
+    };
+    for (uint32_t s = 0; s < HP::PERIOD_S; s += 100) burst(start + s);   // all in one period
+    CHECK(yields(t, R1, X, start + HP::PERIOD_S) == 0);
+    burst(start + HP::PERIOD_S);
+    CHECK(yields(t, R1, X, start + HP::PERIOD_S + 60) == 0);
+    burst(start + 2 * HP::PERIOD_S);                                     // dearer, not impossible
+    CHECK(yields(t, R1, X, start + 2 * HP::PERIOD_S + 60) > 150);
+
+    mesh::HiddenPeers slow;                                              // expired: counted from one again
+    learn(slow, R1, R2);
+    const uint32_t late = NOW + HP::EXPIRY_S + 1;
+    slow.noteReceived(flood({R2, X}), R1, late);
+    CHECK(yields(slow, R1, X, late) == 0);
 }
 
 TEST(hidden_peers_delay, "ZTC-HIDDEN-007", "With equal windows the one that yields starts after the other's copy whatever slots they draw") {

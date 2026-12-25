@@ -23,6 +23,8 @@ As in the study, §4 (`zephcore/helpers/HiddenPeers.h`, fork file):
    checked: a path is not authenticated either.
 2. **Keep** 32 direct peers and 32 (last hop, hidden peer) pairs in RAM, the one heard longest ago dropped first, for
    48 h (installed and upstream nodes flood an advert every 47 h). The identity is the first byte of the path hash.
+   A pair is used only once it was heard in 3 different 15 min periods, less than 48 h apart (added 2026-12-25, see
+   "Forged paths").
 3. **Defer**: when forwarding a flood, if a hidden peer of the node it came from ranks above this one, add one airtime of
    the packet, the LBT window and two slots to the usual delay (`RepeaterMesh::getRetransmitDelay()`). The rank is
    NADD's hash over the one-byte identity and `Packet::calculatePacketHash()`, so both ends compute the same.
@@ -72,7 +74,24 @@ Smaller limits: a pair whose contention estimates give different windows can sti
 transmission finds the channel busy; an asymmetric link (R1 hears R2, not the other way) only separates when R2 yields or
 starts first; a peer heard once by rare propagation counts as direct for 48 h.
 
+## Forged paths
+
+A path is not authenticated. While one sighting was enough, 32 frames with a forged path, sent in one go, filled the pair
+table and made a repeater yield on nearly every forward for 48 h. With 3 sightings in different 15 min periods the sender
+has to stay in range for more than 15 min and send each pair three times.
+
+This makes the attack dearer; it does not prevent it. Whoever stays, or comes back within 48 h, still gets there. Forged
+pairs also still push real ones out of the table, and a forged last hop makes a hidden peer look direct: either turns the
+deferral off, which is the behaviour without HPD.
+
+The price is slower learning: half an hour or so where a hidden peer's traffic passes all the time, three of its adverts
+(up to four days at 47 h) where nothing else does. Where more than 32 pairs are live, one heard seldom can be dropped before
+its third sighting.
+
 ## MeshBench
+
+These runs predate the three sightings. A run is limited to about 500 s simulated, so no pair can be learnt in one now, and
+`test_hidden.py` shows the behaviour without HPD until a longer run is possible.
 
 `tests/meshbench/test_hidden.py`, RAK4631 images of this change on `dev` 752bfb6a plus NADD, lockstep, 2026-12-19, one run per
 row (a lockstep run repeats the same draws). Alice (official 1.14.1, itself a repeater) → Hub → Relay / Relay2 → Bob, the two
@@ -94,6 +113,6 @@ of the other (open question 3). Both cases fail and stay in the suite as they ar
 
 - The node that yields sends 724 ms later at SF7/62.5 kHz CR 4/6, 1524 ms at SF8/62.5 kHz CR 4/8 (116-byte flood, W = 16).
 - Cost on the RAK4631 repeater: +768 B flash, +512 B RAM. No heap. One more SHA-256 of the payload per flood forward.
-- Anyone can forge a path and make a repeater yield: it delays a forward by one airtime, it never drops it.
+- Anyone who keeps forging paths can make a repeater yield: it delays a forward by one airtime, it never drops it.
 - Seams: `RepeaterMesh.{h,cpp}` (`logRx()`, `getRetransmitDelay()`), listed in `docs/zephtacore/UPSTREAM_SYNC.md`.
-  Host tests `ZTC-HIDDEN-001`..`-007` (`tests/unit/ztc_hidden_peers_tests.cpp`).
+  Host tests `ZTC-HIDDEN-001`..`-008` (`tests/unit/ztc_hidden_peers_tests.cpp`).
