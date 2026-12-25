@@ -15,6 +15,9 @@
 
 #include "companion_framing.h"
 
+/* ZTC: A text CLI line with its NUL; a longer one gets "Error: line too long". */
+#define CLI_LINE_BUF_SIZE 256
+
 #ifdef __cplusplus
 extern "C" {
 #endif

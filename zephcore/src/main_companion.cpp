@@ -172,7 +172,6 @@ static void joystick_signal_tx(void)
 
 #if ZEPHCORE_USB_STACK
 /* Completed USB text-CLI lines, drained on MESH_EVENT_BLE_RX. */
-#define CLI_LINE_BUF_SIZE 256
 struct companion_cli_line { char buf[CLI_LINE_BUF_SIZE]; };
 K_MSGQ_DEFINE(companion_cli_queue, sizeof(struct companion_cli_line), 4, 4);
 #endif

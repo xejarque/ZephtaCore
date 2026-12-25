@@ -1088,7 +1088,8 @@ Repeaters and room servers default to `CONFIG_ZEPHCORE_REPEATER_GPS_INTERVAL_SEC
   ESP32 light sleep: sleep stops the USB clock and the host loses the device without being told.
 - **`ZephyrCompanionUSB`** (companion): the wired companion transport, over the CDC port or a plain UART
   (`zephcore,companion-uart`). Framing: `<` (to the node) or `>` (from it), a little-endian 16-bit length, the payload;
-  a first byte that is printable and not `<` starts the text CLI instead. It has its own receive queue and an
+  a first byte that is printable and not `<` starts the text CLI instead, in lines of up to 255 characters; a longer one
+  is answered `Error: line too long` and does not run. It has its own receive queue and an
   interrupt-driven 2 KB TX ring whose "drained" callback paces the contact dump.
 - **Session rule**: a session starts on the first inbound frame or CLI line and ends on a DTR drop as defined above.
   While the bus is suspended (the computer asleep with the port open) the session is kept but is not a connected
