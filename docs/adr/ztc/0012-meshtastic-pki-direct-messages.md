@@ -32,7 +32,8 @@ node's public key or ours.
 - Our PKI direct messages ask for an ACK. The packet id is the ack code the app waits for; an ACK counts only from
   the node the message went to. No retransmission by the node; when the app retries a message (same timestamp,
   attempt above 0) it goes out again with the packet id of the first try, so the ACK still answers the code the
-  app holds and a node that has the first copy drops the second.
+  app holds and a node that has the first copy drops the second. After a `PKI_UNKNOWN_PUBKEY` NAK from that node the
+  retry takes a new id (2026-12-25): the node remembers the frame it could not open, drops a copy and still ACKs it.
 - A PKI frame to us is checked for a duplicate before it is opened, and a frame that does not open is not
   remembered, so the copy that arrives after we learn the key is delivered. Once opened it goes through the
   firewall of the repeater like any other frame (`z.mt.fw.drop`, `.gap`, `.rate`).

@@ -2802,3 +2802,19 @@ TEST(mt_key_cache_find, "ZTC-MT-003", "The node behind a loose key is found by a
     keys.remove(0x22u);
     CHECK(!keys.findNode([](uint32_t n) { return n == 0x22u; }, node));
 }
+
+TEST(mt_direct_ids, "ZTC-MT-004", "A retry keeps the id of its first try, unless the node it went to could not open that one") {
+    DirectIds ids;
+    ids.note(0xA1u, 100, 0x11u);
+    ids.note(0xB2u, 100, 0x22u);
+    CHECK(ids.find(0xA1u, 100) == 0x11u && ids.find(0xB2u, 100) == 0x22u && ids.find(0xA1u, 101) == 0);
+    ids.unopened(0xB2u, 0x11u);  // another node cannot refuse it
+    ids.unopened(0xA1u, 0x33u);  // not a direct text of ours
+    CHECK(ids.find(0xA1u, 100) == 0x11u);
+    ids.unopened(0xA1u, 0x11u);
+    CHECK(ids.find(0xA1u, 100) == 0 && ids.find(0xB2u, 100) == 0x22u);
+    ids.note(0xA1u, 100, 0x44u);  // the retry went out with a new id: the next one keeps it
+    CHECK(ids.find(0xA1u, 100) == 0x44u);
+    for (uint32_t i = 0; i < DirectIds::kKeep; i++) ids.note(0xC3u, i, 0x50u + i);
+    CHECK(ids.find(0xA1u, 100) == 0 && ids.find(0xC3u, 0) == 0x50u);
+}
