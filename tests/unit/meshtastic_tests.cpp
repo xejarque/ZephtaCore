@@ -2834,3 +2834,32 @@ TEST(mt_advert_position, "ZTC-MT-005", "Meshtastic gets the position of the Mesh
     CHECK(pos.lat_i == 405000000 && pos.lon_i == -32500000);
     CHECK(!advertLatLon(p, 0, 0, pos));  // no fix and no stored position to start from
 }
+
+TEST(mt_nodeinfo_change, "ZTC-MT-006", "A change the gate held back is announced when it opens, not a period later; without a change a round lost waits a period") {
+    const uint32_t half_hour = 1800000u, period_s = 43200;
+    const uint32_t sent = 0xFFFFF000u;  // the clock wraps
+    NodeInfoGate gate;
+    NodeInfoTimer t;
+    gate.sent(sent);
+    const uint32_t renamed = sent + 600000u;
+    t.changed(renamed, true);
+    const uint32_t due = renamed + NodeInfoTimer::kFirstMs;
+    CHECK(!t.due(due - 1) && t.due(due) && !gate.clear(due, half_hour, false));
+    t.done(due, period_s, gate.waitMs(due, half_hour));
+    CHECK(!t.due(sent + half_hour - 1) && t.due(sent + half_hour) && gate.clear(sent + half_hour, half_hour, false));
+    // The channel was busy or the queue full when it opened: soon again, still not a period.
+    const uint32_t open = sent + half_hour;
+    CHECK(gate.waitMs(open, half_hour) == 0);
+    t.done(open, period_s, 0);
+    CHECK(!t.due(open + NodeInfoTimer::kRetryMs - 1) && t.due(open + NodeInfoTimer::kRetryMs));
+    // Out at last: from here on, once a period, and a round lost is not made up for.
+    const uint32_t out = open + NodeInfoTimer::kRetryMs;
+    t.announced();
+    t.done(out, period_s, half_hour);
+    CHECK(!t.due(out + period_s * 1000u - 1) && t.due(out + period_s * 1000u));
+    const uint32_t next = out + period_s * 1000u;
+    t.done(next, period_s, 1000);
+    CHECK(!t.due(next + 1000) && t.due(next + period_s * 1000u));
+    t.changed(next, false);
+    CHECK(!t.timer().armed());
+}

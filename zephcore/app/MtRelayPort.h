@@ -67,8 +67,8 @@ public:
 
 	/* Puts the settings into the bridge. Channels and keys are the role's. */
 	void apply(const mt::RepeaterPrefs &p);
-	/* First NodeInfo (and telemetry) soon after boot or after a change; the position only after
-	 * a change of its own interval. */
+	/* First NodeInfo (and telemetry) soon after boot or after a change, the NodeInfo as soon as its
+	 * gate lets it; the position only after a change of its own interval. */
 	void arm(uint32_t now_ms, const mt::RepeaterPrefs &p);
 	/* Sends what is due on this channel. */
 	void tick(uint32_t now_ms, const mt::RepeaterPrefs &p, uint8_t channel, Source &src);
@@ -141,7 +141,8 @@ private:
 	Stats _stats = {};
 	neighbours::Table _neighbours;
 	mt::ZeroHop _zerohop;
-	mt::Timer _nodeinfo, _telemetry;
+	mt::NodeInfoTimer _nodeinfo;
+	mt::Timer _telemetry;
 	mt::PositionTimer _position;
 	mt::ChannelUtil _util;     /* every frame: the radio's share of the channel, for NodeInfo and position */
 	mt::ChannelUtil _mt_util;  /* Meshtastic frames alone, as an official node measures it */
@@ -159,6 +160,9 @@ private:
 	void queue(const uint8_t *relay, size_t len, int8_t snr_x4, const Policy &policy);
 	/* NodeInfoModule::allocReply: the channel under 40 % and the timeout since our last NodeInfo. */
 	bool nodeInfoClear(uint32_t now_ms, const mt::RepeaterPrefs &p, bool short_timeout);
+	uint32_t nodeInfoTimeout(const mt::RepeaterPrefs &p) const;
+	/* Our NodeInfo to everyone; false when it did not go out. */
+	bool broadcastNodeInfo(uint8_t channel, uint32_t now_ms, const mt::RepeaterPrefs &p, bool short_timeout);
 	/* Our position to everyone; false when it did not go out. */
 	bool sendPosition(uint8_t channel, uint32_t now_ms, Source &src);
 	bool sendNodeInfoFrame(const uint8_t *frame, size_t len, uint32_t now_ms, mt::OwnFrame kind);
