@@ -97,7 +97,9 @@ target_include_directories(zephcore_unit PRIVATE
 # Contact chunk conversion on the pinned LittleFS.
 if(TARGET zephcore_fs_unit)
   target_sources(zephcore_fs_unit PRIVATE
+    unit/ztc_channel_file_tests.cpp
     unit/ztc_contact_chunks_tests.cpp
+    ${PRODUCTION}/adapters/datastore/ChannelFile.c
     ${PRODUCTION}/adapters/datastore/ContactChunks.c
   )
 endif()

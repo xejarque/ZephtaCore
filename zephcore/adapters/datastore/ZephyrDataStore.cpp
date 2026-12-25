@@ -12,6 +12,7 @@
 #include "ZephyrFsChunks.h"
 #include "IdentityFile.h"
 #include "PrefsFile.h"
+#include "ChannelFile.h"     /* ZTC */
 #include "ContactChunks.h"   /* ZTC */
 #include "SettingsStore.h"   /* ZTC */
 #include <PrefsCodec.h>
@@ -172,6 +173,8 @@ void ZephyrDataStore::migrateToExternalFS()
 		LOG_INF("Migrating channels to QSPI");
 		if (copyFile(INT_CHANNELS_FILE, EXT_CHANNELS_FILE)) {
 			zephcore_fs_remove(INT_CHANNELS_FILE);
+		} else {
+			_channels_unread = true;  /* ZTC: they are still on /lfs; the next boot copies them */
 		}
 	}
 
@@ -240,7 +243,7 @@ bool ZephyrDataStore::formatFileSystem()
 
 	lfs_mounted = mounted;
 	ext_lfs_mounted = ext_mounted;
-	_contacts_on_lfs = _contacts_unread = false;  /* ZTC */
+	_contacts_on_lfs = _contacts_unread = _channels_unread = false;  /* ZTC */
 
 	LOG_INF("formatFileSystem: mount() returned %d", mounted ? 1 : 0);
 	return mounted;
@@ -583,41 +586,40 @@ void ZephyrDataStore::saveContacts(DataStoreHost *host)
 void ZephyrDataStore::loadChannels(DataStoreHost *host)
 {
 	const char *path = channelsFile();
-
-	/* Probe first — same reason as loadContacts(): absent until a channel is
-	 * configured, and a missing-path fs_open() is logged at ERR by the FS
-	 * layer regardless of us handling it. */
-	if (!zephcore_fs_exists(path)) {
-		return;
-	}
-
-	struct fs_file_t file;
-	fs_file_t_init(&file);
-	if (fs_open(&file, path, FS_O_READ) < 0) {
-		return;
-	}
-	uint8_t channel_idx = 0;
-	for (;;) {
+	struct LoadCtx {
+		DataStoreHost *host;
+		uint8_t idx;
+	} load = { host, 0 };
+	auto sink = [](void *ctx, const uint8_t *rec) -> bool {
+		LoadCtx *l = static_cast<LoadCtx *>(ctx);
 		ChannelDetails ch;
-		uint8_t unused[4];
-		ssize_t n = fs_read(&file, unused, 4);
-		if (n != 4) break;
-		n = fs_read(&file, (uint8_t *)ch.name, 32);
-		if (n != 32) break;
-		n = fs_read(&file, (uint8_t *)ch.channel.secret, 32);
-		if (n != 32) break;
-		if (host->onChannelLoaded(channel_idx, ch)) {
-			channel_idx++;
-		} else {
-			break;
+
+		memcpy(ch.name, &rec[4], 32);
+		memcpy(ch.channel.secret, &rec[36], 32);
+		if (!l->host->onChannelLoaded(l->idx, ch)) {
+			return false;
 		}
+		l->idx++;
+		return true;
+	};
+
+	/* ZTC: never save over channels that were not read. */
+	if (!channel_file_load(path, sink, &load)) {
+		_channels_unread = true;
 	}
-	fs_close(&file);
+	if (_channels_unread) {
+		LOG_ERR("loadChannels: read error under %s, channels are not saved until a reboot", path);
+	}
 }
 
-void ZephyrDataStore::saveChannels(DataStoreHost *host)
+bool ZephyrDataStore::saveChannels(DataStoreHost *host)
 {
 	const char *path = channelsFile();
+
+	if (_channels_unread) {  /* ZTC */
+		LOG_ERR("saveChannels: refused, %s was not read", path);
+		return false;
+	}
 	uint8_t channel_idx = 0;
 	ChannelDetails ch;
 	uint8_t unused[4] = {0};
@@ -646,9 +648,10 @@ void ZephyrDataStore::saveChannels(DataStoreHost *host)
 		return true;
 	};
 	if (!zephcore_fs_atomic_write(path, channels_writer, &ctx, "saveChannels")) {
-		return;
+		return false;
 	}
 	LOG_INF("saveChannels: saved %u channels to %s", channel_idx, path);
+	return true;
 }
 
 /* ── Blobs ─────────────────────────────────────────────────────────── */

@@ -1139,11 +1139,12 @@ int main(void)
 		}
 		if (companion_mesh.prefs.mt.defaults_rev != CompanionMesh::MT_DEFAULTS_REV) {
 			companion_mesh.mtAddDefaultChannels();
-			companion_mesh.prefs.mt.defaults_rev = CompanionMesh::MT_DEFAULTS_REV;
-			data_store.savePrefs(companion_mesh.prefs);
-			data_store.saveChannels(&companion_mesh);
-			LOG_INF("Added missing default channels (revision %u)",
-				CompanionMesh::MT_DEFAULTS_REV);
+			if (data_store.saveChannels(&companion_mesh)) {  /* else the next boot tries again */
+				companion_mesh.prefs.mt.defaults_rev = CompanionMesh::MT_DEFAULTS_REV;
+				data_store.savePrefs(companion_mesh.prefs);
+				LOG_INF("Added missing default channels (revision %u)",
+					CompanionMesh::MT_DEFAULTS_REV);
+			}
 		}
 	}
 #endif

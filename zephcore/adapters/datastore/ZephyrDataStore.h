@@ -35,7 +35,7 @@ public:
 	void saveContacts(DataStoreHost *host);
 
 	void loadChannels(DataStoreHost *host);
-	void saveChannels(DataStoreHost *host);
+	bool saveChannels(DataStoreHost *host);  /* ZTC */
 	/* ZTC: legacy defaults rev file before prefs.json kept mt.dr; 0 when none. */
 	uint8_t loadLegacyMtDefaultsRev();
 	void removeLegacyMtDefaultsRev();
@@ -112,6 +112,7 @@ private:
 	void migrateToExternalFS();
 	void adoptContactFiles();       /* ZTC */
 	bool _contacts_unread = false;  /* ZTC: a contact file could not be read */
+	bool _channels_unread = false;  /* ZTC: the channels file could not be read */
 	bool _contacts_on_lfs = false;  /* ZTC: the move to /ext failed this boot */
 	bool copyFile(const char *src, const char *dst);
 };
