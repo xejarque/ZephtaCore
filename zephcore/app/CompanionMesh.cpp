@@ -2999,8 +2999,10 @@ bool CompanionMesh::handleCmdImportPrivateKey(const uint8_t *data, size_t len)
 				}
 				if (vc_was_enabled) vcontactPushAdvert();
 				/* Reload contacts to invalidate ECDH shared secrets */
-				resetContacts();
-				_store->loadContacts(this);
+				if (flushDirtyContacts()) {  /* ZTC: else the reload would drop what is only in RAM */
+					resetContacts();
+					_store->loadContacts(this);
+				}
 				writeOKFrame();
 			} else {
 				writeErrFrame(ERR_BAD_STATE);
