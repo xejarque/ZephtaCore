@@ -294,6 +294,11 @@ static void ble_on_bbs_event(void)
 }
 #endif
 
+static void ble_on_pairing_change(void)  /* ZTC */
+{
+	k_event_post(&mesh_events, MESH_EVENT_LINK);
+}
+
 static const struct ble_callbacks ble_cbs = {
 	.link = link_cbs,
 #if IS_ENABLED(CONFIG_ZEPHCORE_BLE_DFU)
@@ -302,6 +307,7 @@ static const struct ble_callbacks ble_cbs = {
 #ifdef ZEPHCORE_LORA
 	.on_passkey = mesh_show_ble_pin,  /* ZTC */
 #endif
+	.on_pairing_change = ble_on_pairing_change,  /* ZTC */
 #if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)  /* ZTC: BBS modem */
 	.on_bbs_event = ble_on_bbs_event,
 #endif
@@ -332,6 +338,9 @@ static uint8_t link_transports(void)
 	if (zephcore_ble_is_connected()) {
 		mask |= UI_LINK_BLE;
 	}
+	if (zephcore_ble_is_pairing()) {  /* ZTC */
+		mask |= UI_LINK_BLE_PAIRING;
+	}
 #endif
 #if ZEPHCORE_USB_STACK
 	if (zephcore_usb_companion_link_up()) {
@@ -347,7 +356,8 @@ static uint8_t link_transports(void)
 }
 
 /* MESH_EVENT_LINK: a transport (USB and TCP sessions included) connected or
- * disconnected. The app-connected events stay transport-agnostic (they gate
+ * disconnected. ZTC: or a BLE link was encrypted, which only changes the mask.
+ * The app-connected events stay transport-agnostic (they gate
  * buzzer, LED and unread handling); the mask says which transport it is. */
 static void process_link_change(void)
 {

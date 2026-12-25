@@ -19,7 +19,8 @@ display started, and shows it on the home page. Without a display it uses 123456
   none fitted keeps 123456.
 - The PIN is shown on the Bluetooth page and in "BLE Code", not on the home page as in MeshCore, so it is not always
   in view. The button UI opens the Bluetooth page when a phone asks for the PIN: some builds have a screen and no
-  buttons to get there.
+  buttons to get there. The page keeps the PIN until the link is encrypted and says "Connected" only then: the phone is
+  already linked while it asks. "BLE Code" shows the PIN whatever the link's state, and does not open by itself.
 - The device info frame carries the saved PIN, 0 when there is none, as MeshCore. It carried 123456.
 
 ## Consequences

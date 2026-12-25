@@ -497,10 +497,10 @@ static uint16_t link_badge_color(void)
 }
 #endif
 
-/* True when BLE itself has a client (not just some transport). */
+/* True when BLE itself has a client (not just some transport). ZTC: a paired one. */
 static bool ble_link_up(void)
 {
-	return (state.link_transports & UI_LINK_BLE) != 0;
+	return ui_link_ble_ready(state.link_transports);
 }
 
 #if MC_DISPLAY_COLOR_PANEL
