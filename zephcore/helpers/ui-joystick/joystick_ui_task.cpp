@@ -647,7 +647,11 @@ void JoystickUITask::gotoT9InputScreenWithPrefix(const char *prefix)
 }
 
 void JoystickUITask::gotoRenameNodeScreen()   { setCurrScreen(_rename_node); }
-void JoystickUITask::gotoBLECodeScreen()      { setCurrScreen(_ble_code); }
+void JoystickUITask::gotoBLECodeScreen()
+{
+	_ble_code->loadPin();  /* ZTC */
+	setCurrScreen(_ble_code);
+}
 void JoystickUITask::gotoStatsScreen()        { setCurrScreen(_stats); }
 #ifdef CONFIG_ZEPHCORE_COMPANION_WIFI
 void JoystickUITask::gotoWifiScreen()         { setCurrScreen(_wifi); }

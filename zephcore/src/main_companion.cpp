@@ -46,6 +46,7 @@ LOG_MODULE_REGISTER(zephcore_main, CONFIG_ZEPHCORE_MAIN_LOG_LEVEL);
  * BaseSerialInterfaces; also defines ZEPHCORE_USB_STACK. */
 #include <CompanionInterfaces.h>
 #include <helpers/MultiSerialInterface.h>
+#include <helpers/BlePasskey.h>  /* ZTC */
 #include <app/CompanionSerial.h>
 #if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_WIFI)
 #include <app/CompanionWifi.h>
@@ -293,11 +294,20 @@ static void ble_on_bbs_event(void)
 }
 #endif
 
+static void ble_on_pairing_change(void)  /* ZTC */
+{
+	k_event_post(&mesh_events, MESH_EVENT_LINK);
+}
+
 static const struct ble_callbacks ble_cbs = {
 	.link = link_cbs,
 #if IS_ENABLED(CONFIG_ZEPHCORE_BLE_DFU)
 	.on_dfu_request = ble_on_dfu_request,
 #endif
+#ifdef ZEPHCORE_LORA
+	.on_passkey = mesh_show_ble_pin,  /* ZTC */
+#endif
+	.on_pairing_change = ble_on_pairing_change,  /* ZTC */
 #if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)  /* ZTC: BBS modem */
 	.on_bbs_event = ble_on_bbs_event,
 #endif
@@ -328,6 +338,9 @@ static uint8_t link_transports(void)
 	if (zephcore_ble_is_connected()) {
 		mask |= UI_LINK_BLE;
 	}
+	if (zephcore_ble_is_pairing()) {  /* ZTC */
+		mask |= UI_LINK_BLE_PAIRING;
+	}
 #endif
 #if ZEPHCORE_USB_STACK
 	if (zephcore_usb_companion_link_up()) {
@@ -343,7 +356,8 @@ static uint8_t link_transports(void)
 }
 
 /* MESH_EVENT_LINK: a transport (USB and TCP sessions included) connected or
- * disconnected. The app-connected events stay transport-agnostic (they gate
+ * disconnected. ZTC: or a BLE link was encrypted, which only changes the mask.
+ * The app-connected events stay transport-agnostic (they gate
  * buzzer, LED and unread handling); the mask says which transport it is. */
 static void process_link_change(void)
 {
@@ -641,6 +655,20 @@ static StaticPoolPacketManager packet_mgr;
 #endif
 static CompanionMesh companion_mesh COMPANION_MESH_SECTION (lora_radio, ms_clock, zephyr_rng,
 	rtc_clock, packet_mgr, mesh_tables, data_store);
+
+#if IS_ENABLED(CONFIG_BT)
+/* ZTC: Sets the pairing PIN for a saved one (0 = none) and shows it (ztc ADR 0053). */
+static void apply_ble_pin(uint32_t saved)
+{
+	bool screen = false;
+
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
+	screen = mc_display_ready();
+#endif
+	zephcore_ble_set_passkey(blePasskeyFor(saved, CONFIG_ZEPHCORE_BLE_PASSKEY, screen, zephyr_rng));
+	ui_set_ble_pin(zephcore_ble_get_passkey());
+}
+#endif
 
 static void save_prefs_to_flash(void)
 {
@@ -1103,12 +1131,8 @@ int main(void)
 	sensors.node_lat = companion_mesh.prefs.node_lat;
 	sensors.node_lon = companion_mesh.prefs.node_lon;
 
-	/* Saved BLE PIN (0 = Kconfig default) */
 #if IS_ENABLED(CONFIG_BT)
-	if (companion_mesh.prefs.ble_pin >= 100000 && companion_mesh.prefs.ble_pin <= 999999) {
-		zephcore_ble_set_passkey(companion_mesh.prefs.ble_pin);
-		LOG_INF("BLE passkey loaded from prefs: %06u", companion_mesh.prefs.ble_pin);
-	}
+	apply_ble_pin(companion_mesh.prefs.ble_pin);  /* ZTC */
 	zephcore_ble_set_custom_name(companion_mesh.prefs.ble_name);
 #endif
 
@@ -1172,7 +1196,7 @@ int main(void)
 	companion_mesh.setRadioReconfigureCallback(radio_reconfigure);
 	companion_mesh.setPinChangeCallback([](uint32_t new_pin) {
 #if IS_ENABLED(CONFIG_BT)
-		zephcore_ble_set_passkey(new_pin);
+		apply_ble_pin(new_pin);  /* ZTC */
 #else
 		ARG_UNUSED(new_pin);
 #endif

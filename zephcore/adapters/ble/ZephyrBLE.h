@@ -27,6 +27,10 @@ struct ble_callbacks {
 	/* Buttonless DFU control-point write — defer reboot into the
 	 * bootloader's BLE OTA mode. May be NULL (feature disabled). */
 	void (*on_dfu_request)(void);
+	/* ZTC: A client is pairing and asks its user for the passkey. BT thread. May be NULL. */
+	void (*on_passkey)(void);
+	/* ZTC: zephcore_ble_is_pairing() changed. BT or system work queue thread. May be NULL. */
+	void (*on_pairing_change)(void);
 #if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)  /* ZTC: BBS modem */
 	/* BBS modem: a frame waits in zephcore_ble_bbs_recv() or a sent one left room. */
 	void (*on_bbs_event)(void);
@@ -65,6 +69,9 @@ bool zephcore_ble_is_active(void);
 /** True if BLE has a connection (secured or not). */
 bool zephcore_ble_is_connected(void);
 
+/** ZTC: True while a link is up and not encrypted yet. */
+bool zephcore_ble_is_pairing(void);
+
 /** True while senders should hold off: TX congested, or the queue at its 2/3 high-water mark. */
 bool zephcore_ble_is_write_busy(void);
 
@@ -81,6 +88,7 @@ bool zephcore_ble_tx_idle(void);
  *  zephcore_ble_set_enabled(true) if adv ever stops outside a connection. */
 bool zephcore_ble_is_advertising(void);
 
+/** The pairing passkey from the next pairing on; one not of six digits = the build's. */
 void zephcore_ble_set_passkey(uint32_t passkey);
 uint32_t zephcore_ble_get_passkey(void);
 

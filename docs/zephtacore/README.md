@@ -24,6 +24,15 @@ is the client. It is in **public beta**. For an overview and a comparison with Z
 
 MeshCore behaves as before. A frame that does not decrypt on one of our Meshtastic channels is handled as MeshCore.
 
+## Bluetooth PIN
+
+To pair a phone with a node that has a screen, read the PIN on its Bluetooth page, which opens by itself when the phone
+asks for it, or under "BLE Code" on a node with a joystick. It changes at every boot; phones already paired are not
+affected. A PIN set in the app is kept and used instead; 0 goes back to a random one.
+
+**A node without a screen pairs with 123456 until you set a PIN in the app. Set one:** anyone nearby can pair with it
+otherwise.
+
 ## Build
 
 Companion role, SX126x, LR1110 and LR2021 boards. The feature is `CONFIG_ZEPHTACORE_MESHTASTIC`, set by a config fragment:

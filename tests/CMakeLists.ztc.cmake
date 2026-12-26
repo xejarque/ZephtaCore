@@ -44,6 +44,8 @@ target_sources(zephcore_unit PRIVATE
   unit/region_pages_tests.cpp
   unit/vroom_tests.cpp
   ${PRODUCTION}/helpers/SharedSecretCache.cpp
+  unit/ztc_ble_link_tests.cpp
+  unit/ztc_ble_passkey_tests.cpp
   unit/ztc_chat_tests.cpp
   unit/ztc_dispatcher_tests.cpp
   unit/ztc_esp32_usb_tests.cpp

@@ -468,6 +468,13 @@ static void build_device_name_and_adv(const char *name_from_prefs)
  * 13). An encrypted link may sleep between connection events. */
 static atomic_t unencrypted_hold;
 
+static void notify_pairing_change(void)  /* ZTC */
+{
+	if (ble_cbs && ble_cbs->on_pairing_change) {
+		ble_cbs->on_pairing_change();
+	}
+}
+
 static void unencrypted_hold_set(bool hold)
 {
 #if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)  /* ZTC: BBS modem */
@@ -480,9 +487,11 @@ static void unencrypted_hold_set(bool hold)
 	if (hold) {
 		if (atomic_cas(&unencrypted_hold, 0, 1)) {
 			zc_pm_block_sleep();
+			notify_pairing_change();  /* ZTC */
 		}
 	} else if (atomic_cas(&unencrypted_hold, 1, 0)) {
 		zc_pm_unblock_sleep();
+		notify_pairing_change();  /* ZTC */
 	}
 }
 
@@ -824,6 +833,9 @@ static void auth_passkey_display(struct bt_conn *conn, unsigned int passkey)
 {
 	ARG_UNUSED(conn);
 	ARG_UNUSED(passkey);
+	if (ble_cbs && ble_cbs->on_passkey) {  /* ZTC */
+		ble_cbs->on_passkey();
+	}
 }
 
 static void auth_cancel(struct bt_conn *conn)
@@ -1332,6 +1344,11 @@ bool zephcore_ble_is_active(void)
 bool zephcore_ble_is_connected(void)
 {
 	return current_conn != NULL;
+}
+
+bool zephcore_ble_is_pairing(void)  /* ZTC */
+{
+	return atomic_get(&unencrypted_hold) != 0;
 }
 
 bool zephcore_ble_is_write_busy(void)

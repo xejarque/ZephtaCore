@@ -78,6 +78,9 @@ void mc_display_off(void);
  */
 bool mc_display_is_on(void);
 
+/** ZTC: @return true when mc_display_init() found a working panel. */
+bool mc_display_ready(void);
+
 /**
  * @return true if the display is an e-paper (EPD) type.
  * EPD displays have slow refresh (~2s) and use zero power when static,

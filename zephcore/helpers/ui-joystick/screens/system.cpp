@@ -12,6 +12,7 @@
 #include <helpers/ui/display.h>
 #include <helpers/ui/ui_mesh_actions.h>
 #include <helpers/ui/ui_task.h>
+#include <ZephyrBLE.h>  /* ZTC */
 #include <zephyr/kernel.h>
 #include <zephyr/random/random.h>
 #include <math.h>
@@ -483,9 +484,17 @@ BLECodeScreen::BLECodeScreen(JoystickUITask *task)
 	: _task(task), _editing(false), _digit_sel(0)
 {
 	memset(_pin_buf, 0, sizeof(_pin_buf));
-	NodePrefs *prefs = task->getPrefs();
-	if (prefs) snprintf(_pin_buf, sizeof(_pin_buf), "%06lu", (unsigned long)prefs->ble_pin);
-	else snprintf(_pin_buf, sizeof(_pin_buf), "000000");
+	loadPin();  /* ZTC */
+}
+
+void BLECodeScreen::loadPin()  /* ZTC */
+{
+#if IS_ENABLED(CONFIG_BT)
+	const uint32_t pin = zephcore_ble_get_passkey();
+#else
+	const uint32_t pin = 0;
+#endif
+	snprintf(_pin_buf, sizeof(_pin_buf), "%06lu", (unsigned long)pin);
 }
 
 int BLECodeScreen::render(JoystickDisplay &display)
@@ -538,8 +547,7 @@ bool BLECodeScreen::handleInput(char c)
 		}
 		if (c == KEY_CANCEL || c == KEY_HOME) {
 			_editing = false;
-			NodePrefs *prefs = _task->getPrefs();
-			if (prefs) snprintf(_pin_buf, sizeof(_pin_buf), "%06lu", (unsigned long)prefs->ble_pin);
+			loadPin();  /* ZTC */
 			return true;
 		}
 		return false;
@@ -559,8 +567,7 @@ bool BLECodeScreen::handleInput(char c)
 	if (c == KEY_ENTER || c == KEY_RIGHT || c == KEY_LEFT) {
 		_editing = true;
 		_digit_sel = 0;
-		NodePrefs *prefs = _task->getPrefs();
-		if (prefs) snprintf(_pin_buf, sizeof(_pin_buf), "%06lu", (unsigned long)prefs->ble_pin);
+		loadPin();  /* ZTC */
 		return true;
 	}
 	if (c == KEY_CANCEL || c == KEY_HOME) { _task->gotoSystemScreen(); return true; }
