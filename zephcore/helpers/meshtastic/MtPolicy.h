@@ -27,6 +27,48 @@ inline bool createsContact(bool has_name, bool has_key)
 	return has_name && has_key;
 }
 
+/* The last direct texts we sent, so a retry of an earlier one goes out with the id of its
+ * first try: a node drops a frame it already has by (from, id) and would show it twice. */
+class DirectIds {
+public:
+	static constexpr uint8_t kKeep = 4;
+
+	/* The packet id of the first try of the text (node, timestamp), 0 when it is not kept. */
+	uint32_t find(uint32_t node, uint32_t timestamp) const
+	{
+		for (uint8_t i = 0; i < kKeep; i++) {
+			const Sent &s = _sent[(_next + kKeep - 1 - i) % kKeep];
+
+			if (s.id != 0 && s.node == node && s.timestamp == timestamp) {
+				return s.id;
+			}
+		}
+		return 0;
+	}
+	void note(uint32_t node, uint32_t timestamp, uint32_t id)
+	{
+		_sent[_next] = {node, timestamp, id};
+		_next = (uint8_t)((_next + 1) % kKeep);
+	}
+	/* The node could not open id, but remembers it: it would drop a retry with that id and
+	 * still ACK it, so the next retry takes a new one. */
+	void unopened(uint32_t node, uint32_t id)
+	{
+		for (Sent &s : _sent) {
+			if (s.id == id && s.node == node) {
+				s = {};
+			}
+		}
+	}
+
+private:
+	struct Sent {
+		uint32_t node, timestamp, id;
+	};
+	Sent _sent[kKeep] = {};
+	uint8_t _next = 0;
+};
+
 /* A one-shot deadline in milliseconds that may wrap: the NodeInfo and the
  * telemetry we send now and then. */
 class Timer {

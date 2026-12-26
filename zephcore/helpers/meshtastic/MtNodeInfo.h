@@ -9,6 +9,7 @@
 
 #include <stdint.h>
 #include "MtConfig.h"
+#include "MtPolicy.h"
 
 namespace mt {
 
@@ -196,6 +197,11 @@ public:
 	{
 		return !_sent || now_ms - _sent_ms >= (short_timeout ? kShortMs : timeout_ms);
 	}
+	/* Until clear() with the same timeout_ms, 0 when it is clear already. */
+	uint32_t waitMs(uint32_t now_ms, uint32_t timeout_ms) const
+	{
+		return clear(now_ms, timeout_ms, false) ? 0 : timeout_ms - (now_ms - _sent_ms);
+	}
 
 	void sent(uint32_t now_ms)
 	{
@@ -208,6 +214,43 @@ private:
 	uint32_t _asked_s[kAskers] = {};
 	uint32_t _sent_ms = 0;
 	bool _sent = false;
+};
+
+/* When our NodeInfo goes out unasked: soon after boot or a change of settings, then once a period.
+ * A round that could not send it waits a period, except while the change is still unannounced:
+ * then it comes again when the gate opens, or after kRetryMs when something else held it.
+ * now_ms may wrap. */
+class NodeInfoTimer {
+public:
+	static constexpr uint32_t kFirstMs = 30u * 1000u;
+	static constexpr uint32_t kRetryMs = PositionTimer::kRetryMs;
+
+	void changed(uint32_t now_ms, bool on)
+	{
+		_unannounced = on;
+		if (on) {
+			_timer.arm(now_ms, kFirstMs);
+		} else {
+			_timer.stop();
+		}
+	}
+	/* Our NodeInfo went to everyone. */
+	void announced() { _unannounced = false; }
+	/* The round that came due is over; gate_ms: until the gate opens. period_s 0: off. */
+	void done(uint32_t now_ms, uint32_t period_s, uint32_t gate_ms)
+	{
+		if (_unannounced && period_s) {
+			_timer.arm(now_ms, gate_ms ? gate_ms : kRetryMs);
+		} else {
+			_timer.rearm(now_ms, true, period_s);
+		}
+	}
+	bool due(uint32_t now_ms) const { return _timer.due(now_ms); }
+	const Timer &timer() const { return _timer; }
+
+private:
+	Timer _timer;
+	bool _unannounced = false;
 };
 
 } /* namespace mt */

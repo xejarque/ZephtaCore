@@ -44,7 +44,9 @@ Meshtastic's `NodeInfoModule` (firmware `develop`, 2026-11-07) answers a request
 - An app's "request user info" gets an answer from a repeater, and from a companion when it was broadcast.
 - A node that asks again within 12 hours gets nothing, as from an official node; a request repeated in that time
   keeps it silent.
-- The periodic NodeInfo is skipped when an answer went out in the last 30 minutes, and on a busy channel.
+- The periodic NodeInfo is skipped when an answer went out in the last 30 minutes, and on a busy channel. Since
+  2026-12-25 the one that follows boot or a change of settings is not: it waits for the timeout, or 10 minutes on a
+  busy channel, so a new name or channel does not take 12 h to be known.
 - Meshtastic's hourly air-time gate (`isTxAllowedAirUtil`) is not reproduced: MeshCore's duty-cycle budget applies.
 - A foreign frame's own airtime is counted at the next frame heard or sent, not when it ends. Above 64 nodes online
   the count stays at 64.
