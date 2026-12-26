@@ -78,10 +78,16 @@ struct SharedEntry {
 	uint8_t owned;
 };
 
-/* Only one board is active on the main thread. Each scan starts a new member lifetime. */
+struct MailKey {
+	uint32_t offset;
+	uint32_t id;
+};
+
+/* Only one board or mailbox is active on the main thread. Each scan starts a new member lifetime. */
 union BoardScratch {
 	PostKey keys[MAX_POSTS_PER_BOARD];
 	SharedEntry entries[SHARED_POSTS];
+	MailKey mails[MAX_MAIL];
 
 	PostKey* local()
 	{
@@ -93,6 +99,12 @@ union BoardScratch {
 	{
 		entries[0].seq = 0;
 		return entries;
+	}
+
+	MailKey* mail()
+	{
+		mails[0].id = 0;
+		return mails;
 	}
 };
 
