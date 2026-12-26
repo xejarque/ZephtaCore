@@ -96,7 +96,7 @@ struct lr20xx_data {
 	struct k_work_q dio1_wq;
 
 	bool rx_boost_enabled;
-	bool rx_boost_applied;
+	bool rx_boost_applied;  /* the chip's RX path holds rx_boost_enabled */
 
 	/* Deferred hardware init */
 	bool hw_initialized;
@@ -868,6 +868,23 @@ static uint16_t lr20xx_tx_preamble(const struct lr20xx_data *data)
 	return data->tx_preamble_len ? data->tx_preamble_len : data->modem_cfg.preamble_len;
 }
 
+/* The RX path and its boost, one command.
+ *
+ * The path follows the frequency: ral_lr20xx_bsp_get_rx_cfg() picks HF
+ * at or above 1.5 GHz and LF below.  Getting this wrong is not subtle —
+ * receiving 2.4 GHz down the sub-GHz path is simply deaf. */
+static lr20xx_status_t lr20xx_set_rx_path(struct lr20xx_data *data)
+{
+	lr20xx_status_t rc = lr20xx_radio_common_set_rx_path(
+		&data->hal_ctx, lr20xx_rx_path_for(data->modem_cfg.frequency),
+		data->rx_boost_enabled
+			? LR20XX_RADIO_COMMON_RX_PATH_BOOST_MODE_7
+			: LR20XX_RADIO_COMMON_RX_PATH_BOOST_MODE_NONE);
+
+	data->rx_boost_applied = rc == LR20XX_STATUS_OK;
+	return rc;
+}
+
 static void lr20xx_apply_modem_config(struct lr20xx_data *data,
 				      const struct lr20xx_config *cfg,
 				      bool tx_mode)
@@ -892,17 +909,8 @@ static void lr20xx_apply_modem_config(struct lr20xx_data *data,
 	CHECK_CMD(ctx, "set_rf_freq");
 
 	/* Always configure the RX path after setting frequency
-	 * (reference does this on every set_rf_freq call).
-	 *
-	 * The path follows the frequency: ral_lr20xx_bsp_get_rx_cfg() picks HF
-	 * at or above 1.5 GHz and LF below.  Getting this wrong is not subtle —
-	 * receiving 2.4 GHz down the sub-GHz path is simply deaf. */
-	rc = lr20xx_radio_common_set_rx_path(
-		ctx, lr20xx_rx_path_for(mc->frequency),
-		data->rx_boost_enabled
-			? LR20XX_RADIO_COMMON_RX_PATH_BOOST_MODE_7
-			: LR20XX_RADIO_COMMON_RX_PATH_BOOST_MODE_NONE);
-	data->rx_boost_applied = data->rx_boost_enabled;
+	 * (reference does this on every set_rf_freq call). */
+	rc = lr20xx_set_rx_path(data);
 	CHECK_CMD(ctx, "set_rx_path");
 
 	uint32_t bw_hz = lr20xx_bw_hz(mc->bandwidth);
@@ -1080,10 +1088,7 @@ static void lr20xx_recalibrate_locked(struct lr20xx_data *data)
 	 * Calibrate leaves behind — and both Arduino helpers re-apply boost here
 	 * for the same reason.  One command. */
 	if (data->rx_boost_enabled) {
-		lr20xx_radio_common_set_rx_path(
-			ctx, lr20xx_rx_path_for(data->modem_cfg.frequency),
-			LR20XX_RADIO_COMMON_RX_PATH_BOOST_MODE_7);
-		data->rx_boost_applied = true;
+		lr20xx_set_rx_path(data);
 	}
 
 	/* Front end only on the drift path.  Image/FE calibration is valid for a
@@ -1583,6 +1588,11 @@ static int lr20xx_rx_rearm_prep(const struct device *dev, bool duty)
 	lr20xx_apply_side_detectors(data, true);
 	lr20xx_set_pkt_params(data, 255, false);  /* ZTC: RX preamble */
 	CHECK_CMD(&data->hal_ctx, "rx set_pkt_params");
+	/* RX boost changed during a CAD, whose reception resumes without rx_prepare */
+	if (!data->rx_boost_applied) {
+		lr20xx_set_rx_path(data);
+		CHECK_CMD(&data->hal_ctx, "rx set_rx_path");
+	}
 	/* ZTC: a CAD_LBT that found the channel busy resumes RX here, without
 	 * rx_prepare, on the TX word it staged: restore the RX word when they differ. */
 	uint8_t def = data->modem_cfg.public_network ? 0x34 : 0x12;
@@ -1730,16 +1740,20 @@ static int lr20xx_rx_read(const struct device *dev, uint32_t irq, uint8_t *buf, 
 		return -EIO;
 	}
 
-	lr20xx_radio_common_get_rx_packet_length(ctx, &pkt_len);
-	if (pkt_len == 0 || pkt_len > 255) {
+	if (lr20xx_radio_common_get_rx_packet_length(ctx, &pkt_len) != LR20XX_STATUS_OK ||
+	    pkt_len == 0 || pkt_len > 255) {
 		LOG_WRN("RX: invalid len %d", pkt_len);
 		lr20xx_radio_fifo_clear_rx(ctx);
 		return -EIO;
 	}
 
-	lr20xx_radio_lora_get_packet_status(ctx, &pkt_stat);
 	len = MIN(pkt_len, size);
-	lr20xx_radio_fifo_read_rx(ctx, buf, (uint16_t)len);
+	if (lr20xx_radio_lora_get_packet_status(ctx, &pkt_stat) != LR20XX_STATUS_OK ||
+	    lr20xx_radio_fifo_read_rx(ctx, buf, (uint16_t)len) != LR20XX_STATUS_OK) {
+		LOG_ERR("RX: packet read failed");
+		lr20xx_radio_fifo_clear_rx(ctx);
+		return -EIO;
+	}
 
 	/* The packet RSSI, as on the other families. The callback carries whole
 	 * dB; the quarter-dB reading is kept for lr20xx_get_last_snr_x4(). */
@@ -2212,15 +2226,7 @@ void lr20xx_set_rx_boost(const struct device *dev, bool enable)
 			lr20xx_system_set_standby_mode(&data->hal_ctx,
 						       LR20XX_SYSTEM_STANDBY_MODE_RC);
 		}
-		/* Keep the band: SetRxPath carries both, so re-sending it with
-		 * a hardcoded LF would quietly drop a 2.4 GHz node onto the
-		 * sub-GHz path the moment `set rx.boost` was toggled. */
-		lr20xx_radio_common_set_rx_path(
-			&data->hal_ctx,
-			lr20xx_rx_path_for(data->modem_cfg.frequency),
-			enable ? LR20XX_RADIO_COMMON_RX_PATH_BOOST_MODE_7
-			       : LR20XX_RADIO_COMMON_RX_PATH_BOOST_MODE_NONE);
-		data->rx_boost_applied = enable;
+		lr20xx_set_rx_path(data);
 		if (dc) {
 			lora_radio_rx_restart(dev);
 		}
