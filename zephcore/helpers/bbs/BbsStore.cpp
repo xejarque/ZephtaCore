@@ -1887,11 +1887,8 @@ int BbsStore::listInboxPage(const uint8_t* to_pub, int page, int per_page, MailR
 	FileHeader hdr{};
 	if (!ensureMailHeader(hdr)) return 0;
 
-	struct Key {
-		uint32_t offset;
-		uint32_t id;
-	};
-	Key keys[MAX_MAIL];
+	_indexed_board = 0;  // the scratch no longer holds a board
+	MailKey* keys = _backend->scratch().mail();
 	int count = 0;
 	int slots = (hdr.count < MAX_MAIL) ? (int)hdr.count : MAX_MAIL;
 	MailRecord tmp;
@@ -1903,12 +1900,12 @@ int BbsStore::listInboxPage(const uint8_t* to_pub, int page, int per_page, MailR
 		cursor += len;
 		if (tmp.valid &&
 		    memcmp(tmp.to_pub, to_pub, PUBKEY_LEN) == 0) {
-			keys[count++] = Key{ofs, tmp.id};
+			keys[count++] = MailKey{ofs, tmp.id};
 		}
 	}
 
 	for (int i = 1; i < count; i++) {
-		Key k = keys[i];
+		MailKey k = keys[i];
 		int j = i - 1;
 		while (j >= 0 && keys[j].id < k.id) {
 			keys[j + 1] = keys[j];
