@@ -59,7 +59,7 @@ bool lr11xx_rx_header_lacks_crc(lr11xx_data *) { return false; }
 int lr11xx_radio_get_rx_buffer_status(void *, lr11xx_radio_rx_buffer_status_t *s) { if (bus()) return 1; *s = {3, 0}; return 0; }
 int lr11xx_hal_read(void *, const uint8_t *, int, uint8_t *raw, int) { if (bus()) return 3; raw[0] = 100; raw[1] = 40; return 0; }
 int lr11xx_regmem_read_buffer8(void *, uint8_t *buf, uint8_t, int len) { if (bus()) return 1; memset(buf, 0xA5, len); return 0; }
-int lr11xx_rx_start(const struct device *dev, bool continuous);
+static int lr11xx_rx_start(const struct device *dev, bool continuous);
 void lora_radio_rx_restart(const struct device *dev) { lr11xx_rx_start(dev, true); }
 #include "ztc_lr11_rx.inc"
 } // namespace lr11
