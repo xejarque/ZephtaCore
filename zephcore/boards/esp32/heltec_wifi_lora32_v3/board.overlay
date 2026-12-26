@@ -183,6 +183,8 @@
 	ssd1306_128x64: display-controller@3c {
 		/delete-property/ power-domains;
 		vin-supply = <&vext_enable>;
+		/* ZTC: held in light sleep, or the powered panel resets and stays black */
+		reset-gpios = <&gpio0 21 (GPIO_ACTIVE_LOW | ESP32_GPIO_SLEEP_HOLD_EN)>;
 	};
 };
 

@@ -57,7 +57,8 @@
  * must be held by the board: NSS (a floating chip-select lets the sleeping
  * SX1262 clock garbage into its retention RAM — the node then transmits ~30 dB
  * down until reboot), RESET, an MCU-driven RF switch or FEM enable, and the
- * FEM's supply regulator.  The flag is inert when CONFIG_PM=n, so boards carry
- * it unconditionally.  Check a board's radio lines before declaring
- * `light_sleep: true` in its zephcore.yml.
+ * FEM's supply regulator.  ZTC: so must the reset of a display that keeps its
+ * supply: it is set up only at boot.  The flag is inert when CONFIG_PM=n, so
+ * boards carry it unconditionally.  Check a board's radio lines before
+ * declaring `light_sleep: true` in its zephcore.yml.
  */
