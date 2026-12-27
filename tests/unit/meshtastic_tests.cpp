@@ -6,6 +6,7 @@
 #include <helpers/ContactChange.h>
 #include <helpers/meshtastic/MtBridge.h>
 #include <helpers/meshtastic/MtPolicy.h>
+#include <helpers/meshtastic/MtPosition.h>
 #include <helpers/meshtastic/MtNodeInfo.h>
 #include <helpers/meshtastic/MtDiscriminate.h>
 #include <helpers/meshtastic/MtConfig.h>
@@ -2801,4 +2802,64 @@ TEST(mt_key_cache_find, "ZTC-MT-003", "The node behind a loose key is found by a
     CHECK(keys.findNode([](uint32_t n) { return n == 0x22u; }, node) && node == 0x22u);
     keys.remove(0x22u);
     CHECK(!keys.findNode([](uint32_t n) { return n == 0x22u; }, node));
+}
+
+TEST(mt_direct_ids, "ZTC-MT-004", "A retry keeps the id of its first try, unless the node it went to could not open that one") {
+    DirectIds ids;
+    ids.note(0xA1u, 100, 0x11u);
+    ids.note(0xB2u, 100, 0x22u);
+    CHECK(ids.find(0xA1u, 100) == 0x11u && ids.find(0xB2u, 100) == 0x22u && ids.find(0xA1u, 101) == 0);
+    ids.unopened(0xB2u, 0x11u);  // another node cannot refuse it
+    ids.unopened(0xA1u, 0x33u);  // not a direct text of ours
+    CHECK(ids.find(0xA1u, 100) == 0x11u);
+    ids.unopened(0xA1u, 0x11u);
+    CHECK(ids.find(0xA1u, 100) == 0 && ids.find(0xB2u, 100) == 0x22u);
+    ids.note(0xA1u, 100, 0x44u);  // the retry went out with a new id: the next one keeps it
+    CHECK(ids.find(0xA1u, 100) == 0x44u);
+    for (uint32_t i = 0; i < DirectIds::kKeep; i++) ids.note(0xC3u, i, 0x50u + i);
+    CHECK(ids.find(0xA1u, 100) == 0 && ids.find(0xC3u, 0) == 0x50u);
+}
+
+TEST(mt_advert_position, "ZTC-MT-005", "Meshtastic gets the position of the MeshCore adverts: the live one with share, the stored one with prefs") {
+    NodePrefs p = {};
+    p.node_lat = 41.5;
+    p.node_lon = 2.25;
+    Position pos = {};
+    p.advert_loc_policy = ADVERT_LOC_NONE;
+    CHECK(!advertLatLon(p, 40.5, -3.25, pos) && !pos.has_lat);
+    p.advert_loc_policy = ADVERT_LOC_PREFS;
+    CHECK(advertLatLon(p, 40.5, -3.25, pos) && pos.lat_i == 415000000 && pos.lon_i == 22500000);
+    p.advert_loc_policy = ADVERT_LOC_SHARE;
+    CHECK(advertLatLon(p, 40.5, -3.25, pos) && pos.has_lat && pos.has_lon);
+    CHECK(pos.lat_i == 405000000 && pos.lon_i == -32500000);
+    CHECK(!advertLatLon(p, 0, 0, pos));  // no fix and no stored position to start from
+}
+
+TEST(mt_nodeinfo_change, "ZTC-MT-006", "A change the gate held back is announced when it opens, not a period later; without a change a round lost waits a period") {
+    const uint32_t half_hour = 1800000u, period_s = 43200;
+    const uint32_t sent = 0xFFFFF000u;  // the clock wraps
+    NodeInfoGate gate;
+    NodeInfoTimer t;
+    gate.sent(sent);
+    const uint32_t renamed = sent + 600000u;
+    t.changed(renamed, true);
+    const uint32_t due = renamed + NodeInfoTimer::kFirstMs;
+    CHECK(!t.due(due - 1) && t.due(due) && !gate.clear(due, half_hour, false));
+    t.done(due, period_s, gate.waitMs(due, half_hour));
+    CHECK(!t.due(sent + half_hour - 1) && t.due(sent + half_hour) && gate.clear(sent + half_hour, half_hour, false));
+    // The channel was busy or the queue full when it opened: soon again, still not a period.
+    const uint32_t open = sent + half_hour;
+    CHECK(gate.waitMs(open, half_hour) == 0);
+    t.done(open, period_s, 0);
+    CHECK(!t.due(open + NodeInfoTimer::kRetryMs - 1) && t.due(open + NodeInfoTimer::kRetryMs));
+    // Out at last: from here on, once a period, and a round lost is not made up for.
+    const uint32_t out = open + NodeInfoTimer::kRetryMs;
+    t.announced();
+    t.done(out, period_s, half_hour);
+    CHECK(!t.due(out + period_s * 1000u - 1) && t.due(out + period_s * 1000u));
+    const uint32_t next = out + period_s * 1000u;
+    t.done(next, period_s, 1000);
+    CHECK(!t.due(next + 1000) && t.due(next + period_s * 1000u));
+    t.changed(next, false);
+    CHECK(!t.timer().armed());
 }

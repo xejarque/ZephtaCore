@@ -653,8 +653,14 @@ void CompanionMesh::MtSink::onNodeInfo(uint32_t from, const mt::User &user)
 void CompanionMesh::MtSink::onAck(uint32_t from, uint32_t request_id, uint32_t error_reason)
 {
 	if (error_reason == mt::ROUTING_PKI_UNKNOWN_PUBKEY) {
-		/* The node does not hold our key: send it ours (ReliableRouter::sniffReceived). */
+		/* The node does not hold our key: send it ours (ReliableRouter::sniffReceived). It
+		 * never showed the text, so an ACK of that id delivers nothing. */
 		const int ch = m.mtFirstChannel();
+
+		m._mt_direct.unopened(from, request_id);
+		if (AckEntry *e = m.mtPendingAck(from, request_id)) {
+			e->active = false;
+		}
 
 		if (ch >= 0) {
 			m._mtport.sendNodeInfoSoon(from, (uint8_t)ch, (uint32_t)m._ms->getMillis(), m.prefs.mt);
@@ -667,17 +673,24 @@ void CompanionMesh::MtSink::onAck(uint32_t from, uint32_t request_id, uint32_t e
 		return;
 	}
 	/* An ACK counts only from the node the message went to. */
-	for (const auto &e : m._ack_table) {
-		uint32_t node;
-		const ContactInfo *ci = e.active && e.expected_ack == request_id
-					    ? m.lookupContactByPubKey(e.peer_key, sizeof(e.peer_key))
+	if (m.mtPendingAck(from, request_id)) {
+		m.processAck((const uint8_t *)&request_id);
+	}
+}
+
+CompanionMesh::AckEntry *CompanionMesh::mtPendingAck(uint32_t node, uint32_t id)
+{
+	for (auto &e : _ack_table) {
+		uint32_t to;
+		const ContactInfo *ci = e.active && e.expected_ack == id
+					    ? lookupContactByPubKey(e.peer_key, sizeof(e.peer_key))
 					    : nullptr;
 
-		if (ci != nullptr && m.mtNodeOf(*ci, node) && node == from) {
-			m.processAck((const uint8_t *)&request_id);
-			return;
+		if (ci != nullptr && mtNodeOf(*ci, to) && to == node) {
+			return &e;
 		}
 	}
+	return nullptr;
 }
 
 void CompanionMesh::MtSink::onAckForAck(uint32_t from, uint32_t request_id)
@@ -732,7 +745,8 @@ void CompanionMesh::MtSink::onTraceAnswer(const mt::TraceAnswer &answer)
 
 bool CompanionMesh::MtSource::position(mt::Position &pos)
 {
-	return MtRelayPort::advertPosition(m.prefs, m.getRTCClock()->getCurrentTime(), pos);
+	/* The companion's adverts carry prefs, where main() puts each fix. */
+	return MtRelayPort::advertPosition(m.prefs, m.prefs.node_lat, m.prefs.node_lon, m.getRTCClock()->getCurrentTime(), pos);
 }
 
 bool CompanionMesh::MtSink::peerKey(uint32_t node, uint8_t key[32])
@@ -964,7 +978,7 @@ bool CompanionMesh::mtSendDirectText(const ContactInfo &contact, uint32_t timest
 	uint8_t frame[mt::kMaxTxFrame];
 	/* A retry of a text we sent before goes out with the id of its first try: a node drops a
 	 * frame it already has by (from, id) and would otherwise deliver it twice. */
-	const uint32_t retry_id = attempt > 0 ? mtDirectId(node, timestamp) : 0;
+	const uint32_t retry_id = attempt > 0 ? _mt_direct.find(node, timestamp) : 0;
 	size_t n = _mt.buildDirectText(node, key, text, len, frame, sizeof(frame), 0, true, retry_id);
 	mt::Header h;
 
@@ -978,30 +992,12 @@ bool CompanionMesh::mtSendDirectText(const ContactInfo &contact, uint32_t timest
 					markContactsDirty(false);
 				}
 				addPendingAck(h.id, contact);
-				mtNoteDirect(node, timestamp, h.id);
+				_mt_direct.note(node, timestamp, h.id);
 			}
 			ack = h.id;
 		}
 	}
 	return true;
-}
-
-uint32_t CompanionMesh::mtDirectId(uint32_t node, uint32_t timestamp) const
-{
-	for (uint8_t i = 0; i < MT_DIRECT_KEEP; i++) {
-		const MtDirect &d = _mt_direct[(_mt_direct_next + MT_DIRECT_KEEP - 1 - i) % MT_DIRECT_KEEP];
-
-		if (d.id != 0 && d.node == node && d.timestamp == timestamp) {
-			return d.id;
-		}
-	}
-	return 0;
-}
-
-void CompanionMesh::mtNoteDirect(uint32_t node, uint32_t timestamp, uint32_t id)
-{
-	_mt_direct[_mt_direct_next] = {node, timestamp, id};
-	_mt_direct_next = (uint8_t)((_mt_direct_next + 1) % MT_DIRECT_KEEP);
 }
 
 ContactInfo *CompanionMesh::mtContactOf(uint32_t node)

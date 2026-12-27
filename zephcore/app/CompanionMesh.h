@@ -405,14 +405,7 @@ private:
 	static constexpr int MT_RELAYS_KEEP = 8;
 	MtSent _mt_sent[MT_SENT_KEEP] = {};
 	uint8_t _mt_sent_next = 0;
-	/* The last direct texts we sent, so a retry of an earlier one goes out with the id of its
-	 * first try: a node drops a frame it already has by (from, id) and would show it twice. */
-	struct MtDirect {
-		uint32_t node, timestamp, id;
-	};
-	static constexpr int MT_DIRECT_KEEP = 4;
-	MtDirect _mt_direct[MT_DIRECT_KEEP] = {};
-	uint8_t _mt_direct_next = 0;
+	mt::DirectIds _mt_direct;
 	/* Who wrote the last texts on Meshtastic channels (ours included), by Meshtastic
 	 * packet id: a reply names its target by id in Meshtastic and by "@[name] "
 	 * in MeshCore. */
@@ -453,9 +446,9 @@ private:
 	/* A retry (attempt > 0 of the same timestamp) goes out with the packet id of the first try. */
 	bool mtSendDirectText(const ContactInfo &contact, uint32_t timestamp, uint8_t attempt,
 			      const char *text, size_t len, bool &sent, uint32_t &ack);
-	/* The packet id of the first try of the direct text (node, timestamp), 0 when it is not kept. */
-	uint32_t mtDirectId(uint32_t node, uint32_t timestamp) const;
-	void mtNoteDirect(uint32_t node, uint32_t timestamp, uint32_t id);
+	struct AckEntry;
+	/* The pending ACK of our packet id, null unless it went to node. */
+	AckEntry *mtPendingAck(uint32_t node, uint32_t id);
 	/* The Meshtastic contact of a node, null when there is none. */
 	ContactInfo *mtContactOf(uint32_t node);
 	/* The node's X25519 public key, from its contact or among the loose keys. */

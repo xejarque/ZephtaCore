@@ -23,7 +23,7 @@ sent as PKI (`wouldEncryptWithPKC`).
   (`mt::PositionReplyGate`), a `NO_RESPONSE` NAK on the request's channel when the role has no position, else our
   position (`Bridge::buildPositionReply`) as `setReplyTo` addresses it.
 - The position is the one MeshCore adverts carry (`MtRelayPort::advertPosition`): none while the advert location
-  policy is `none` or the coordinates are 0, 0. The companion now sends it after each NodeInfo too, as the repeater
+  policy is `none` or the coordinates are 0, 0, and on the repeater the live one with `share`. The companion now sends it after each NodeInfo too, as the repeater
   does (`CompanionMesh::MtSource`).
 
 ## Consequences
