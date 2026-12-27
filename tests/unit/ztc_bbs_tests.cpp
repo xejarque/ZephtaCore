@@ -2464,6 +2464,44 @@ TEST(bbs_help_keeps_doors, "ZTC-BBS-052", "The help lists the door shortcuts in 
 	}
 }
 
+TEST(bbs_text_replies, "ZTC-BBS-096", "Text commands: /whoami is not /who, a missing board or post is not a posting error, help gives /r, and a cut text is said so")
+{
+	MemBackend backend;
+	bbs::Config cfg;
+	bbs::init(cfg);
+	cfg.enabled = 1;
+	bbs::BbsStore store;
+	CHECK(store.begin(&backend, bbs::LANG_EN));
+	bbs::BbsEngine eng;
+	eng.begin(&store, &cfg);
+	uint8_t alice[32];
+	makePub(0x84, alice);
+	char reply[256];
+	bbs::NotifyEvent nev{};
+	uint32_t t = 1000;
+	auto send = [&](const std::string &msg) {
+		eng.handleMessage(alice, "alice", t += 5, msg.c_str(), sampleNode(), false, reply, sizeof(reply), nev);
+		CHECK(strlen(reply) <= bbs::MAX_REPLY_BYTES);
+		return std::string(reply);
+	};
+
+	send("/lang en");
+	CHECK(send("/whoami").rfind("@alice lang=en", 0) == 0);
+	CHECK(send("/who").rfind("@alice lang=en", 0) != 0);
+
+	CHECK(send("/read 99") == "Not found.");
+	CHECK(send("/r 1 99") == "Not found.");
+	CHECK(send("/del 1 99") == "Could not delete.");
+	CHECK(send("?").find("/r B #") != std::string::npos);
+
+	const std::string fits(bbs::POST_TEXT_MAX, 'x');
+	CHECK(send("/post 1 " + fits) == "Posted (#1).");
+	CHECK(send("/post 1 " + fits + "y") == "Posted (#2). Cut to 128 bytes.");
+	CHECK(send("/send @alice " + fits + "y").find("Cut to 128 bytes.") != std::string::npos);
+	const std::string note(bbs::WALL_TEXT_MAX + 1, 'z');
+	CHECK(send("/wall " + note).find("Cut to 100 bytes.") != std::string::npos);
+}
+
 /* Uploads data in one go; returns the new id, 0 with the reason in ec. */
 static uint32_t putMedia(bbs::BbsStore &store, const uint8_t *pub, const uint8_t *data, size_t len,
 			 uint32_t now, int &ec, bool sysop = false)

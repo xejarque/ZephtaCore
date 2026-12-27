@@ -210,6 +210,8 @@ public:
 	void setNames(const char *long_name, const char *short_name);
 	/* Our role in the NodeInfo we send (Config.DeviceConfig.Role). */
 	void setRole(uint8_t role) { _user.role = role; }
+	/* True when a direct message to us is answered. */
+	void setTakesMessages(bool takes) { _user.takes_messages = takes; }
 
 	/* channel_id is the caller's own handle (the companion channel index).
 	 * False when the table is full or the PSK length is not 1, 16 or 32. */

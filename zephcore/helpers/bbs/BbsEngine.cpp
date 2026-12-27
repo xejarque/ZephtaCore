@@ -28,6 +28,15 @@ void finishReply(char* out, size_t cap, size_t len)
 	out[safe] = '\0';
 }
 
+/* Adds to a reply that the text was stored cut. */
+void noteCut(char* reply, size_t cap, uint8_t lang, const char* text, size_t max)
+{
+	const size_t used = strlen(reply);
+	if (strlen(text) > max && used < cap) {
+		snprintf(reply + used, cap - used, tr(lang, STR_CUT), (unsigned)max);
+	}
+}
+
 const char* nextToken(const char* s, char* tok, size_t cap)
 {
 	while (*s == ' ') s++;
@@ -507,7 +516,7 @@ void BbsEngine::renderBoardPosts(Session& s, const UserRecord& u, uint8_t board_
 {
 	int bidx = _store->findBoardIndex(board_id);
 	if (bidx < 0) {
-		safeFormat(reply, cap, tr(u.lang, STR_POST_ERR));
+		safeFormat(reply, cap, tr(u.lang, STR_NOT_FOUND));
 		return;
 	}
 	const BoardMeta* b = _store->getBoard(bidx);
@@ -1078,7 +1087,7 @@ void BbsEngine::handleText(Session& s, UserRecord& u, int user_idx, uint32_t now
 			int n = snprintf(reply, cap, "#%u @%s: %s", (unsigned)p.seq, p.author_name, p.text);
 			finishReply(reply, cap, n < 0 ? 0 : (size_t)n);
 		} else {
-			safeFormat(reply, cap, tr(u.lang, STR_POST_ERR));
+			safeFormat(reply, cap, tr(u.lang, STR_NOT_FOUND));
 		}
 		return;
 	}
@@ -1110,7 +1119,7 @@ void BbsEngine::handleText(Session& s, UserRecord& u, int user_idx, uint32_t now
 		} else if (_store->deletePost(bid, seq, u.pubkey)) {
 			safeFormat(reply, cap, "OK");
 		} else {
-			safeFormat(reply, cap, tr(u.lang, STR_POST_ERR));
+			safeFormat(reply, cap, tr(u.lang, STR_DEL_ERR));
 		}
 		return;
 	}
@@ -1132,6 +1141,7 @@ void BbsEngine::handleText(Session& s, UserRecord& u, int user_idx, uint32_t now
 			notify_out.new_post = true;
 			int n = snprintf(reply, cap, tr(u.lang, STR_POST_OK), (unsigned)seq);
 			finishReply(reply, cap, n < 0 ? 0 : (size_t)n);
+			noteCut(reply, cap, u.lang, text, POST_TEXT_MAX);
 		} else {
 			safeFormat(reply, cap, tr(u.lang, STR_POST_ERR));
 		}
@@ -1198,6 +1208,7 @@ void BbsEngine::handleText(Session& s, UserRecord& u, int user_idx, uint32_t now
 		maybeQueueMailNotify(u, ridx, now_secs, notify_out);
 		int n = snprintf(reply, cap, tr(u.lang, STR_MAIL_SENT), rcpt->handle);
 		finishReply(reply, cap, n < 0 ? 0 : (size_t)n);
+		noteCut(reply, cap, u.lang, body, POST_TEXT_MAX);
 		return;
 	}
 	if (startsWithCi(input, "/node")) {
@@ -1217,6 +1228,7 @@ void BbsEngine::handleText(Session& s, UserRecord& u, int user_idx, uint32_t now
 		}
 		const uint32_t id = _store->addWall(u.pubkey, u.handle, txt, now_secs);
 		safeFormat(reply, cap, tr(u.lang, id ? STR_WALL_OK : STR_STORE_ERR));
+		if (id) noteCut(reply, cap, u.lang, txt, WALL_TEXT_MAX);
 		return;
 	}
 	if (startsWithCi(input, "/polls")) {
@@ -1264,7 +1276,7 @@ void BbsEngine::handleText(Session& s, UserRecord& u, int user_idx, uint32_t now
 		return;
 	}
 #endif
-	if (startsWithCi(input, "/who")) {
+	if (startsWithCi(input, "/who") && !startsWithCi(input, "/whoami")) {
 		uint32_t pg = 1;
 		const char* arg = skipSpaces(input + 4);
 		if (arg[0]) parseU32(arg, pg);
