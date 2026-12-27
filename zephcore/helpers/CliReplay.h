@@ -48,6 +48,18 @@ public:
 		return true;
 	}
 
+	/* A sender not taken since boot whose command is not newer than the floor: its clock may be
+	 * behind ours, which it cannot tell from silence. */
+	bool behind(const uint8_t *key, uint32_t timestamp) const
+	{
+		for (const Slot &s : _slots) {
+			if (s.mark != 0 && memcmp(s.key, key, KEY_LEN) == 0) {
+				return false;
+			}
+		}
+		return timestamp <= _floor;
+	}
+
 private:
 	struct Slot {
 		uint8_t key[KEY_LEN];

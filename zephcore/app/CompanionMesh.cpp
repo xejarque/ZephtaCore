@@ -1134,6 +1134,9 @@ void CompanionMesh::onCLICommandRecv(const ContactInfo &contact, mesh::Packet *p
 		/* ZTC: a recorded command heard again does not run again */
 		if (!_cli_replay.accept(contact.id.pub_key, sender_timestamp)) {
 			LOG_WRN("remote CLI: possible replay from '%s'", contact.name);
+			if (_cli_replay.behind(contact.id.pub_key, sender_timestamp)) {
+				strcat(reply, "Err - older than this node's boot, check both clocks");
+			}
 			return;
 		}
 		if (!handleCommand(text, sender_timestamp, reply)) {

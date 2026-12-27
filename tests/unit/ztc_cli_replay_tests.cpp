@@ -32,6 +32,18 @@ TEST(cli_replay_boot, "ZTC-CLIREPLAY-002", "A command from before the boot is re
 	CHECK(unset.accept(BOB, 1));
 }
 
+TEST(cli_replay_behind, "ZTC-CLIREPLAY-004", "A sender stuck behind the boot floor can be told; a repeat or an old command of one already taken is not answered") {
+	CliReplay r;
+	r.begin(BOOT);
+	CHECK(!r.accept(BOB, BOOT - 3600));
+	CHECK(r.behind(BOB, BOOT - 3600));
+	CHECK(!r.behind(BOB, BOOT + 1));
+	CHECK(r.accept(BOB, BOOT + 5));
+	CHECK(!r.behind(BOB, BOOT + 5));
+	CHECK(!r.behind(BOB, BOOT - 3600));
+	CHECK(r.behind(ANN, BOOT - 10));
+}
+
 TEST(cli_replay_full, "ZTC-CLIREPLAY-003", "A sender that lost its place in a full table cannot be replayed") {
 	CliReplay r;
 	r.begin(BOOT);

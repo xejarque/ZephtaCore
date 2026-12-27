@@ -714,7 +714,8 @@ Handles the binary BLE protocol with ~50 command opcodes. Key features:
 - **Remote CLI replay** (`helpers/CliReplay.h`, RAM only, 8 senders): a command from a contact with remote CLI permission
   runs only if its timestamp is newer than the last one taken from that contact, or, for the first one, than our clock at
   boot less 10 s, as the servers' replay floor and with its limit: the clock has to survive the reboot. A refused command
-  gets no reply
+  gets no reply, except that one from a sender not taken since boot and not newer than that floor is answered
+  `Err - older than this node's boot, check both clocks`, without running
 - **Contact iteration**: Streaming protocol with `lastmod` filtering for incremental sync. The dump advances only
   while a client is connected and the client that asked for it has room; it is cancelled when the last client leaves
 - **Lazy write batching**: dirty contacts and channels are written 5 s after the last change, so a burst (a contacts import) is written once; a contact change that only refreshes liveness waits up to an hour (`LAZY_WRITE_LIVENESS_MS`), and so does the next try after a failed write
