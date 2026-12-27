@@ -33,6 +33,8 @@ contact name at 31 bytes after adding ` (MT)`.
 
 ## Consequences
 
+- A node whose key the repeater does not have yet is refused its first direct message (PKI unknown) and then sends its
+  NodeInfo: the user sends the command again.
 - A reply that is lost is not sent again: the user repeats the command. A frame the send queue refuses is offered
   twice more.
 - While a reply is going out one more request waits; others are not acknowledged until then. Up to four
