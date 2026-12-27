@@ -5253,6 +5253,10 @@ TEST(bbs_mt_outbox, "ZTC-BBS-095", "The Meshtastic outbox remembers who wrote, p
 	// No room, and the millisecond clock wraps.
 	for (int i = out.queued() ? 1 : 0; i < bbs::MtOutbox::WAITING; i++) CHECK(out.queue(a, "x"));
 	CHECK(!out.queue(a, "y"));
+	// A writer displaces one who never wrote from Meshtastic.
+	out.wrote(b, 0x33, 3);
+	CHECK(out.queue(b, "mine"));
+	CHECK(!out.queue(a, "z"));
 	out.clear();
 	CHECK(!out.queued() && !out.writer(a, node, hops));
 	CHECK(out.takeQueued(key) == false);

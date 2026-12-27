@@ -62,10 +62,11 @@ public:
 		return true;
 	}
 
-	/* A notification or bot move for key; false when there is no room. */
+	/* A notification or bot move for key; false when there is no room. A known writer takes the
+	 * place of one who may not be on Meshtastic. */
 	bool queue(const uint8_t key[PUBKEY_LEN], const char* text)
 	{
-		if (_count >= WAITING) {
+		if (_count >= WAITING && !(find(key) >= 0 && dropStranger())) {
 			return false;
 		}
 		Waiting& w = _waiting[_count++];
@@ -143,6 +144,18 @@ private:
 		uint8_t key[PUBKEY_LEN];
 		char text[MAX_REPLY_BYTES + 1];
 	};
+
+	bool dropStranger()
+	{
+		for (int i = 0; i < _count; i++) {
+			if (find(_waiting[i].key) < 0) {
+				_count--;
+				memmove(&_waiting[i], &_waiting[i + 1], (size_t)(_count - i) * sizeof(_waiting[0]));
+				return true;
+			}
+		}
+		return false;
+	}
 
 	/* Node 0 is nobody: an empty slot. */
 	int find(const uint8_t key[PUBKEY_LEN]) const
