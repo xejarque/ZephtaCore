@@ -2549,6 +2549,13 @@ static bool findMatchFile(Backend* b, const char* path, uint32_t id, MatchT& out
 	return false;
 }
 
+template <typename MatchT>
+static bool listedBefore(const MatchT& a, const MatchT& b)
+{
+	const bool live = a.status == GAME_ACTIVE;
+	return live != (b.status == GAME_ACTIVE) ? live : a.updated_at > b.updated_at;
+}
+
 template <typename MatchT, int MaxSlots>
 static int listMatchesFile(Backend* b, const char* path, const uint8_t* pubkey, MatchT* out, int max_out)
 {
@@ -2559,28 +2566,25 @@ static int listMatchesFile(Backend* b, const char* path, const uint8_t* pubkey, 
 	int slots = (hdr.count < MaxSlots) ? (int)hdr.count : MaxSlots;
 	int count = 0;
 	MatchT tmp;
-	for (int i = 0; i < slots && count < max_out; i++) {
+	/* Every slot: out keeps the best so far, active matches first, then the newest. */
+	for (int i = 0; i < slots; i++) {
 		uint32_t ofs = (uint32_t)(sizeof(hdr) + (size_t)i * sizeof(MatchT));
 		size_t got = 0;
 		if (!b->readFile(path, ofs, &tmp, sizeof(tmp), &got) || got != sizeof(tmp) || !tmp.valid) {
 			continue;
 		}
-		if (!pubkey || matchSideOf(tmp, pubkey) >= 0) {
-			out[count++] = tmp;
+		if (pubkey && matchSideOf(tmp, pubkey) < 0) {
+			continue;
 		}
-	}
-	/* Active matches first, then most recently updated. */
-	for (int i = 1; i < count; i++) {
-		MatchT k = out[i];
-		int j = i - 1;
-		while (j >= 0 &&
-		       ((out[j].status != GAME_ACTIVE && k.status == GAME_ACTIVE) ||
-			((out[j].status == GAME_ACTIVE) == (k.status == GAME_ACTIVE) &&
-			 out[j].updated_at < k.updated_at))) {
-			out[j + 1] = out[j];
+		if (count == max_out && !listedBefore(tmp, out[count - 1])) {
+			continue;
+		}
+		int j = count < max_out ? count++ : count - 1;
+		while (j > 0 && listedBefore(tmp, out[j - 1])) {
+			out[j] = out[j - 1];
 			j--;
 		}
-		out[j + 1] = k;
+		out[j] = tmp;
 	}
 	return count;
 }
