@@ -2279,6 +2279,7 @@ int BbsStore::votePoll(uint32_t poll_id, uint8_t option_1based, const uint8_t* v
 			p = previous;
 			return -4;
 		}
+		keepUser(findUserByPubKey(voter_pub));
 		return 0;
 	}
 	return -1;
@@ -2606,15 +2607,29 @@ uint32_t BbsStore::createChessMatch(const uint8_t* white_pub, const char* white_
 {
 	FileHeader hdr{};
 	if (!ensureGameHeader("games/chess.dat", sizeof(ChessMatch), hdr)) return 0;
-	return createMatchFile<ChessMatch, MAX_CHESS_MATCHES>(
+	const uint32_t id = createMatchFile<ChessMatch, MAX_CHESS_MATCHES>(
 		_backend, "games/chess.dat", hdr, white_pub, white_name, black_pub, black_name,
 		vs_bot, bot_white, now, chessInit);
+	if (id != 0) {
+		keepUser(findUserByPubKey(bot_white ? black_pub : white_pub));
+	}
+	return id;
 }
 
 bool BbsStore::getChessMatch(uint32_t match_id, ChessMatch& out)
 {
 	if (!_backend) return false;
 	return findMatchFile<ChessMatch, MAX_CHESS_MATCHES>(_backend, "games/chess.dat", match_id, out);
+}
+
+template <typename MatchT> void BbsStore::keepPlayers(const MatchT& m)
+{
+	if (matchCountsFor(m, m.white_pub)) {
+		keepUser(findUserByPubKey(m.white_pub));
+	}
+	if (matchCountsFor(m, m.black_pub)) {
+		keepUser(findUserByPubKey(m.black_pub));
+	}
 }
 
 bool BbsStore::saveChessMatch(const ChessMatch& m)
@@ -2625,7 +2640,11 @@ bool BbsStore::saveChessMatch(const ChessMatch& m)
 	if (!findMatchFile<ChessMatch, MAX_CHESS_MATCHES>(_backend, "games/chess.dat", m.id, dummy, &ofs)) {
 		return false;
 	}
-	return _backend->writeFileAt("games/chess.dat", ofs, &m, sizeof(m));
+	if (!_backend->writeFileAt("games/chess.dat", ofs, &m, sizeof(m))) {
+		return false;
+	}
+	keepPlayers(m);
+	return true;
 }
 
 int BbsStore::listChessMatches(const uint8_t* pubkey, ChessMatch* out, int max_out)
@@ -2640,9 +2659,13 @@ uint32_t BbsStore::createCheckersMatch(const uint8_t* white_pub, const char* whi
 {
 	FileHeader hdr{};
 	if (!ensureGameHeader("games/checkers.dat", sizeof(CheckersMatch), hdr)) return 0;
-	return createMatchFile<CheckersMatch, MAX_CHECKERS_MATCHES>(
+	const uint32_t id = createMatchFile<CheckersMatch, MAX_CHECKERS_MATCHES>(
 		_backend, "games/checkers.dat", hdr, white_pub, white_name, black_pub, black_name,
 		vs_bot, bot_white, now, checkersInit);
+	if (id != 0) {
+		keepUser(findUserByPubKey(bot_white ? black_pub : white_pub));
+	}
+	return id;
 }
 
 bool BbsStore::getCheckersMatch(uint32_t match_id, CheckersMatch& out)
@@ -2659,7 +2682,11 @@ bool BbsStore::saveCheckersMatch(const CheckersMatch& m)
 	if (!findMatchFile<CheckersMatch, MAX_CHECKERS_MATCHES>(_backend, "games/checkers.dat", m.id, dummy, &ofs)) {
 		return false;
 	}
-	return _backend->writeFileAt("games/checkers.dat", ofs, &m, sizeof(m));
+	if (!_backend->writeFileAt("games/checkers.dat", ofs, &m, sizeof(m))) {
+		return false;
+	}
+	keepPlayers(m);
+	return true;
 }
 
 int BbsStore::listCheckersMatches(const uint8_t* pubkey, CheckersMatch* out, int max_out)

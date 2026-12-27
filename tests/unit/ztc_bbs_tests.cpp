@@ -5044,6 +5044,36 @@ TEST(bbs_match_limits, "ZTC-BBS-090", "A challenge counts for the challenged pla
 					     &Store::saveCheckersMatch, bbs::MAX_CHECKERS_MATCHES);
 }
 
+TEST(bbs_users_keep, "ZTC-BBS-100", "A vote, a match started or a move in one is something of the user's own; a challenge left unanswered is not")
+{
+	MemBackend backend;
+	bbs::BbsStore store;
+	CHECK(store.begin(&backend, bbs::LANG_EN));
+	const uint32_t t0 = 1700000000u;
+	uint8_t key[4][32]; /* voter, challenger, one who answers, one who does not */
+	int idx[4];
+	for (int i = 0; i < 4; i++) {
+		makePub((uint8_t)(0x90 + i), key[i]);
+		idx[i] = store.upsertUser(key[i], nullptr, bbs::LANG_EN, t0);
+		CHECK(idx[i] >= 0 && store.getUser(idx[i])->isAuto());
+	}
+
+	const char* options[] = {"a", "b"};
+	const uint32_t poll = store.createPoll("q", options, 2, t0);
+	CHECK(poll != 0 && store.votePoll(poll, 1, key[0]) == 0);
+	CHECK(!store.getUser(idx[0])->isAuto());
+
+	const uint32_t mid = store.createChessMatch(key[1], "s", key[2], "c", false, false, t0);
+	CHECK(mid != 0 && store.createCheckersMatch(key[1], "s", key[3], "d", false, false, t0) != 0);
+	CHECK(!store.getUser(idx[1])->isAuto() && store.getUser(idx[2])->isAuto());
+
+	bbs::ChessMatch m;
+	CHECK(store.getChessMatch(mid, m));
+	m.fullmove = 2;
+	CHECK(store.saveChessMatch(m));
+	CHECK(!store.getUser(idx[2])->isAuto() && store.getUser(idx[3])->isAuto());
+}
+
 TEST(bbs_match_list_newest, "ZTC-BBS-099", "The match list gives the best ones of all the slots, not the first that fit: the player's turn first, then active, then newest")
 {
 	MemBackend backend;

@@ -380,6 +380,8 @@ private:
 
 	/* The user did something of its own: it is no longer among the first to evict. */
 	void keepUser(int idx);
+	/* The same for whoever a match counts for (matchCountsFor). */
+	template <typename MatchT> void keepPlayers(const MatchT& m);
 
 	UserRecord _users[MAX_USERS];
 	BoardMeta _boards[MAX_BOARDS];

@@ -110,7 +110,7 @@ record, widened with zeroed new fields and saved at once as version 3.
 - `/bbs/users.dat` — `CONFIG_ZEPHCORE_BBS_MAX_USERS` fixed `UserRecord`s: pubkey, handle, bio, SysOp/ban flags,
   `lang`, `notify`, `last_seen`, ELO, door score and the day's door points. Banned users and SysOps are never
   evicted. With the table full a new key takes the place of the least recently seen user that has done nothing of its
-  own (`USER_FLAG_AUTO`: automatic handle, no bio, settings, posts, mail sent, wall entries or scores), or else of the
+  own (`USER_FLAG_AUTO`: automatic handle, no bio, settings, posts, mail sent, wall entries, poll votes, matches started or moved in, or scores), or else of the
   least recently seen one after 30 days (`USER_IDLE_SECS`). With neither it is told the BBS is full (`USERS_FULL` in
   `@B1`). On a private BBS a key takes a place only once it has sent the password.
 - `/bbs/boards.dat` — up to `CONFIG_ZEPHCORE_BBS_MAX_BOARDS` `BoardMeta` (id 1-255, name, post count, next seq).
