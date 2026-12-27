@@ -1,4 +1,5 @@
 """Opt-in: official Meshtastic RAK4631 firmware exchanging text under MeshBench 0.5.0."""
+import base64
 from dataclasses import asdict
 from datetime import timedelta
 import hashlib
@@ -21,6 +22,8 @@ UF2_SHA256 = "34fb3710683494aec9cf7b999a324ac9247beb649549fb7ac19cba9ddb3e8e1b"
 NO_SOFTDEVICE = "0x4e960,0x2000687D"
 # A 32-byte key keeps channel crypto in software (tiny-aes); the emulated CC310 does not decrypt it.
 PSK = bytes(range(1, 33))
+# The primary channel of the official nodes and of the repeater in the bbs case.
+BBS_CHANNEL = "ZtcBbs"
 # The radio most users and a ZephtaCore repeater out of the box use: 869.618 MHz, BW 62.5 kHz, SF7,
 # CR 4/6. The engine times every frame by its preset, not by the chip's settings, so the preset matches.
 PRESET = "Portugal 868"
@@ -229,6 +232,9 @@ def test_meshtastic_official(case, monkeypatch, tmp_path):
 
 							wait("BBS reset", reset_done, 120)
 							console_command(peer, console, "Relay", "mc.bbs.enable on", b"OK - bbs ON")
+						# A direct message needs the NodeInfo of each side, which goes out on the primary channel.
+						console_command(peer, console, "Relay",
+							f"mt.channel {BBS_CHANNEL} {base64.b64encode(PSK).decode()}", b"OK")
 					# The region is UNSET on a fresh node: set it, with a fixed key so no key is generated.
 					marks = {}
 					for index, name in enumerate(ports):
@@ -237,6 +243,8 @@ def test_meshtastic_official(case, monkeypatch, tmp_path):
 						node.localConfig.security.private_key = bytes([index + 1]) * 32
 						node.writeConfig("security")
 						node.channels[0].settings.psk = PSK
+						if case == "bbs":
+							node.channels[0].settings.name = BBS_CHANNEL
 						node.writeChannel(0)
 						marks[name] = len(console(name))
 						lora = node.localConfig.lora
