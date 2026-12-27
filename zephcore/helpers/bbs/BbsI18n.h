@@ -57,6 +57,9 @@ enum StrId : uint8_t {
 	STR_ROOM_POST_OK,
 	STR_ROOM_EMPTY,
 	STR_ROOMS_EMPTY,
+	STR_NOT_FOUND,
+	STR_DEL_ERR,
+	STR_CUT,
 	STR_COUNT
 };
 
@@ -67,7 +70,7 @@ inline const char* tr(uint8_t lang, StrId id)
 		"1.Tablones 2.Mail 3.Nodo",
 		"4.Muro/Enc 5.Juegos 6.Info",
 		"7.Feeds 0.Who/Lang (?=ayuda)",
-		"Atajos: /boards /read B /post B T /mail /send @u T /room /say",
+		"Atajos: /boards /read B /r B # /post B T /mail /send @u T /room /say",
 		"/rooms /node /wall /polls /info /who /wordle /hangman /bj /trivia /hof /lang",
 		"Acceso denegado: usuario baneado.",
 		"Espera un poco (limite de envio).",
@@ -108,6 +111,9 @@ inline const char* tr(uint8_t lang, StrId id)
 		"Publicado en la sala.",
 		"Sala vacia.",
 		"Sin salas conocidas aun.",
+		"No encontrado.",
+		"No se pudo borrar.",
+		" Recortado a %u bytes.",
 	};
 
 	static constexpr const char* const kEn[STR_COUNT] = {
@@ -115,7 +121,7 @@ inline const char* tr(uint8_t lang, StrId id)
 		"1.Boards 2.Mail 3.Node",
 		"4.Wall/Polls 5.Games 6.Info",
 		"7.Feeds 0.Who/Lang (?=help)",
-		"Cmds: /boards /read B /post B T /mail /send @u T /room /say",
+		"Cmds: /boards /read B /r B # /post B T /mail /send @u T /room /say",
 		"/rooms /node /wall /polls /info /who /wordle /hangman /bj /trivia /hof /lang",
 		"Access denied: banned user.",
 		"Slow down (rate limit).",
@@ -156,6 +162,9 @@ inline const char* tr(uint8_t lang, StrId id)
 		"Posted to room.",
 		"Room is empty.",
 		"No known rooms yet.",
+		"Not found.",
+		"Could not delete.",
+		" Cut to %u bytes.",
 	};
 
 	const size_t idx = (size_t)id;
