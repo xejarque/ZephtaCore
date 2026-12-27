@@ -5044,7 +5044,7 @@ TEST(bbs_match_limits, "ZTC-BBS-090", "A challenge counts for the challenged pla
 					     &Store::saveCheckersMatch, bbs::MAX_CHECKERS_MATCHES);
 }
 
-TEST(bbs_match_list_newest, "ZTC-BBS-099", "The match list gives the best ones of all the slots, active first and newest first, not the first that fit")
+TEST(bbs_match_list_newest, "ZTC-BBS-099", "The match list gives the best ones of all the slots, not the first that fit: the player's turn first, then active, then newest")
 {
 	MemBackend backend;
 	bbs::BbsStore store;
@@ -5062,6 +5062,16 @@ TEST(bbs_match_list_newest, "ZTC-BBS-099", "The match list gives the best ones o
 	bbs::ChessMatch got[4];
 	CHECK(store.listChessMatches(player, got, 4) == 4);
 	for (int i = 0; i < 4; i++) CHECK(got[i].id == ids[5 - i]);
+
+	// The oldest comes first once it waits on the player's move.
+	bbs::ChessMatch mine;
+	CHECK(store.getChessMatch(ids[0], mine));
+	mine.turn = 1;
+	CHECK(store.saveChessMatch(mine));
+	CHECK(store.listChessMatches(player, got, 4) == 4);
+	CHECK(got[0].id == ids[0] && got[1].id == ids[5] && got[3].id == ids[3]);
+	mine.turn = 0;
+	CHECK(store.saveChessMatch(mine));
 
 	// A finished one gives way to every active one, newer or not.
 	bbs::ChessMatch over;
