@@ -24,6 +24,7 @@
 #include <zephyr/kernel.h>
 #if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)  /* ZTC */
 #include <helpers/bbs/BbsModemFraming.h>
+#include <helpers/bbs/BbsModemResend.h>
 #endif
 
 #if IS_ENABLED(CONFIG_ZEPHTACORE_MESHTASTIC)
@@ -522,6 +523,10 @@ private:
 		char client_seq[12];
 	};
 	BbsRequest _bbs_requests[16]{};
+	bbs::ModemResend _bbs_resend{};
+	int bbsModemTransmit(ContactInfo &contact, uint32_t timestamp, uint8_t attempt,
+			     const char *text, uint32_t &ack, uint32_t &timeout);
+	void bbsModemResendStep();
 	uint32_t _bbs_wire_seq = 0;
 	unsigned _bbs_request_next = 0;
 	int _bbs_contacts_next = 0;

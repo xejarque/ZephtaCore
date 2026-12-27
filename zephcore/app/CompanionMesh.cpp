@@ -270,6 +270,9 @@ void CompanionMesh::loop()
 	mtNodeInfoTick();  /* ZTC */
 #endif
 	countMissedAcks();
+#if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)  /* ZTC */
+	bbsModemResendStep();
+#endif
 
 	/* Check for pending lazy contact/channel writes */
 	int64_t now = _ms->getMillis();
@@ -888,6 +891,9 @@ ContactInfo *CompanionMesh::processAck(const uint8_t *data)
 	AckEntry e = {};
 	const bool pending = findAndRemoveAck(ack_crc, e);  /* ZTC */
 	_bbs_direct.confirmed(ack_crc);  /* ZTC */
+#if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)  /* ZTC */
+	_bbs_resend.delivered(ack_crc);
+#endif
 	if (pending) {
 		ContactInfo *ci = lookupContactByPubKey(e.peer_key, sizeof(e.peer_key));  /* ZTC */
 		if (ci != nullptr) {
