@@ -28,6 +28,8 @@ public:
 		uint8_t tries;       /* sent so far; 0 is a free slot */
 		uint8_t hop;         /* Meshtastic hop limit, or MeshCore path hash size */
 		bool notice;         /* not the answer to the user's last message */
+		bool flooded;        /* MeshCore: the first try flooded */
+		uint8_t scope[16];   /* MeshCore: the region key a flood goes out in */
 		uint8_t key[PUBKEY_LEN];
 		char text[MAX_REPLY_BYTES + 1];
 	};

@@ -26,4 +26,4 @@ ACK, since the BBS does not run a repeated timestamp twice.
 - When only the ACK is lost, a MeshCore app may show a text twice.
 - A node that never acknowledges costs three frames for each text.
 - A text given up after three tries is not mentioned anywhere: the user asks again.
-- About 1.7 KB of RAM with the BBS built in.
+- About 1.9 KB of RAM with the BBS built in.

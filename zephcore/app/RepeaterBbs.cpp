@@ -1170,7 +1170,7 @@ void RepeaterMesh::bbsRetryStep()
 	if (e == nullptr) {
 		return;
 	}
-	LOG_INF("BBS: no ACK, sent again (%u of %u)", e->tries + 1, bbs::ReplyRetry::TRIES);
+	const unsigned next_try = e->tries + 1;
 #if IS_ENABLED(CONFIG_ZEPHTACORE_MESHTASTIC)
 	if (e->node != 0) {
 		/* With the packet id of the first try: a node that has it drops this one. */
@@ -1181,8 +1181,8 @@ void RepeaterMesh::bbsRetryStep()
 									e->id, e->hop)
 						  : 0;
 
-		if (n != 0) {
-			_mtport.send(frame, n);
+		if (n != 0 && _mtport.send(frame, n)) {
+			LOG_INF("BBS: no ACK, sent again (%u of %u)", next_try, bbs::ReplyRetry::TRIES);
 		}
 		_bbs_retry.resent(*e, bbsFutureMillis(BBS_MT_ACK_WAIT_MS +
 						      4 * _radio->getEstForeignAirtimeFor(n)));
@@ -1191,8 +1191,9 @@ void RepeaterMesh::bbsRetryStep()
 #endif
 	const int pidx = bbsFindPeer(e->key);
 	const bool routed = pidx >= 0 && _bbs_peers[pidx].out_path_len != OUT_PATH_UNKNOWN;
-	/* The last try floods, in case the route kept is dead. A notification never does. */
-	const bool flood = !e->notice && (!routed || e->tries == bbs::ReplyRetry::TRIES - 1);
+	/* The last try floods, in case the route kept is dead. What never flooded stays so. */
+	const bool flood = (!e->notice || e->flooded) &&
+			   (!routed || e->tries == bbs::ReplyRetry::TRIES - 1);
 
 	if (pidx < 0 || (!routed && !flood)) {
 		_bbs_retry.drop(*e);
@@ -1202,10 +1203,16 @@ void RepeaterMesh::bbsRetryStep()
 	uint32_t ack;
 	mesh::Packet *pkt = bbsTextPacket(peer, e->id, e->tries, e->text, ack);
 
-	if (pkt && flood) {
-		sendFloodScoped(default_scope, pkt, 0, e->hop);
-	} else if (pkt) {
-		sendDirect(pkt, peer.out_path, peer.out_path_len);
+	if (pkt) {
+		if (flood) {
+			TransportKey scope;
+
+			memcpy(scope.key, e->scope, sizeof(scope.key));
+			sendFloodScoped(scope, pkt, 0, e->hop);
+		} else {
+			sendDirect(pkt, peer.out_path, peer.out_path_len);
+		}
+		LOG_INF("BBS: no ACK, sent again (%u of %u)", next_try, bbs::ReplyRetry::TRIES);
 	}
 	e->ack[e->tries] = ack;
 	_bbs_retry.resent(*e, bbsFutureMillis(bbsAckWait(flood ? OUT_PATH_UNKNOWN : peer.out_path_len)));
@@ -1425,6 +1432,7 @@ void RepeaterMesh::bbsOnPeerDataRecv(mesh::Packet *packet, uint8_t type, int sen
 
 	/* A long answer comes as several messages, each one given time to be sent and
 	 * acknowledged before the next. */
+	const TransportKey scope = replyScope();
 	for (uint32_t delay = reply_delay; reply_text[0] != '\0';) {
 		uint32_t ts = getRTCClock()->getCurrentTimeUnique();
 		if (ts == sender_timestamp) ts++;
@@ -1439,8 +1447,12 @@ void RepeaterMesh::bbsOnPeerDataRecv(mesh::Packet *packet, uint8_t type, int sen
 		} else {
 			sendDirect(reply, peer.out_path, peer.out_path_len, delay);
 		}
-		_bbs_retry.add(peer.id.pub_key, 0, ts, packet->getPathHashSize(), false, reply_text,
-			       bbsFutureMillis(delay + bbsAckWait(peer.out_path_len))).ack[0] = ack;
+		bbs::ReplyRetry::Entry &kept =
+			_bbs_retry.add(peer.id.pub_key, 0, ts, packet->getPathHashSize(), false,
+				       reply_text,
+				       bbsFutureMillis(delay + bbsAckWait(peer.out_path_len)));
+		kept.ack[0] = ack;
+		memcpy(kept.scope, scope.key, sizeof(kept.scope));
 		delay += 2 * airtime + BBS_RESPONSE_DELAY_MS;
 		if (!_bbs_engine.nextPart(reply_text, bbs::MAX_REPLY_BYTES + 1)) {
 			break;
@@ -1569,12 +1581,16 @@ void RepeaterMesh::bbsLoop()
 					uint32_t ack;
 					mesh::Packet *pkt = bbsTextPacket(peer, ts, 0, reply_text, ack);
 					if (pkt) {
-						_bbs_retry.add(peer.id.pub_key, 0, ts,
-							       s_bot_job.reply_path_hash_size, true,
-							       reply_text,
-							       bbsFutureMillis(BBS_RESPONSE_DELAY_MS + 300 +
-									       bbsAckWait(peer.out_path_len)))
-							.ack[0] = ack;
+						bbs::ReplyRetry::Entry &kept = _bbs_retry.add(
+							peer.id.pub_key, 0, ts, s_bot_job.reply_path_hash_size,
+							true, reply_text,
+							bbsFutureMillis(BBS_RESPONSE_DELAY_MS + 300 +
+									bbsAckWait(peer.out_path_len)));
+						const TransportKey scope = replyScope();
+
+						kept.ack[0] = ack;
+						kept.flooded = peer.out_path_len == OUT_PATH_UNKNOWN;
+						memcpy(kept.scope, scope.key, sizeof(kept.scope));
 						if (peer.out_path_len != OUT_PATH_UNKNOWN) {
 							sendDirect(pkt, peer.out_path, peer.out_path_len,
 								   BBS_RESPONSE_DELAY_MS + 300);

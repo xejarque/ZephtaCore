@@ -583,24 +583,27 @@ bool RepeaterMesh::isLooped(const mesh::Packet* packet, const uint8_t max_counte
 
 // ZEPHCORE: ours. An explicit unscoped-flood flag instead of isWildcard() (UPSTREAM_TRACKER fad11c90).
 void RepeaterMesh::sendFloodReply(mesh::Packet* packet, unsigned long delay_millis, uint8_t path_hash_size) {
+  sendFloodScoped(replyScope(), packet, delay_millis, path_hash_size);
+}
+
+// ZTC: the scope of a flooded answer to the packet being handled; a null key is un-scoped.
+TransportKey RepeaterMesh::replyScope() {
   TransportKey req_scope;
   bool req_scope_known = recv_pkt_region != nullptr && !recv_pkt_region->isWildcard()
             && region_map.getTransportKeysFor(*recv_pkt_region, &req_scope, 1) > 0;
 
   switch (mesh::chooseReplyScope(req_scope_known, recv_pkt_unscoped_flood, !default_scope.isNull())) {
   case mesh::REPLY_SCOPE_REQUEST:
-    sendFloodScoped(req_scope, packet, delay_millis, path_hash_size);  // same scope as the request
-    break;
+    return req_scope;  // same scope as the request
   case mesh::REPLY_SCOPE_DEFAULT:
     // requester's scope is unknown: a DIRECT request (no transport codes), or a
     // code that matched no Region. Un-scoped would be dropped at hop 0 by every
     // repeater running flood.max.unscoped=0.
-    sendFloodScoped(default_scope, packet, delay_millis, path_hash_size);
-    break;
+    return default_scope;
   case mesh::REPLY_SCOPE_NONE:
-    sendFlood(packet, delay_millis, path_hash_size);  // send un-scoped
     break;
   }
+  return TransportKey{};  // send un-scoped
 }
 
 // ZTC: Ping bot channel lookup and handler
