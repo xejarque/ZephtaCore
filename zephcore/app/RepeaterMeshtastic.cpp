@@ -61,6 +61,33 @@ bool RepeaterMesh::MtSource::metrics(mt::DeviceMetrics &d)
 	return true;
 }
 
+/* A companion adds " (MT)" to a contact name and cuts it at 31 bytes: the BBS suffix stays. */
+static constexpr size_t kMtBbsNameCap = 27;
+
+const char *RepeaterMesh::mtNodeName(char *buf, size_t cap) const
+{
+#if IS_ENABLED(CONFIG_ZEPHCORE_REPEATER_BBS)
+	if (_bbs_running) {
+		bbs::formatBbsName(_prefs.node_name, _prefs.bbs.access, buf, cap);
+		return buf;
+	}
+#endif
+	(void)buf; (void)cap;
+	return _prefs.node_name;
+}
+
+/* The name changed: our NodeInfo says so as soon as its gate lets it. */
+void RepeaterMesh::mtRefreshName()
+{
+	char name[kMtBbsNameCap];
+
+	if (!_mt_ready) {
+		return;
+	}
+	MtRelayPort::renameSelf(_mt, mtNodeName(name, sizeof(name)));
+	_mtport.arm((uint32_t)_ms->getMillis(), _prefs.mt);
+}
+
 /* Pushes our settings into the bridge; also the first start. */
 void RepeaterMesh::mtApplyPrefs()
 {
@@ -68,12 +95,14 @@ void RepeaterMesh::mtApplyPrefs()
 
 	_radio->setMtListen(p.enable != 0);
 	_mt.setScreen(&_mt_screen);
+	char name[kMtBbsNameCap];
+
 	if (!_mt_ready) {
-		MtRelayPort::initSelf(_mt, self_id, _prefs.node_name, *getRNG());
+		MtRelayPort::initSelf(_mt, self_id, mtNodeName(name, sizeof(name)), *getRNG());
 		MtRelayPort::initPki(_mt, self_id);
 		_mt_ready = true;
 	} else {
-		MtRelayPort::renameSelf(_mt, _prefs.node_name);
+		MtRelayPort::renameSelf(_mt, mtNodeName(name, sizeof(name)));
 	}
 	_mtport.apply(p);
 	mtSetChannels();
