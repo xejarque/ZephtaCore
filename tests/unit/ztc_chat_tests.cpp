@@ -7,6 +7,7 @@
 #include <vector>
 #include <AdvertDataHelpers.h>
 #include <helpers/ListCursor.h>
+#include <helpers/meshtastic/MtContactRekey.h>
 
 extern int (*test_mac_then_decrypt)(const uint8_t*, uint8_t*, const uint8_t*, int);
 
@@ -256,3 +257,39 @@ TEST(dump_survives_removal, "ZTC-CHAT-010", "Removing a contact while the table 
     CHECK(next == 3 && end == 2);
 }
 }  // namespace
+
+TEST(mt_rekey, "ZTC-CHAT-011", "After a new identity a Meshtastic contact is still one, with its name and node key, and the others are untouched") {
+	ChatFixture f;
+	f.mesh.begin();
+	uint8_t secret = 1;
+	auto keyFor = [&](uint32_t node, uint8_t *key) {
+		memset(key, secret, PUB_KEY_SIZE);
+		memcpy(key, &node, sizeof(node));
+		return true;
+	};
+	auto isNode = [&](const ContactInfo &c) {
+		uint8_t key[PUB_KEY_SIZE];
+		return c.sync_since != 0 && keyFor(c.sync_since, key) && memcmp(key, c.id.pub_key, PUB_KEY_SIZE) == 0;
+	};
+	for (uint32_t i = 0; i < 12; ++i) {
+		ContactInfo c{};
+		c.type = i % 3 == 2 ? ADV_TYPE_ROOM : ADV_TYPE_CHAT;
+		snprintf(c.name, sizeof(c.name), "c%u", (unsigned)i);
+		c.sync_since = 100 + i;                                    // a room keeps its last post there
+		c.out_path[0] = uint8_t(i + 1);
+		c.lastmod = 5;
+		if (i % 3 == 0) keyFor(c.sync_since, c.id.pub_key);
+		else memset(c.id.pub_key, 0x80 + int(i), PUB_KEY_SIZE);
+		CHECK(f.mesh.addContact(c));
+	}
+	int moved = mt::rekeyContacts(f.mesh, 9, isNode, [&]() { secret = 2; }, keyFor);
+	CHECK(moved == 4);
+	for (uint32_t i = 0; i < 12; ++i) {
+		ContactInfo c;
+		CHECK(f.mesh.getContactByIdx(i, c));
+		CHECK(isNode(c) == (i % 3 == 0));
+		CHECK(c.lastmod == (i % 3 == 0 ? 9u : 5u));
+		CHECK(c.out_path[0] == i + 1 && c.sync_since == 100 + i);
+		if (i % 3 != 0) CHECK(c.id.pub_key[31] == 0x80 + i);
+	}
+}

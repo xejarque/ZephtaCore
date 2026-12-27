@@ -40,6 +40,8 @@ static constexpr int MAX_MAIL = 128;
 /* Unread mails one sender may have in the store; read mail is evicted first. */
 static constexpr int MAIL_UNREAD_PER_SENDER =
 	(MAX_MAIL / 8 > 20) ? 20 : (MAX_MAIL / 8 > 0 ? MAX_MAIL / 8 : 1);
+/* One mailbox may hold 1/MAIL_BOX_SHARE of the store in unread mail newer than MAIL_UNREAD_KEEP_SECS. */
+static constexpr int MAIL_BOX_SHARE = 4;
 /* A full mailbox with nothing read gives up unread mail this old: else it stays full for good. */
 static constexpr uint32_t MAIL_UNREAD_KEEP_SECS = 30u * 86400u;
 
@@ -89,8 +91,10 @@ static constexpr uint32_t NOTIFY_COOLDOWN_SECS = 300;
 static constexpr uint16_t DEFAULT_ELO = 1200;
 static constexpr int MAX_CHESS_MATCHES = 16;
 static constexpr int MAX_CHECKERS_MATCHES = 16;
-/* Active matches one key may hold in each game; an active match is never evicted. */
+/* Active matches one key may hold in each game. */
 static constexpr int MAX_ACTIVE_MATCHES_PER_KEY = 4;
+/* A full game file gives up an active match only after this long without a move. */
+static constexpr uint32_t MATCH_IDLE_SECS = 30u * 86400u;
 /* Door points one user can earn per day. */
 static constexpr uint16_t DOORS_DAILY_POINTS_MAX = 100;
 
@@ -116,7 +120,11 @@ enum UserFlags : uint8_t {
 	USER_FLAG_BANNED = 0x01,
 	USER_FLAG_NOTIFY = 0x02,
 	USER_FLAG_SYSOP = 0x04,
+	USER_FLAG_AUTO = 0x08,  // made on first contact and nothing of its own since
 };
+
+/* A full user table gives up a user that is not USER_FLAG_AUTO only after this long unseen. */
+static constexpr uint32_t USER_IDLE_SECS = 30u * 86400u;
 
 struct UserRecord {
 	uint8_t valid;
@@ -144,6 +152,7 @@ struct UserRecord {
 	bool isBanned() const { return (flags & USER_FLAG_BANNED) != 0; }
 	bool notifyEnabled() const { return (flags & USER_FLAG_NOTIFY) != 0; }
 	bool isSysOp() const { return (flags & USER_FLAG_SYSOP) != 0; }
+	bool isAuto() const { return (flags & USER_FLAG_AUTO) != 0; }
 };
 
 struct BoardMeta {

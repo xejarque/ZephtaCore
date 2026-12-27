@@ -13,16 +13,26 @@ is the client. It is in **public beta**. For an overview and a comparison with Z
 | Repeats heard | When a Meshtastic node repeats a text we sent, the app gets the same message as a MeshCore group packet, which it counts as a heard repeat. The packet carries the repeater's `relay_node` byte as a 1-byte path, so each repeater is one heard (up to 8 per text). Incoming texts carry their real hop count (`hop_start - hop_limit`). The last 3 sent texts are kept for this. |
 | Replies | A reply written in the app (`@[name] text`) leaves as a Meshtastic text with `reply_id` set to the newest text by that name, tag dropped. A Meshtastic reply or reaction reaches the app as `@[name] text`, `name` being the author of the answered text. Authors are known for the last 8 texts on `#mt-` channels (ours included); older targets lose the tag on the way in and leave the reply unlinked on the way out. |
 | Direct messages | A message to a Meshtastic contact leaves as a Meshtastic PKI message (X25519 with the node's key, AES-256-CCM, channel 0), as Meshtastic 2.5+ nodes expect. It needs the node's public key, learned from its NodeInfo; without it the app gets an error. A PKI message addressed to us reaches the app as a message of that contact, and is answered with an ACK when it asks for one. A direct message heard again is acknowledged again without being delivered twice, and an ACK that itself asks for confirmation is answered once at zero hops, as a Meshtastic node expects. Our messages ask for an ACK: when the node answers (by PKI or on a shared channel, from that node only), the app gets the confirmation, and times out after 20 s otherwise. |
-| Node keys | A companion keeps the public key of a node in that node's contact, written once per node; keys of nodes that are not contacts yet are held in memory only. A node that later sends another key keeps the first, as Meshtastic does; removing the contact in the app drops its key. Our own key is derived from the node identity and goes out in our NodeInfo. A repeater has a key too, and keeps the keys of up to 120 nodes in `/lfs/repeater/mtkeys`; when full, the 15 learned longest ago of nodes not heard in 2 hours make room; it acknowledges a direct message to it, as an official router does (ztc ADR 0023). |
+| Node keys | A companion keeps the public key of a node in that node's contact, written once per node; keys of nodes that are not contacts yet are held in memory only. A node keeps its first key, as in Meshtastic: a later NodeInfo with another key, or with none, is ignored, name and role included. Removing the contact in the app drops its key, so a node that was reset is learned again. Our own key is derived from the node identity and goes out in our NodeInfo. A repeater has a key too, and keeps the keys of up to 120 nodes in `/lfs/repeater/mtkeys`; when full, the 15 learned longest ago of nodes not heard in 2 hours make room; it acknowledges a direct message to it, as an official router does (ztc ADR 0023). |
 | Exchanging keys | Marking a Meshtastic contact as favourite, when it still has no name or no key, sends it our NodeInfo with `want_response`, once. A NodeInfo that asks for ours, to us or to everyone (an app's "request user info"), is answered as Meshtastic's own firmware answers it (ztc ADR 0022): not when that node had already asked in the last 12 hours, every request restarting the 12 hours, not within 30 minutes of our last NodeInfo, and not with the channel busy 40 % of the last minute. A node that answers `PKI_UNKNOWN_PUBKEY` gets our NodeInfo, at most one a minute for all nodes together. A message for us that asks for an ACK and does not open is answered, once, with a NAK as Meshtastic's firmware answers it (ztc ADR 0023): `PKI_UNKNOWN_PUBKEY` when we do not hold the sender's key, so it sends us its NodeInfo, and `NO_CHANNEL` otherwise. |
 | Nodes in the contact list | A NodeInfo with a name and a public key creates a contact `<long name> (MT)`, and so does a direct text we can open (`!<node number> (MT)`); a Position does not. |
 | Nodes on the map | Position packets set the coordinates of a node that is already a contact. |
 | Our name on Meshtastic | A NodeInfo is broadcast 30 s after boot, then at the `mt.nodeinfo.interval` setting (12 h), on the first Meshtastic channel, unless one of ours went out in the last 30 minutes or the channel is busy (ztc ADR 0022). |
 | Traceroute | A Meshtastic traceroute to the node is answered, and one it repeats carries the node and the SNR it heard it at, as on an official node (ztc ADR 0024). `mt.trace <node>` starts one, by node number, its last 4 hex digits or `@[contact]`; the route comes back to the console and the v-contact chat (ztc ADR 0027). |
-| Our position on Meshtastic | While the app shares the location in adverts, that position goes out after each NodeInfo, and an app's "request position" is answered with it, at most once every 3 minutes; without it the request gets a `NO_RESPONSE` NAK at once, as on an official node (ztc ADR 0025). |
+| Our position on Meshtastic | While the app shares the location in adverts, that position goes out 30 s after boot, then at the `mt.position.interval` setting (24 h, ztc ADR 0052), and an app's "request position" is answered with it, at most once every 3 minutes; without it the request gets a `NO_RESPONSE` NAK at once, as on an official node (ztc ADR 0025). |
+| BBS over Meshtastic | A repeater with its BBS on answers direct messages to it, in the BBS text menus (send `menu`) or `@B1:`. Its Meshtastic name ends in `ZBBS` (ztc ADR 0054). |
 | Repeat Meshtastic floods | `mt.relay off\|essential\|all` (default `off` on the companion): repeats frames with `hop_limit` lowered, with the role's timing; same settings and code as the repeater. `essential` (default on the repeater): text, direct messages, ACKs, NodeInfo, traceroute and position, on every channel including those without a key. `all` adds telemetry and the other ports. |
 
 MeshCore behaves as before. A frame that does not decrypt on one of our Meshtastic channels is handled as MeshCore.
+
+## Bluetooth PIN
+
+To pair a phone with a node that has a screen, read the PIN on its Bluetooth page, which opens by itself when the phone
+asks for it, or under "BLE Code" on a node with a joystick. It changes at every boot; phones already paired are not
+affected. A PIN set in the app is kept and used instead; 0 goes back to a random one.
+
+**A node without a screen pairs with 123456 until you set a PIN in the app. Set one:** anyone nearby can pair with it
+otherwise.
 
 ## Build
 
@@ -145,7 +155,9 @@ last sent.
 
 A Meshtastic node's contact key is the Ed25519 public key of a keypair seeded from
 `SHA256("zt-mtnode" || secret || node)`, where `secret` is `SHA256("zt-mtnode-secret" || our private key)`: no other
-node can derive the private half and sign MeshCore traffic as that contact. The keys change with the node's identity.
+node can derive the private half and sign MeshCore traffic as that contact. The keys change with the node's identity: a
+new private key, from the app or with `set prv.key`, moves the contacts to their new keys, and the app gets them with
+its next contact sync (the old ones may stay in its list until it reads the whole list again).
 The node number is kept in the contact's `sync_since` field, and a contact counts as Meshtastic only if the key
 derived from it matches.
 
@@ -184,7 +196,7 @@ floods on) and sets `relay_node`. A frame first heard while it named another nod
 fallback, and the originator sending a frame again (`hop_start == hop_limit`, nobody ACKed) is repeated again, once per retry.
 A repeat heard from another repeater is not dropped if that repeater named this node.
 
-Our NodeInfo, our position and our device metrics (when enabled) go out on the primary channel only. The position is the MeshCore one (`set lat` / `set lon`), sent after each NodeInfo while `advert.loc` is not `none`. Name, identity, radio parameters and `repeat` stay MeshCore's; `mt.relay` is Meshtastic's own switch, independent of `repeat`.
+Our NodeInfo, our position and our device metrics (when enabled) go out on the primary channel only. The position is the one of the MeshCore adverts (`set lat` / `set lon`, or the live GPS fix with `gps advert share`), sent every `mt.position.interval` while `advert.loc` is not `none`. Name, identity, radio parameters and `repeat` stay MeshCore's; `mt.relay` is Meshtastic's own switch, independent of `repeat`.
 
 Companion and repeater keep one copy of the settings (`mt::RepeaterPrefs`), of the `mt.` commands (`CommonCLI::handleMtCmd`),
 of `prefs.json` `mt{}`, and of the timers and beacons (`MtRelayPort::apply/arm/tick`). The role supplies only what it has:

@@ -55,6 +55,7 @@ LOG_MODULE_REGISTER(zephcore_ui_actions, CONFIG_ZEPHCORE_UI_ACTIONS_LOG_LEVEL);
 #define UI_ACTION_DISPLAY_ROTATE_SAVE BIT(13)
 #define UI_ACTION_INPUT_ROTATE_SAVE BIT(14)
 #define UI_ACTION_BLE_OTA_OPEN      BIT(15)
+#define UI_ACTION_SHOW_BLE_PIN      BIT(16)  /* ZTC */
 
 /* Module-local pointers, set by init */
 static CompanionMesh *s_mesh;
@@ -230,6 +231,12 @@ extern "C" void mesh_ble_ota_open(void)
 	k_event_post(s_mesh_events, s_mesh_event_ui_action);
 }
 
+extern "C" void mesh_show_ble_pin(void)  /* ZTC */
+{
+	atomic_or(&pending_ui_actions, UI_ACTION_SHOW_BLE_PIN);
+	k_event_post(s_mesh_events, s_mesh_event_ui_action);
+}
+
 extern "C" uint32_t mesh_ble_ota_remaining_s(void)
 {
 #if IS_ENABLED(CONFIG_ZEPHCORE_BLE_OTA)
@@ -301,6 +308,10 @@ extern "C" void mesh_handle_ui_actions(void)
 		s_mesh->prefs.ble_disabled = bd ? 1 : 0;
 		LOG_INF("ble_disabled=%d (button)", bd);
 		need_save = true;
+	}
+
+	if (actions & UI_ACTION_SHOW_BLE_PIN) {  /* ZTC */
+		ui_show_ble_pin();
 	}
 
 	if (actions & UI_ACTION_BLE_OTA_OPEN) {

@@ -54,6 +54,7 @@ const REPEATER = {
   "mt.relay.opaque": "> on",
   "mt.hops": "> 7",
   "mt.nodeinfo.interval": "> 3",
+  "mt.position.interval": "> 86400",
   "mt.telemetry": "> 1",
   "mt.channel": "> LongFast (default key)",
   "mt.zerohop": "> auto !a1b2c3d4 !0000beef",

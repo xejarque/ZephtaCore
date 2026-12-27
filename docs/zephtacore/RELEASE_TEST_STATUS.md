@@ -156,3 +156,22 @@ Pre-release desde `master` 3e8a993f, idéntica a `dev` 30e9e158. La validación 
 El fallo de `mt-official relay` fue un choque: `Relay` reenvió el texto a los 53720 ms y el nodo oficial de destino empezó a transmitir a los 53760 ms ([#104](https://github.com/xejarque/ZephtaCore/issues/104)). El primer despliegue de la web falló porque GitHub no encontró el artefacto recién subido; se repitió y fue bien.
 
 Las imágenes publicadas no se han grabado en ninguna placa: se probaron las candidatas indicadas. Pendientes: #97, #140, #141, #142.
+
+## 1.19.1-ztc.3 (publicada el 2026-12-24)
+
+Pre-release desde `master` 9c5211db, idéntica a `dev` bc1a2a64. La validación se hizo sobre e8b91406; después solo cambió el texto de las notas.
+
+| Comprobación | Resultado |
+|---|---|
+| [Compilación de todas las placas](https://github.com/xejarque/ZephtaCore/actions/runs/51550202289) | Bien |
+| [Suite completa](https://github.com/xejarque/ZephtaCore/actions/runs/51550206977) | Verde al segundo intento, solo los grupos fallidos |
+| SenseCAP T1000-E, companion | Grabado sobre ztc.2: conserva identidad, contactos y radio; arranca y oye las dos redes |
+| Heltec V4.3, repetidor con BBS | Grabada sobre ztc.1 con una compilación de 9c5211db: el BBS conserva sus 5 secciones y 14 mensajes |
+| [Publicación](https://github.com/xejarque/ZephtaCore/actions/runs/51577895984) | 150 ficheros; catálogo estable sin cambios |
+
+Fallos del primer intento, sin tocar las pruebas:
+
+- `dual_protocol`: el nodo Meshtastic oficial emulado no llegó a conectar ([#104](https://github.com/xejarque/ZephtaCore/issues/104)).
+- `remote_admin`: la respuesta de estado del repetidor (71000 ms) y un paquete corto de `Alice` (70990 ms) salieron con 10 ms de diferencia; la petición de estado no se reintenta.
+
+Sin probar en placa: el arreglo de Bluetooth sobre un nodo que tuviera el fallo, y los cambios de Meshtastic y BBS. Las imágenes publicadas no se han grabado en ninguna placa.

@@ -18,13 +18,20 @@ copy the tail from the end of the old record, regardless of the new length.
 Retain the atomic file budget of ztc ADR 0037. The size of an incoming post
 determines whether it fits. The maximum-length count is a reference. Lite
 now indexes up to 160 local posts per board and accepts 32 mails globally.
-If replacing one eligible post would still exceed the budget, reject the
-new post without deleting multiple messages. Full boards with pins preserve
-them. Shared replication keeps its independent 32-entry window.
+On a full board one post replaces as many old ones as its size needs:
+deleted records first, then the oldest without a pin, up to four, which is
+what the longest post needs if all of them are the shortest. All leave in the
+same atomic replacement, so a power cut keeps either the old board or the new
+one. It is rejected only when the posts without a pin do not free enough
+space, and then nothing is deleted. The first version replaced a single post,
+so a long one was rejected for as long as the oldest was short. Full boards
+with pins preserve them. Shared replication keeps its independent 32-entry window.
 
 Only one board is scanned at a time. Overlay the 6400-byte shared scratch
 array and local post index in one backend workspace. Invalidate the local
-index before selecting shared entries, including on an unsuccessful scan.
+index before selecting shared entries, including on an unsuccessful scan. The
+list of a mailbox uses the same workspace (2026-12-26): 256 keys are 2 KiB, and
+on the main stack they overflowed it (#177).
 With external BSS, use internal buffers for flash transfers. The full index
 takes 16384 bytes and Lite takes 1280. Each profile pays for the larger of
 its index and the shared scratch array. A shared file with 32 posts, each

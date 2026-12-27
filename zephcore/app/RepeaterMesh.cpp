@@ -583,24 +583,27 @@ bool RepeaterMesh::isLooped(const mesh::Packet* packet, const uint8_t max_counte
 
 // ZEPHCORE: ours. An explicit unscoped-flood flag instead of isWildcard() (UPSTREAM_TRACKER fad11c90).
 void RepeaterMesh::sendFloodReply(mesh::Packet* packet, unsigned long delay_millis, uint8_t path_hash_size) {
+  sendFloodScoped(replyScope(), packet, delay_millis, path_hash_size);
+}
+
+// ZTC: the scope of a flooded answer to the packet being handled; a null key is un-scoped.
+TransportKey RepeaterMesh::replyScope() {
   TransportKey req_scope;
   bool req_scope_known = recv_pkt_region != nullptr && !recv_pkt_region->isWildcard()
             && region_map.getTransportKeysFor(*recv_pkt_region, &req_scope, 1) > 0;
 
   switch (mesh::chooseReplyScope(req_scope_known, recv_pkt_unscoped_flood, !default_scope.isNull())) {
   case mesh::REPLY_SCOPE_REQUEST:
-    sendFloodScoped(req_scope, packet, delay_millis, path_hash_size);  // same scope as the request
-    break;
+    return req_scope;  // same scope as the request
   case mesh::REPLY_SCOPE_DEFAULT:
     // requester's scope is unknown: a DIRECT request (no transport codes), or a
     // code that matched no Region. Un-scoped would be dropped at hop 0 by every
     // repeater running flood.max.unscoped=0.
-    sendFloodScoped(default_scope, packet, delay_millis, path_hash_size);
-    break;
+    return default_scope;
   case mesh::REPLY_SCOPE_NONE:
-    sendFlood(packet, delay_millis, path_hash_size);  // send un-scoped
     break;
   }
+  return TransportKey{};  // send un-scoped
 }
 
 // ZTC: Ping bot channel lookup and handler
@@ -1249,7 +1252,11 @@ void RepeaterMesh::onPeerDataRecv(mesh::Packet *packet, uint8_t type, int sender
       if (is_retry) {
         *reply = 0;
       } else {
+        const mesh::Identity sender = client->id;
         handleCommand(sender_timestamp, command, reply);
+        // ZTC: setperm can remove a client, which shifts the table.
+        client = acl.getClient(sender.pub_key, PUB_KEY_SIZE);
+        if (client == NULL) return;  // it removed itself
       }
       int text_len = strlen(reply);
       if (text_len > 0) {
@@ -1939,11 +1946,22 @@ void RepeaterMesh::handleCommand(uint32_t sender_timestamp, char* command, char*
       int hex_len = strlen(hex);
       if (hex_len > PUB_KEY_SIZE * 2) hex_len = PUB_KEY_SIZE * 2;
       if (mesh::Utils::fromHex(pubkey, hex_len / 2, hex)) {
+        bool room_removed = false;
+#if IS_ENABLED(CONFIG_ZEPHCORE_REPEATER_ROOM)
+        // ZTC: a removed client leaves the virtual room too; a prefix is resolved by this ACL first
+        if ((perms & PERM_ACL_ROLE_MASK) == PERM_ACL_GUEST && hex_len >= 2) {
+          ClientInfo* known = acl.getClient(pubkey, hex_len / 2);
+          room_removed = known ? roomRemoveClient(known->id.pub_key, PUB_KEY_SIZE)
+                               : roomRemoveClient(pubkey, hex_len / 2);
+        }
+#endif
         if (acl.applyPermissions(self_id, pubkey, hex_len / 2, perms)) {
           if (!dirty_contacts_expiry) dirty_contacts_expiry = futureMillis(LAZY_CONTACTS_WRITE_DELAY);
           ClientInfo* c = acl.getClient(pubkey, hex_len / 2);  // ZEPHCORE: a new entry starts at the floor
           if (c && c->last_timestamp < _replay_floor) c->last_timestamp = _replay_floor;
           if (c && c->last_req_timestamp < _replay_floor) c->last_req_timestamp = _replay_floor;
+          strcpy(reply, "OK");
+        } else if (room_removed) {  // ZTC
           strcpy(reply, "OK");
         } else {
           strcpy(reply, "Err - invalid params");

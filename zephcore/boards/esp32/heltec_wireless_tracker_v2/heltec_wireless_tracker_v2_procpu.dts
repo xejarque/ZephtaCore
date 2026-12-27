@@ -165,7 +165,8 @@
 		compatible = "zephyr,mipi-dbi-spi";
 		spi-dev = <&spi3>;
 		dc-gpios = <&gpio1 8 GPIO_ACTIVE_HIGH>;    /* GPIO40 */
-		reset-gpios = <&gpio1 7 GPIO_ACTIVE_LOW>;  /* GPIO39 */
+		/* ZTC: held in light sleep, or the powered panel resets and stays black */
+		reset-gpios = <&gpio1 7 (GPIO_ACTIVE_LOW | ESP32_GPIO_SLEEP_HOLD_EN)>;  /* GPIO39 */
 		write-only;
 		status = "okay";
 		#address-cells = <1>;

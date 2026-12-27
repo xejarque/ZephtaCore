@@ -401,6 +401,25 @@ void CompanionMesh::mtDeriveNodeSecret()
 	mesh::Utils::secureZeroize(prv, sizeof(prv));
 }
 
+/* Our identity changed: the Meshtastic contacts take the keys that go with it. */
+void CompanionMesh::mtRekeyContacts()
+{
+	int moved = mt::rekeyContacts(
+		*this, (uint32_t)getRTCClock()->getCurrentTime(),
+		[this](const ContactInfo &c) {
+			uint32_t node;
+
+			return mtNodeOf(c, node);
+		},
+		[this]() { mtDeriveNodeSecret(); },
+		[this](uint32_t node, uint8_t *key) { return mtKeyFor(node, key); });
+
+	if (moved > 0) {
+		LOG_INF("mt: %d contacts moved to the keys of the new identity", moved);
+		markContactsDirty();
+	}
+}
+
 /* The contact key of a Meshtastic node: the public key of a keypair seeded by mt::contactSeed()
  * with our secret. A real Ed25519 point (strict clients reject anything else) whose private half
  * only this node can derive, and never keeps. Cached: a derivation is a scalar multiplication. */
@@ -635,7 +654,12 @@ int CompanionMesh::mtNameOfRelay(uint8_t relay, char *out, size_t cap)
 void CompanionMesh::MtSink::onNodeInfo(uint32_t from, const mt::User &user)
 {
 	const char *name = user.long_name[0] ? user.long_name : user.short_name;
+	uint8_t known[32];
 
+	if (!mt::nodeInfoTaken(m.mtPeerKey(from, known) ? known : nullptr, user.has_public_key, user.public_key)) {
+		LOG_WRN("mt: NodeInfo of %08x without its known key, dropped", (unsigned)from);
+		return;
+	}
 	m._mtport.neighbours().setName(from, user.short_name);
 	m._mtport.noteRole(from, user.role);
 	m.mtUpsertContact(from, name, mt::createsContact(name[0] != '\0', user.has_public_key), false,
@@ -648,8 +672,17 @@ void CompanionMesh::MtSink::onNodeInfo(uint32_t from, const mt::User &user)
 void CompanionMesh::MtSink::onAck(uint32_t from, uint32_t request_id, uint32_t error_reason)
 {
 	if (error_reason == mt::ROUTING_PKI_UNKNOWN_PUBKEY) {
-		/* The node does not hold our key: send it ours (ReliableRouter::sniffReceived). */
+		/* The node does not hold our key: send it ours (ReliableRouter::sniffReceived). It
+		 * never showed the text, so an ACK of that id delivers nothing. */
 		const int ch = m.mtFirstChannel();
+
+		m._mt_direct.unopened(from, request_id);
+#if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)
+		m._bbs_resend.unopened(request_id);
+#endif
+		if (AckEntry *e = m.mtPendingAck(from, request_id)) {
+			e->active = false;
+		}
 
 		if (ch >= 0) {
 			m._mtport.sendNodeInfoSoon(from, (uint8_t)ch, (uint32_t)m._ms->getMillis(), m.prefs.mt);
@@ -662,17 +695,24 @@ void CompanionMesh::MtSink::onAck(uint32_t from, uint32_t request_id, uint32_t e
 		return;
 	}
 	/* An ACK counts only from the node the message went to. */
-	for (const auto &e : m._ack_table) {
-		uint32_t node;
-		const ContactInfo *ci = e.active && e.expected_ack == request_id
-					    ? m.lookupContactByPubKey(e.peer_key, sizeof(e.peer_key))
+	if (m.mtPendingAck(from, request_id)) {
+		m.processAck((const uint8_t *)&request_id);
+	}
+}
+
+CompanionMesh::AckEntry *CompanionMesh::mtPendingAck(uint32_t node, uint32_t id)
+{
+	for (auto &e : _ack_table) {
+		uint32_t to;
+		const ContactInfo *ci = e.active && e.expected_ack == id
+					    ? lookupContactByPubKey(e.peer_key, sizeof(e.peer_key))
 					    : nullptr;
 
-		if (ci != nullptr && m.mtNodeOf(*ci, node) && node == from) {
-			m.processAck((const uint8_t *)&request_id);
-			return;
+		if (ci != nullptr && mtNodeOf(*ci, to) && to == node) {
+			return &e;
 		}
 	}
+	return nullptr;
 }
 
 void CompanionMesh::MtSink::onAckForAck(uint32_t from, uint32_t request_id)
@@ -727,7 +767,8 @@ void CompanionMesh::MtSink::onTraceAnswer(const mt::TraceAnswer &answer)
 
 bool CompanionMesh::MtSource::position(mt::Position &pos)
 {
-	return MtRelayPort::advertPosition(m.prefs, m.getRTCClock()->getCurrentTime(), pos);
+	/* The companion's adverts carry prefs, where main() puts each fix. */
+	return MtRelayPort::advertPosition(m.prefs, m.prefs.node_lat, m.prefs.node_lon, m.getRTCClock()->getCurrentTime(), pos);
 }
 
 bool CompanionMesh::MtSink::peerKey(uint32_t node, uint8_t key[32])
@@ -959,7 +1000,7 @@ bool CompanionMesh::mtSendDirectText(const ContactInfo &contact, uint32_t timest
 	uint8_t frame[mt::kMaxTxFrame];
 	/* A retry of a text we sent before goes out with the id of its first try: a node drops a
 	 * frame it already has by (from, id) and would otherwise deliver it twice. */
-	const uint32_t retry_id = attempt > 0 ? mtDirectId(node, timestamp) : 0;
+	const uint32_t retry_id = attempt > 0 ? _mt_direct.find(node, timestamp) : 0;
 	size_t n = _mt.buildDirectText(node, key, text, len, frame, sizeof(frame), 0, true, retry_id);
 	mt::Header h;
 
@@ -973,30 +1014,12 @@ bool CompanionMesh::mtSendDirectText(const ContactInfo &contact, uint32_t timest
 					markContactsDirty(false);
 				}
 				addPendingAck(h.id, contact);
-				mtNoteDirect(node, timestamp, h.id);
+				_mt_direct.note(node, timestamp, h.id);
 			}
 			ack = h.id;
 		}
 	}
 	return true;
-}
-
-uint32_t CompanionMesh::mtDirectId(uint32_t node, uint32_t timestamp) const
-{
-	for (uint8_t i = 0; i < MT_DIRECT_KEEP; i++) {
-		const MtDirect &d = _mt_direct[(_mt_direct_next + MT_DIRECT_KEEP - 1 - i) % MT_DIRECT_KEEP];
-
-		if (d.id != 0 && d.node == node && d.timestamp == timestamp) {
-			return d.id;
-		}
-	}
-	return 0;
-}
-
-void CompanionMesh::mtNoteDirect(uint32_t node, uint32_t timestamp, uint32_t id)
-{
-	_mt_direct[_mt_direct_next] = {node, timestamp, id};
-	_mt_direct_next = (uint8_t)((_mt_direct_next + 1) % MT_DIRECT_KEEP);
 }
 
 ContactInfo *CompanionMesh::mtContactOf(uint32_t node)
@@ -1020,24 +1043,18 @@ void CompanionMesh::mtStoreKey(uint32_t node, const uint8_t key[32])
 {
 	ContactInfo *c = mtContactOf(node);
 	uint8_t have[32];
-	mt::ContactKey result = mt::ContactKey::Same;
 
 	if (c && c->sync_since == node) {
-		result = mt::contactKeyPut(c->out_path, key);
-		if (result == mt::ContactKey::Stored) {
-			markContactsDirty();
+		if (mt::contactKeyPut(c->out_path, key) != mt::ContactKey::Stored) {
+			return;
 		}
+		markContactsDirty();
 	} else if (!_mt_loose_keys.get(node, have)) {
 		_mt_loose_keys.put(node, key);
-		result = mt::ContactKey::Stored;
-	} else if (memcmp(have, key, sizeof(have)) != 0) {
-		result = mt::ContactKey::Conflict;
+	} else {
+		return;
 	}
-	if (result == mt::ContactKey::Stored) {
-		LOG_INF("mt: key of %08x stored", (unsigned)node);
-	} else if (result == mt::ContactKey::Conflict) {
-		LOG_WRN("mt: node %08x sent another key, keeping the first", (unsigned)node);
-	}
+	LOG_INF("mt: key of %08x stored", (unsigned)node);
 }
 
 /* The app does not carry the node number: a contact it restored has none, and its path bytes are

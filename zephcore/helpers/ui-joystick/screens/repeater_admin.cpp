@@ -13,6 +13,7 @@
 #include <mesh/Utils.h>
 #include <helpers/ContactInfo.h>
 #include <helpers/ui/telemetry_text.h>
+#include <helpers/ui/text_line.h>  /* ZTC */
 #include <helpers/ui/ui_task.h>
 #include <zephyr/kernel.h>
 #include <string.h>
@@ -220,11 +221,8 @@ void RepeaterAdminScreen::onReqResponse(const uint8_t *pub_key_prefix,
 		if (returned == 0) {
 			snprintf(text, sizeof(text), "-none-");
 		} else {
-			char *dp = text;
-			char *end = text + sizeof(text) - 1;
 			int offset = 4;
-			for (int i = 0; i < returned && offset + 9 <= data_len && dp < end - 20; i++) {
-				if (i > 0) *dp++ = '\n';
+			for (int i = 0; i < returned && offset + 9 <= data_len; i++) {
 				char hex[12];
 				snprintf(hex, sizeof(hex), "!%02X%02X%02X%02X",
 						 data[offset], data[offset+1], data[offset+2], data[offset+3]);
@@ -243,10 +241,14 @@ void RepeaterAdminScreen::onReqResponse(const uint8_t *pub_key_prefix,
 				}
 				char age_buf[8];
 				formatAge(secs_ago, age_buf, sizeof(age_buf));
-				dp += snprintf(dp, end - dp, "%s %s %+ddB", label, age_buf, (int)(snr / 4));
+				/* ZTC: a full screen text ends the list */
+				char line[sizeof(name_buf) + sizeof(age_buf) + 8];
+				snprintf(line, sizeof(line), "%s %s %+ddB", label, age_buf, (int)(snr / 4));
+				if (!text_add_line(text, sizeof(text), line)) {
+					break;
+				}
 				offset += 9;
 			}
-			*dp = '\0';
 		}
 	} else if (_pending == PENDING_BINARY_TELEMETRY && data_len >= 3) {
 		telemetry_text(data, data_len, text, sizeof(text));

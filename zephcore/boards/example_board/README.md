@@ -211,7 +211,7 @@ Only `lora0` is required. Everything else enables its feature by being present.
   build light sleep (off until the user sends `powersaving on`); it needs the same pin holds and wake pins and
   about 4 KB of free DRAM, which a WiFi + BLE companion without PSRAM pays for in contacts. Being opt-in, it may
   be declared before `light_sleep`. Either way, give NSS, RESET and every MCU-driven
-  RF switch or FEM line `ESP32_GPIO_SLEEP_HOLD_EN` from the start.
+  RF switch or FEM line `ESP32_GPIO_SLEEP_HOLD_EN` from the start, and the reset of a display that keeps its supply.
 - **RAM, not flash, limits the companion.** Boards without PSRAM lower `MAX_CONTACTS`; the classic ESP32 also
   trims channels and the offline queue.
 - **Classic ESP32 PICO-D4** bootloops in QIO flash mode: `CONFIG_SOC_FAMILY_ESPRESSIF_FLASH_MODE_DIO=y`. Console and CLI

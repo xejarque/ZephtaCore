@@ -12,10 +12,13 @@
 #include "bbs/BbsFeeds.h"
 #include "bbs/BbsMedia.h"
 #include "bbs/BbsModemFraming.h"
+#include "bbs/BbsModemResend.h"
 #include "bbs/BbsPeers.h"
 #include "bbs/BbsLocation.h"
 #include "bbs/BbsText.h"
 #include "bbs/BbsSync.h"
+#include "bbs/BbsMtOutbox.h"
+#include "bbs/BbsReplyRetry.h"
 #include "meshtastic/MtNodeInfo.h"
 #include "PrefsJson.h"
 #include "ZCommand.h"
@@ -111,10 +114,14 @@ public:
 	}
 
 	bool replaceRecord(const char *path, const void *head, size_t head_len,
-			   uint32_t offset, const void *record, size_t record_len, uint32_t end, size_t removed) override
+			   uint32_t offset, const void *record, size_t record_len, uint32_t end, size_t removed,
+			   const bbs::RecordCut *cuts, unsigned cut_count) override
 	{
 		if (fail_path == path || unwritable == path) return false;
 		auto updated = files.at(path);
+		for (unsigned i = cut_count; i-- > 0;) {
+			updated.erase(updated.begin() + cuts[i].offset, updated.begin() + cuts[i].offset + cuts[i].len);
+		}
 		if (removed) {
 			updated.erase(updated.begin() + offset, updated.begin() + offset + removed);
 			updated.insert(updated.begin() + offset, record_len, 0);
@@ -314,16 +321,20 @@ TEST(bbs_config_and_names, "ZTC-BBS-001", "BbsConfig defaults, sanitization, 31-
 
 	char out[32];
 	bbs::formatBbsName("Hilltop", bbs::ACCESS_OPEN, out, sizeof(out));
-	CHECK(std::string(out) == "Hilltop BBS");
+	CHECK(std::string(out) == "Hilltop ZBBS");
 	bbs::formatBbsName("Hilltop", bbs::ACCESS_READ_ONLY, out, sizeof(out));
-	CHECK(std::string(out) == "Hilltop BBS [RO]");
+	CHECK(std::string(out) == "Hilltop ZBBS [RO]");
 	bbs::formatBbsName("Hilltop", bbs::ACCESS_PRIVATE, out, sizeof(out));
-	CHECK(std::string(out) == "Hilltop BBS [Priv]");
+	CHECK(std::string(out) == "Hilltop ZBBS [Priv]");
 
-	// 31-byte cap: " BBS [Priv]" is 11 bytes -> 20 bytes budget for node name.
+	// 31-byte cap: " ZBBS [Priv]" is 12 bytes -> 19 bytes budget for node name.
 	bbs::formatBbsName("1234567890123456789\xC3\xA9", bbs::ACCESS_PRIVATE, out, sizeof(out));
 	CHECK(strlen(out) <= 31);
-	CHECK(std::string(out) == "1234567890123456789 BBS [Priv]");
+	CHECK(std::string(out) == "1234567890123456789 ZBBS [Priv]");
+
+	// The Meshtastic name is 26 bytes, so a companion's " (MT)" fits in its 31 and the suffix stays.
+	bbs::formatBbsName("A very long repeater name", bbs::ACCESS_PRIVATE, out, 27);
+	CHECK(std::string(out) == "A very long re ZBBS [Priv]");
 
 	uint8_t p[32] = {0x10}, r[32] = {0x20}, b[32] = {0x10};
 	CHECK(!bbs::isValidBbsHash(p, r, b));
@@ -992,6 +1003,7 @@ TEST(bbs_mail_quota, "ZTC-BBS-013", "Recent unread mail is never evicted: a send
 	uint8_t from[32] = {};
 	bbs::MailError err;
 	from[0] = 0x50;
+	rcpt[1] = 0;
 	for (int i = 0; i < bbs::MAIL_UNREAD_PER_SENDER; i++) {
 		CHECK(store.sendMail(from, "f", rcpt, "x", 100, &err) != 0 && err == bbs::MailError::None);
 	}
@@ -999,18 +1011,21 @@ TEST(bbs_mail_quota, "ZTC-BBS-013", "Recent unread mail is never evicted: a send
 
 	for (int i = bbs::MAIL_UNREAD_PER_SENDER; i < bbs::MAX_MAIL; i++) {
 		from[1] = (uint8_t)(1 + i / bbs::MAIL_UNREAD_PER_SENDER);
+		rcpt[1] = (uint8_t)(i * 4 / bbs::MAX_MAIL);
 		CHECK(store.sendMail(from, "f", rcpt, "x", 100, &err) != 0);
 	}
 	from[1] = 0xFF;
+	rcpt[1] = 4;
 	CHECK(store.sendMail(from, "f", rcpt, "x", 100, &err) == 0 && err == bbs::MailError::Full);
-	CHECK(store.countUnreadMail(rcpt) == bbs::MAX_MAIL);
+	rcpt[1] = 0;
+	CHECK(store.countUnreadMail(rcpt) == bbs::MAX_MAIL / 4);
 
 	bbs::MailRecord m;
 	CHECK(store.readMail(rcpt, 5, m));
 	const uint32_t id = store.sendMail(from, "f", rcpt, "y", 101, &err);
 	CHECK(id != 0 && err == bbs::MailError::None);
 	CHECK(!store.readMail(rcpt, 5, m));
-	CHECK(store.countUnreadMail(rcpt) == bbs::MAX_MAIL);
+	CHECK(store.countUnreadMail(rcpt) == bbs::MAX_MAIL / 4);
 }
 
 TEST(bbs_mail_expiry, "ZTC-BBS-085", "A mailbox full of unread mail gives up its oldest after 30 days, one per new mail; read mail goes first, and a clock behind expires nothing")
@@ -1027,9 +1042,11 @@ TEST(bbs_mail_expiry, "ZTC-BBS-085", "A mailbox full of unread mail gives up its
 	/* Mail 1 is short and the rest long, so a wrong offset would break the file. */
 	for (int i = 0; i < bbs::MAX_MAIL; i++) {
 		from[1] = (uint8_t)(i / bbs::MAIL_UNREAD_PER_SENDER);
+		rcpt[1] = (uint8_t)(i * 4 / bbs::MAX_MAIL);
 		CHECK(store.sendMail(from, "f", rcpt, i == 0 ? "x" : "a longer text", t0 + (uint32_t)i, &err) == (uint32_t)(i + 1));
 	}
 	from[1] = 0xFF;
+	rcpt[1] = 4;
 	CHECK(store.sendMail(from, "f", rcpt, "new", t0 + days30 - 1, &err) == 0 && err == bbs::MailError::Full);
 	CHECK(store.sendMail(from, "f", rcpt, "new", t0 - 1, &err) == 0 && err == bbs::MailError::Full);
 
@@ -1037,8 +1054,10 @@ TEST(bbs_mail_expiry, "ZTC-BBS-085", "A mailbox full of unread mail gives up its
 	const uint32_t id = store.sendMail(from, "f", rcpt, "new", t0 + days30, &err);
 	CHECK(id == (uint32_t)bbs::MAX_MAIL + 1 && err == bbs::MailError::None);
 	CHECK(store.sendMail(from, "f", rcpt, "more", t0 + days30, &err) == 0 && err == bbs::MailError::Full);
+	CHECK(store.countUnreadMail(rcpt) == 1);
+	rcpt[1] = 0;
 	CHECK(!store.readMail(rcpt, 1, m));
-	CHECK(store.countUnreadMail(rcpt) == bbs::MAX_MAIL);
+	CHECK(store.countUnreadMail(rcpt) == bbs::MAX_MAIL / 4 - 1);
 
 	/* With one read, that one goes and the expired ones stay. */
 	CHECK(store.readMail(rcpt, 9, m) && std::string(m.text) == "a longer text");
@@ -1047,6 +1066,7 @@ TEST(bbs_mail_expiry, "ZTC-BBS-085", "A mailbox full of unread mail gives up its
 
 	bbs::BbsStore again;
 	CHECK(again.begin(&backend, bbs::LANG_EN));
+	rcpt[1] = 4;
 	CHECK(again.readMail(rcpt, id, m) && std::string(m.text) == "new");
 }
 
@@ -2446,6 +2466,44 @@ TEST(bbs_help_keeps_doors, "ZTC-BBS-052", "The help lists the door shortcuts in 
 	}
 }
 
+TEST(bbs_text_replies, "ZTC-BBS-096", "Text commands: /whoami is not /who, a missing board or post is not a posting error, help gives /r, and a cut text is said so")
+{
+	MemBackend backend;
+	bbs::Config cfg;
+	bbs::init(cfg);
+	cfg.enabled = 1;
+	bbs::BbsStore store;
+	CHECK(store.begin(&backend, bbs::LANG_EN));
+	bbs::BbsEngine eng;
+	eng.begin(&store, &cfg);
+	uint8_t alice[32];
+	makePub(0x84, alice);
+	char reply[256];
+	bbs::NotifyEvent nev{};
+	uint32_t t = 1000;
+	auto send = [&](const std::string &msg) {
+		eng.handleMessage(alice, "alice", t += 5, msg.c_str(), sampleNode(), false, reply, sizeof(reply), nev);
+		CHECK(strlen(reply) <= bbs::MAX_REPLY_BYTES);
+		return std::string(reply);
+	};
+
+	send("/lang en");
+	CHECK(send("/whoami").rfind("@alice lang=en", 0) == 0);
+	CHECK(send("/who").rfind("@alice lang=en", 0) != 0);
+
+	CHECK(send("/read 99") == "Not found.");
+	CHECK(send("/r 1 99") == "Not found.");
+	CHECK(send("/del 1 99") == "Could not delete.");
+	CHECK(send("?").find("/r B #") != std::string::npos);
+
+	const std::string fits(bbs::POST_TEXT_MAX, 'x');
+	CHECK(send("/post 1 " + fits) == "Posted (#1).");
+	CHECK(send("/post 1 " + fits + "y") == "Posted (#2). Cut to 128 bytes.");
+	CHECK(send("/send @alice " + fits + "y").find("Cut to 128 bytes.") != std::string::npos);
+	const std::string note(bbs::WALL_TEXT_MAX + 1, 'z');
+	CHECK(send("/wall " + note).find("Cut to 100 bytes.") != std::string::npos);
+}
+
 /* Uploads data in one go; returns the new id, 0 with the reason in ec. */
 static uint32_t putMedia(bbs::BbsStore &store, const uint8_t *pub, const uint8_t *data, size_t len,
 			 uint32_t now, int &ec, bool sysop = false)
@@ -3224,6 +3282,75 @@ TEST(bbs_board_catalog_pages, "ZTC-BBS-SYNC-005", "Each registered board can be 
 	CHECK(strstr(reply, "2/2") && strstr(reply, "131.Long Board Name3*"));
 }
 
+TEST(bbs_modem_resend, "ZTC-BBS-098", "The modem keeps a request until its ACK or its reply, sends it three times in all and drops an older one to the same BBS")
+{
+	bbs::ModemResend r;
+	uint8_t a[32], b[32];
+	makePub(0xA1, a);
+	makePub(0xB2, b);
+
+	// Never before the sender's own timeout.
+	CHECK(bbs::ModemResend::wait(0) == 4000 && bbs::ModemResend::wait(6000) == 6500 &&
+	      bbs::ModemResend::wait(24700) == 25200 && bbs::ModemResend::wait(0xFFFFFFFFu) == 60000);
+	CHECK(r.due(0) == nullptr);
+
+	// Sent three times in all, with the same text and timestamp; then given up.
+	r.add(a, 7, 100, 11, "@B1:POST:M1:board:1:x", 1000);
+	CHECK(r.due(999) == nullptr);
+	bbs::ModemResend::Entry* e = r.due(1000);
+	CHECK(e && e->tries == 1 && e->timestamp == 100 && std::string(e->text) == "@B1:POST:M1:board:1:x");
+	r.resent(*e, 12, 2000);
+	e = r.due(2000);
+	CHECK(e && e->tries == 2);
+	r.resent(*e, 13, 3000);
+	CHECK(r.due(3000) == nullptr);
+
+	// The ACK of any try clears it, and so does the reply. An ACK of 0 is nobody's.
+	r.add(a, 8, 101, 0, "x", 1000);
+	r.delivered(0);
+	e = r.due(1000);
+	CHECK(e);
+	r.resent(*e, 22, 2000);
+	r.delivered(22);
+	CHECK(r.due(5000) == nullptr);
+	r.add(a, 9, 102, 31, "x", 1000);
+	r.answered(9);
+	CHECK(r.due(5000) == nullptr);
+
+	// A newer request to the same BBS replaces the older one; another BBS keeps its own.
+	r.add(a, 10, 103, 41, "old", 1000);
+	r.add(b, 11, 104, 42, "other", 1000);
+	r.add(a, 12, 105, 43, "new", 1000);
+	e = r.due(1000);
+	CHECK(e && std::string(e->text) != "old");
+	r.answered(12);
+	e = r.due(1000);
+	CHECK(e && std::string(e->text) == "other");
+	r.drop(*e);
+	CHECK(r.due(1000) == nullptr);
+
+	// An id the node could not open is forgotten; a long text is kept whole.
+	const std::string long_text(175, 'x');
+	r.add(a, 13, 106, 51, long_text.c_str(), 1000);
+	r.unopened(51);
+	e = r.due(1000);
+	CHECK(e && e->ack[0] == 0 && std::string(e->text) == long_text);
+	r.drop(*e);
+
+	// Full: one makes room.
+	for (int i = 0; i <= bbs::ModemResend::SLOTS; i++) {
+		uint8_t k[32];
+		makePub((uint8_t)(i + 1), k);
+		r.add(k, 100 + (uint32_t)i, 200, 0, "x", 1000);
+	}
+	int kept = 0;
+	while ((e = r.due(1000)) != nullptr) {
+		kept++;
+		r.drop(*e);
+	}
+	CHECK(kept == bbs::ModemResend::SLOTS);
+}
+
 TEST(bbs_modem_reply_tag, "ZTC-BBS-MODEM-001", "A modem sequence survives the repeater echo and restores the caller's original sequence")
 {
 	const char* request = "@B1:POST:42:128:Hello";
@@ -3291,6 +3418,17 @@ TEST(bbs_b1_full_read, "ZTC-BBS-070", "READ ...:full sends whole texts as PART f
 	CHECK(frames.size() == 1);
 	CHECK(frames[0].rfind("@B1:OK:8:", 0) == 0);
 	CHECK(frames[0].find(plain) == std::string::npos);
+
+	// Parts taken out, as for a Meshtastic user, outlast the next message.
+	eng.handleMessage(alice, "alice", 1100, "@B1:READ:10:board:1:1:full", sampleNode(), true, reply,
+			  sizeof(reply), nev);
+	bbs::ReplyBurst later;
+	eng.takeBurst(later);
+	CHECK(!eng.nextPart(reply, sizeof(reply)));
+	eng.handleMessage(alice, "alice", 1100, "@B1:READ:11:board:1:1", sampleNode(), true, reply,
+			  sizeof(reply), nev);
+	CHECK(later.next(reply, sizeof(reply)));
+	CHECK(std::string(reply).rfind("@B1:PART:10:2/", 0) == 0);
 
 	// Every part costs a reply, so asking again and again runs the bucket dry.
 	bool limited = false;
@@ -4766,4 +4904,563 @@ TEST(bbs_peer_slot, "ZTC-BBS-084", "With the peer table full a newcomer outlives
 	/* Everyone has written: the oldest message goes. */
 	for (int i = 0; i < 4; i++) peers[i].last_activity = (uint32_t)(50 - i);
 	CHECK(bbs::peerSlot(peers, 4) == 3);
+}
+
+TEST(bbs_inbox_pages, "ZTC-BBS-094", "A full mailbox is listed newest first page by page, and listing it between two pages of a board spoils neither")
+{
+	MemBackend backend;
+	bbs::BbsStore store;
+	CHECK(store.begin(&backend, bbs::LANG_EN));
+	const uint8_t from[32] = {0x50}, box[32] = {0x77}, other[32] = {0x78};
+	bbs::MailError err;
+	for (uint32_t i = 1; i <= 6; i++) CHECK(store.addPost(1, from, "f", "post", 100 + i) == i);
+	for (int i = 0; i < bbs::MAX_MAIL; i++)
+		CHECK(store.sendMail(from, "f", i % 2 ? other : box, "x", 100, &err, true) == (uint32_t)(i + 1));
+
+	bbs::BoardPost posts[2];
+	bbs::MailRecord mail[2];
+	int total = 0, pages = 0;
+	const int mine = bbs::MAX_MAIL / 2;
+	uint32_t id = bbs::MAX_MAIL - 1, seq = 6;
+	for (int page = 1; page <= mine / 2; page++) {
+		if (page <= 3) {
+			CHECK(store.listPostsPage(1, page, 2, posts, total, pages) == 2 && total == 6);
+			CHECK(posts[0].seq == seq && posts[1].seq == seq - 1);
+			seq -= 2;
+		}
+		CHECK(store.listInboxPage(box, page, 2, mail, total, pages) == 2 && total == mine && pages == mine / 2);
+		CHECK(mail[0].id == id && mail[1].id == id - 2 && !strcmp(mail[1].text, "x"));
+		id -= 4;
+	}
+	const uint8_t nobody[32] = {0x79};
+	CHECK(store.listInboxPage(nobody, 1, 2, mail, total, pages) == 0 && total == 0 && pages == 1);
+}
+
+TEST(bbs_bot_node_shares, "ZTC-BBS-086", "The bots search every move they have: a late mate in one is played, a late safe move is found")
+{
+	const uint8_t w[32] = {1}, b[32] = {2};
+	char mv[20] = "";
+	bbs::ChessMatch c;
+	bbs::chessInit(c, 1, w, "Bot", b, "Bob", true, 1);
+	for (const char* uci : {"c2c3", "b7b6", "e2e3", "g7g5", "d1f3", "f7f6"}) CHECK(bbs::chessApplyUciMove(c, uci, 2));
+	CHECK(bbs::chessComputeBotMove(c, mv, sizeof(mv)));
+	CHECK(std::string(mv) == "f3h5");
+	CHECK(bbs::chessApplyUciMove(c, mv, 3) && c.status == bbs::GAME_WHITE_WIN);
+
+	bbs::CheckersMatch k;
+	bbs::checkersInit(k, 1, w, "Alice", b, "Bot", true, 1);
+	const char* board = "..B.B.B.B.b.........W.....WwW.W.";
+	for (int i = 0; i < 32; i++) {
+		k.board[i] = board[i] == 'w' ? bbs::CK_WM : board[i] == 'W' ? bbs::CK_WK :
+			     board[i] == 'b' ? bbs::CK_BM : board[i] == 'B' ? bbs::CK_BK : bbs::CK_EMPTY;
+	}
+	k.turn = 1;
+	CHECK(bbs::checkersComputeBotMove(k, mv, sizeof(mv)));
+	CHECK(std::string(mv) == "e3d2");
+}
+
+TEST(bbs_password_colon, "ZTC-BBS-087", "A BBS or room password with ':' is taken whole from PASS and ROOM_AUTH")
+{
+	MemBackend b;
+	bbs::BbsStore store;
+	CHECK(store.begin(&b, bbs::LANG_EN));
+	bbs::Config cfg;
+	bbs::init(cfg);
+	cfg.access = bbs::ACCESS_READ_ONLY;
+	strcpy(cfg.password, "a:b:");
+	bbs::BbsEngine eng;
+	eng.begin(&store, &cfg);
+	FakeRoomBridge bridge;
+	bridge.password = "x:y";
+	eng.setRoomBridge(&bridge);
+	const uint8_t user[32] = {0x51};
+	char reply[151];
+	bbs::NotifyEvent nev;
+	auto send = [&](const char* msg) {
+		eng.handleMessage(user, "alice", 100, msg, sampleNode(), false, reply, sizeof(reply), nev);
+		return std::string(reply);
+	};
+	CHECK(send("@B1:PASS:1:a") == "@B1:ERR:1:0/0:BAD_PASS");
+	CHECK(send("@B1:PASS:2:a:b:") == "@B1:OK:2:1/1:authed=1");
+	CHECK(send("@B1:ROOM_AUTH:3:x") == "@B1:ERR:3:0/0:BAD_PASS");
+	CHECK(send("@B1:ROOM_AUTH:4:x:y") == "@B1:OK:4:1/1:authed=1");
+}
+
+namespace {
+/* The same checks for both games, which share the match file code. */
+template <typename MatchT>
+void checkMatchLimits(uint32_t (bbs::BbsStore::*create)(const uint8_t*, const char*, const uint8_t*, const char*,
+							bool, bool, uint32_t),
+		      bool (bbs::BbsStore::*get)(uint32_t, MatchT&), bool (bbs::BbsStore::*save)(const MatchT&),
+		      int max_matches)
+{
+	MemBackend backend;
+	bbs::BbsStore store;
+	CHECK(store.begin(&backend, bbs::LANG_EN));
+	const uint32_t t0 = 1700000000u, days30 = 30u * 86400u;
+	const uint8_t none[32] = {}, victim[32] = {1}, foe[32] = {2};
+	auto start = [&](const uint8_t* w, const uint8_t* b, bool bot, bool black_starts, uint32_t now) {
+		return (store.*create)(w, "w", b, "b", bot, black_starts, now);
+	};
+	/* Challenges the victim never answered, whichever side it was given, take nothing from it. */
+	uint32_t ids[bbs::MAX_ACTIVE_MATCHES_PER_KEY];
+	for (int i = 0; i < bbs::MAX_ACTIVE_MATCHES_PER_KEY; i++) {
+		ids[i] = i % 2 ? start(foe, victim, false, false, t0) : start(victim, foe, false, true, t0);
+		CHECK(ids[i] != 0);
+	}
+	CHECK(start(foe, none, true, false, t0) == 0);
+	for (int i = 0; i < bbs::MAX_ACTIVE_MATCHES_PER_KEY - 1; i++) CHECK(start(victim, none, true, false, t0) != 0);
+	/* One it answered with a move does count. */
+	MatchT m;
+	CHECK((store.*get)(ids[0], m) && !bbs::botToMove(m));
+	m.turn = 1;
+	CHECK((store.*save)(m));
+	CHECK(start(victim, none, true, false, t0) == 0);
+
+	uint8_t key[32] = {3};
+	for (int n = 2 * bbs::MAX_ACTIVE_MATCHES_PER_KEY - 1; n < max_matches; n++) {
+		key[1] = (uint8_t)(n / bbs::MAX_ACTIVE_MATCHES_PER_KEY);
+		CHECK(start(key, none, true, false, t0 + 10) != 0);
+	}
+	/* Full: only the match longest without a move goes, and only after 30 days. */
+	CHECK((store.*get)(ids[1], m));
+	m.updated_at = t0 - 5;
+	CHECK((store.*save)(m));
+	key[1] = 0xFF;
+	CHECK(start(key, none, true, false, t0 - 6) == 0);
+	CHECK(start(key, none, true, false, t0 - 6 + days30) == 0);
+	CHECK(start(key, none, true, false, t0 - 5 + days30) == (uint32_t)max_matches + 1);
+	CHECK(!(store.*get)(ids[1], m) && (store.*get)(ids[0], m));
+	CHECK(start(key, none, true, false, t0 - 5 + days30) == 0);
+}
+}  // namespace
+
+TEST(bbs_match_limits, "ZTC-BBS-090", "A challenge counts for the challenged player once they move, and a full game file gives up a match idle for 30 days")
+{
+	using Store = bbs::BbsStore;
+	checkMatchLimits<bbs::ChessMatch>(&Store::createChessMatch, &Store::getChessMatch, &Store::saveChessMatch,
+					  bbs::MAX_CHESS_MATCHES);
+	checkMatchLimits<bbs::CheckersMatch>(&Store::createCheckersMatch, &Store::getCheckersMatch,
+					     &Store::saveCheckersMatch, bbs::MAX_CHECKERS_MATCHES);
+}
+
+TEST(bbs_match_list_newest, "ZTC-BBS-099", "The match list gives the best ones of all the slots, not the first that fit: the player's turn first, then active, then newest")
+{
+	MemBackend backend;
+	bbs::BbsStore store;
+	CHECK(store.begin(&backend, bbs::LANG_EN));
+	uint8_t player[32], other[32];
+	makePub(0x42, player);
+	uint32_t ids[6];
+
+	// Challenges not yet answered count against nobody, so one player can have more than four.
+	for (int i = 0; i < 6; i++) {
+		makePub((uint8_t)(0x60 + i), other);
+		ids[i] = store.createChessMatch(other, "c", player, "p", false, false, 1700000000u + (uint32_t)i);
+		CHECK(ids[i] != 0);
+	}
+	bbs::ChessMatch got[4];
+	CHECK(store.listChessMatches(player, got, 4) == 4);
+	for (int i = 0; i < 4; i++) CHECK(got[i].id == ids[5 - i]);
+
+	// The oldest comes first once it waits on the player's move.
+	bbs::ChessMatch mine;
+	CHECK(store.getChessMatch(ids[0], mine));
+	mine.turn = 1;
+	CHECK(store.saveChessMatch(mine));
+	CHECK(store.listChessMatches(player, got, 4) == 4);
+	CHECK(got[0].id == ids[0] && got[1].id == ids[5] && got[3].id == ids[3]);
+	mine.turn = 0;
+	CHECK(store.saveChessMatch(mine));
+
+	// A finished one gives way to every active one, newer or not.
+	bbs::ChessMatch over;
+	CHECK(store.getChessMatch(ids[5], over));
+	over.status = static_cast<decltype(over.status)>(bbs::GAME_ACTIVE + 1);
+	CHECK(store.saveChessMatch(over));
+	CHECK(store.listChessMatches(player, got, 4) == 4);
+	for (int i = 0; i < 4; i++) CHECK(got[i].id == ids[4 - i]);
+}
+
+TEST(bbs_mailbox_quota, "ZTC-BBS-089", "One mailbox holds at most a quarter of the store in recent unread mail, so filling it leaves room for the others")
+{
+	MemBackend backend;
+	bbs::BbsStore store;
+	CHECK(store.begin(&backend, bbs::LANG_EN));
+	const uint32_t t0 = 1700000000u;
+	const int box = bbs::MAX_MAIL / 4;
+	const uint8_t victim[32] = {0x77}, other[32] = {0x78};
+	uint8_t from[32] = {0x50};
+	bbs::MailError err;
+	bbs::MailRecord m;
+	for (int i = 0; i < box; i++) {
+		from[1] = (uint8_t)(i / bbs::MAIL_UNREAD_PER_SENDER);
+		CHECK(store.sendMail(from, "f", victim, "x", t0, &err) == (uint32_t)(i + 1));
+	}
+	from[1] = 0xFF;
+	CHECK(store.sendMail(from, "f", victim, "x", t0, &err) == 0 && err == bbs::MailError::Full);
+	CHECK(store.countUnreadMail(victim) == box);
+	CHECK(store.sendMail(from, "f", other, "x", t0, &err) != 0);
+	CHECK(store.sendMail(from, "sysop", victim, "x", t0, &err, true) != 0);
+
+	/* The owner makes room by reading; what is 30 days old no longer counts. */
+	CHECK(store.readMail(victim, 1, m) && store.readMail(victim, 2, m));
+	CHECK(store.sendMail(from, "f", victim, "y", t0, &err) != 0);
+	CHECK(store.sendMail(from, "f", victim, "y", t0, &err) == 0 && err == bbs::MailError::Full);
+	CHECK(store.sendMail(from, "f", victim, "y", t0 + bbs::MAIL_UNREAD_KEEP_SECS, &err) != 0);
+}
+
+TEST(bbs_first_start_cut, "ZTC-BBS-088", "A power cut while the first start creates a file does not keep the BBS from starting; a complete temporary is put in place")
+{
+	/* The order in which the first start writes them. */
+	const std::vector<std::string> order = {
+		"users.dat", "wall.dat", "polls.dat",
+#ifdef CONFIG_ZEPHCORE_REPEATER_BBS_MEDIA
+		"media/index.dat",
+#endif
+		"mail.dat", "bulletins.dat", "boards.dat"};
+	MemBackend done;
+	{
+		bbs::BbsStore store;
+		CHECK(store.begin(&done, bbs::LANG_EN));
+	}
+	for (size_t cut = 0; cut < order.size(); cut++) {
+		const std::vector<uint8_t> whole = done.files.at(order[cut]);
+		for (size_t len : {(size_t)0, sizeof(bbs::FileHeader) - 1, whole.size() - 1, whole.size()}) {
+			for (bool repair : {false, true}) {
+				MemBackend b = done;
+				for (size_t i = cut; i < order.size(); i++) b.files.erase(order[i]);
+				b.files[order[cut] + ".tmp"].assign(whole.begin(), whole.begin() + (long)len);
+				bbs::BbsStore store;
+				unsigned verified, repaired;
+				CHECK(repair ? store.repair(&b, bbs::LANG_EN, verified, repaired) : store.begin(&b, bbs::LANG_EN));
+				CHECK(!b.exists((order[cut] + ".tmp").c_str()));
+				CHECK(store.countBoards() == 4 && store.bulletinCount() == 2);
+				if (len == whole.size()) CHECK(b.files.at(order[cut]) == whole);
+			}
+		}
+	}
+}
+
+TEST(bbs_rotate_several, "ZTC-BBS-091", "A long post on a full board takes the place of as many old short ones as it needs, in one replacement")
+{
+	MemBackend b;
+	b.capacity = 160 * 1024;
+	const size_t budget = b.capacity / 10 - 2 * 4096;
+	bbs::BbsStore store;
+	CHECK(store.begin(&b, bbs::LANG_EN));
+	const uint8_t user[32] = {5};
+	const std::string path = "boards/b1.dat", text(sizeof(bbs::BoardPost::text) - 1, 'y');
+	uint32_t seq = store.addPost(1, user, "a", "x", 100);
+	const size_t small = b.files.at(path).size() - sizeof(bbs::FileHeader);
+	auto count = [&]() {
+		bbs::FileHeader hdr;
+		memcpy(&hdr, b.files.at(path).data(), sizeof(hdr));
+		return (unsigned)hdr.count;
+	};
+	do {
+		seq = store.addPost(1, user, "a", "x", 100);
+		CHECK(seq);
+	} while (b.files.at(path).size() + small <= budget);
+	CHECK(b.files.at(path).size() == sizeof(bbs::FileHeader) + seq * small);
+	bool pinned = false;
+	CHECK(store.togglePin(1, 2, pinned) && pinned);
+	CHECK(store.deletePost(1, 10, user));
+
+	/* A cut in the middle leaves the board as it was. */
+	const auto before = b.files.at(path);
+	b.interrupted_record = path;
+	CHECK(store.addPost(1, user, "12345678", text.c_str(), 100) == 0);
+	CHECK(b.files.at(path) == before);
+	b.interrupted_record.clear();
+
+	/* The deleted one goes first, then the oldest without a pin. */
+	const unsigned writes = (unsigned)b.writes[path];
+	CHECK(store.addPost(1, user, "12345678", text.c_str(), 100) == seq + 1);
+	CHECK((unsigned)b.writes[path] == writes + 1);
+	CHECK(b.files.at(path).size() <= budget && b.files.at(path).size() + small > budget);
+	const unsigned gone = seq + 1 - count();
+	CHECK(gone > 1);
+	for (int restart = 0; restart < 2; restart++) {
+		bbs::BoardPost post;
+		CHECK(store.getPost(1, 2, post) && post.pinned);
+		CHECK(!store.getPost(1, 10, post) && !store.getPost(1, 1, post) && !store.getPost(1, gone, post));
+		CHECK(store.getPost(1, gone + 1, post) && store.getPost(1, seq, post));
+		CHECK(store.getPost(1, seq + 1, post) && text == post.text);
+		bbs::BoardPost page[1];
+		int total = 0, pages = 0;
+		store.listPostsPage(1, 1, 1, page, total, pages);
+		CHECK(total == (int)count());
+		CHECK(store.begin(&b, bbs::LANG_EN));
+	}
+
+	/* Pinned posts are never taken, not even when only some are. */
+	for (uint32_t i = gone + 2; i <= seq + 1; i++) {
+		if (i != 10) CHECK(store.togglePin(1, i, pinned) && pinned);
+	}
+	const auto kept = b.files.at(path);
+	CHECK(store.addPost(1, user, "12345678", text.c_str(), 100) == 0);
+	CHECK(b.files.at(path) == kept);
+}
+
+TEST(bbs_users_guest, "ZTC-BBS-092", "On a private BBS a key takes a user place only once it has the password")
+{
+	MemBackend backend;
+	bbs::BbsStore store;
+	CHECK(store.begin(&backend, bbs::LANG_EN));
+	bbs::Config cfg;
+	bbs::init(cfg);
+	cfg.access = bbs::ACCESS_PRIVATE;
+	cfg.default_lang = bbs::LANG_EN;
+	strcpy(cfg.password, "right");
+	bbs::BbsEngine eng;
+	eng.begin(&store, &cfg);
+	const uint8_t alice[32] = {1};
+	const int ia = store.upsertUser(alice, "alice", bbs::LANG_EN, 100);
+	char reply[151];
+	bbs::NotifyEvent nev;
+	uint32_t now = 1000;
+	auto send = [&](const uint8_t* key, const char* msg) {
+		eng.handleMessage(key, "eve", now, msg, sampleNode(), false, reply, sizeof(reply), nev);
+		return std::string(reply);
+	};
+	uint8_t key[32] = {2};
+	for (int i = 0; i < 2 * bbs::MAX_USERS; i++, now += 10) {
+		key[1] = (uint8_t)i;
+		CHECK(send(key, "@B1:HELLO:1") == "@B1:ERR:1:0/0:AUTH_REQ");
+		CHECK(send(key, "/menu") == bbs::tr(bbs::LANG_EN, bbs::STR_PRIVATE_LOCK));
+	}
+	CHECK(store.countUsers() == 1 && store.findUserByPubKey(alice) == ia);
+
+	now += 3600;
+	CHECK(send(key, "/pass wrong") == bbs::tr(bbs::LANG_EN, bbs::STR_PASS_BAD));
+	for (int i = 1; i < bbs::BbsEngine::FAIL_MAX_ATTEMPTS; i++, now += 10) send(key, "/pass wrong");
+	CHECK(send(key, "@B1:PASS:2:right") == "@B1:ERR:2:0/0:RATE_LIMIT");
+	CHECK(store.countUsers() == 1);
+
+	key[0] = 3;
+	CHECK(send(key, "@B1:PASS:3:right") == "@B1:OK:3:1/1:authed=1");
+	const int ie = store.findUserByPubKey(key);
+	CHECK(ie >= 0 && std::string(store.getUser(ie)->handle) == "eve");
+	CHECK(send(key, "@B1:HELLO:4").compare(0, 9, "@B1:OK:4:") == 0);
+}
+
+TEST(bbs_users_full, "ZTC-BBS-093", "A full user table gives up users with nothing of their own first, the others only after 30 days, and says so when it is full")
+{
+	MemBackend backend;
+	const uint32_t t0 = 1700000000u, days30 = 30u * 86400u;
+	uint8_t key[32] = {1}, late[32] = {9};
+	bbs::Config cfg;
+	bbs::init(cfg);
+	cfg.access = bbs::ACCESS_OPEN;
+	cfg.default_lang = bbs::LANG_EN;
+	char reply[151];
+	bbs::NotifyEvent nev;
+	{
+		bbs::BbsStore store;
+		CHECK(store.begin(&backend, bbs::LANG_EN));
+		for (int i = 0; i < bbs::MAX_USERS; i++) {
+			key[1] = (uint8_t)i;
+			const int idx = store.upsertUser(key, nullptr, bbs::LANG_EN, t0 + (uint32_t)i);
+			CHECK(idx >= 0);
+			const std::string handle = store.getUser(idx)->handle;
+			bool ok = true;
+			/* Users 7 and 8 leave nothing of their own. */
+			switch (i % 9) {
+			case 0: CHECK(store.setHandle(idx, ("n" + std::to_string(i)).c_str())); break;
+			case 1: CHECK(store.setBio(idx, "hello")); break;
+			case 2: CHECK(store.setLang(idx, bbs::LANG_ES)); break;
+			case 3: CHECK(store.setNotify(idx, true)); break;
+			case 4: CHECK(store.addPost(1, key, handle.c_str(), "post", t0, &ok) && ok); break;
+			case 5: CHECK(store.sendMail(key, handle.c_str(), key, "mail", t0)); break;
+			case 6: CHECK(store.addDoorsScore(idx, 5, t0)); break;
+			default:
+				if (i == 7 || i == 8) break;
+				if (i % 9 == 7) CHECK(store.addWall(key, handle.c_str(), "wall", t0));
+				else store.updateMatchElo(key, late, true, bbs::GAME_WHITE_WIN);
+				break;
+			}
+		}
+		store.flush();
+	}
+	bbs::BbsStore store;
+	CHECK(store.begin(&backend, bbs::LANG_EN));
+	bbs::BbsEngine eng;
+	eng.begin(&store, &cfg);
+	auto known = [&](int i) {
+		uint8_t k[32] = {1, (uint8_t)i};
+		return store.findUserByPubKey(k) >= 0;
+	};
+	/* Two places, then each newcomer takes that of the one before it. */
+	const uint32_t now = t0 + 1000;
+	for (int i = 0; i < 2 * bbs::MAX_USERS; i++) {
+		key[0] = 2;
+		key[1] = (uint8_t)i;
+		CHECK(store.upsertUser(key, nullptr, bbs::LANG_EN, now + (uint32_t)i) >= 0);
+	}
+	for (int i = 0; i < bbs::MAX_USERS; i++) CHECK(known(i) == (i != 7 && i != 8));
+
+	/* Once those two post, there is nobody to give up. */
+	for (int i = 2 * bbs::MAX_USERS - 2; i < 2 * bbs::MAX_USERS; i++) {
+		key[1] = (uint8_t)i;
+		CHECK(store.addPost(1, key, "x", "post", now));
+	}
+	eng.handleMessage(late, "late", now + 500, "/menu", sampleNode(), false, reply, sizeof(reply), nev);
+	CHECK(std::string(reply) == bbs::tr(bbs::LANG_EN, bbs::STR_USERS_FULL));
+	eng.handleMessage(late, "late", now + 500, "@B1:HELLO:7", sampleNode(), false, reply, sizeof(reply), nev);
+	CHECK(std::string(reply) == "@B1:ERR:7:0/0:USERS_FULL");
+	CHECK(store.upsertUser(late, "late", bbs::LANG_EN, t0 + days30 - 1) < 0);
+	CHECK(store.countUsers() == bbs::MAX_USERS && known(0));
+	CHECK(store.upsertUser(late, "late", bbs::LANG_EN, t0 + days30) >= 0);
+	CHECK(!known(0) && known(1));
+}
+
+TEST(bbs_sync_peer_route, "ZTC-BBS-SYNC-014", "A Discover gives a first route, never replaces one that works, and is what is tried when that one fails")
+{
+	using bbs::sync::PeerRoute;
+	const uint8_t one = 0x01, two = 0x42;  // 1 hop of 1 byte, 2 hops of 2 bytes
+	const uint8_t good[] = {0xAA}, heard[] = {1, 2, 3, 4}, heard_back[] = {3, 4, 1, 2};
+	uint8_t back[MAX_PATH_SIZE];
+	CHECK(bbs::sync::reversePath(back, heard, two) == two && !memcmp(back, heard_back, 4));
+
+	PeerRoute r;
+	CHECK(!r.known() && !r.lost());
+	/* First contact: there is nothing better to use. */
+	CHECK(r.offer(heard, two) && r.known() && r.len == two && !memcmp(r.path, heard_back, 4));
+
+	/* A recording sent again over another way leaves the route alone. */
+	r.set(good, one);
+	CHECK(!r.offer(heard, two) && r.len == one && r.path[0] == 0xAA);
+	/* An answer to our own nonce shows that the route works: the recording is forgotten. */
+	r.proven();
+	CHECK(!r.lost() && !r.known());
+
+	/* The peer did move or start again: after one timeout its way is used, and only once. */
+	r.set(good, one);
+	CHECK(!r.offer(heard, two));
+	CHECK(r.lost() && r.known() && r.len == two && !memcmp(r.path, heard_back, 4));
+	CHECK(!r.lost() && !r.known());
+
+	/* A direct neighbour has an empty path, which is a route. */
+	CHECK(r.offer(heard, 0x40) && r.known() && r.len == 0x40);
+}
+
+TEST(bbs_mt_outbox, "ZTC-BBS-095", "The Meshtastic outbox remembers who wrote, paces one message at a time and drops what is refused")
+{
+	bbs::MtOutbox out;
+	uint8_t a[32], b[32];
+	makePub(0xA1, a);
+	makePub(0xB2, b);
+	uint32_t node = 0;
+	uint8_t hops = 0;
+
+	// Only a node whose message a key opened is a writer of it; the latest one counts.
+	CHECK(!out.writer(a, node, hops));
+	out.wrote(a, 0x11, 3);
+	out.wrote(a, 0x12, 5);
+	CHECK(out.writer(a, node, hops) && node == 0x12 && hops == 5);
+	CHECK(!out.writer(b, node, hops));
+	for (int i = 0; i < bbs::MtOutbox::WRITERS; i++) {
+		uint8_t k[32];
+		makePub((uint8_t)(i + 1), k);
+		out.wrote(k, 100 + (uint32_t)i, 3);
+	}
+	CHECK(!out.writer(a, node, hops));
+
+	// A reply in parts: one frame at a time, each one given the gap of the one before.
+	snprintf(out.burst().body(), bbs::ReplyBurst::BODY_CAP, "%s", std::string(200, 'x').c_str());
+	CHECK(out.burst().start("7") == 2);
+	CHECK(out.burst().next(out.text(), out.textCap()));
+	out.start(0x11, a, 4, 1000);
+	CHECK(out.busy() && out.due(999) == nullptr);
+	const bbs::MtOutbox::Frame* f = out.due(1000);
+	CHECK(f && f->node == 0x11 && f->hop_limit == 4 && std::string(f->text).rfind("@B1:PART:7:1/2:", 0) == 0);
+	out.sent(1000, 500);
+	CHECK(out.busy() && out.due(1499) == nullptr);
+	f = out.due(1500);
+	CHECK(f && std::string(f->text).rfind("@B1:PART:7:2/2:", 0) == 0);
+
+	// What waits goes after the frame in flight, and keeps its gap too.
+	CHECK(out.queue(b, "first") && out.queue(a, "second"));
+	uint8_t key[32];
+	CHECK(!out.takeQueued(key));
+	out.sent(1500, 500);
+	CHECK(!out.busy() && out.queued() && out.takeQueued(key));
+	CHECK(memcmp(key, b, 32) == 0 && std::string(out.text()) == "first");
+	out.start(0x22, key, 3, 1600);
+	CHECK(out.dueAt() == 2000);
+
+	// Refused: offered again, then dropped.
+	for (int i = 0; i < bbs::MtOutbox::TRIES; i++) {
+		CHECK(out.busy() && out.due(out.dueAt()) != nullptr);
+		out.refused(out.dueAt());
+	}
+	CHECK(!out.busy());
+
+	// No room, and the millisecond clock wraps.
+	for (int i = out.queued() ? 1 : 0; i < bbs::MtOutbox::WAITING; i++) CHECK(out.queue(a, "x"));
+	CHECK(!out.queue(a, "y"));
+	// A writer displaces one who never wrote from Meshtastic.
+	out.wrote(b, 0x33, 3);
+	CHECK(out.queue(b, "mine"));
+	CHECK(!out.queue(a, "z"));
+	out.clear();
+	CHECK(!out.queued() && !out.writer(a, node, hops));
+	CHECK(out.takeQueued(key) == false);
+	snprintf(out.text(), out.textCap(), "wrap");
+	out.start(0x22, a, 3, 0xFFF00000u);
+	CHECK(out.due(0xFFEFFF00u) == nullptr && out.due(0x00000010u) != nullptr);
+}
+
+TEST(bbs_reply_retry, "ZTC-BBS-097", "A reply is kept until its ACK and sent three times in all; a new message from the user drops the answers, not the notifications")
+{
+	bbs::ReplyRetry r;
+	uint8_t a[32], b[32];
+	makePub(0xA1, a);
+	makePub(0xB2, b);
+	uint32_t due = 0;
+
+	CHECK(!r.nextDue(0, due) && r.due(0) == nullptr);
+
+	// MeshCore: the ACK of any try clears it.
+	r.add(a, 0, 100, 1, false, "uno", 1000).ack[0] = 11;
+	CHECK(r.nextDue(0, due) && due == 1000 && r.due(999) == nullptr);
+	bbs::ReplyRetry::Entry* e = r.due(1000);
+	CHECK(e && e->tries == 1 && e->id == 100 && std::string(e->text) == "uno");
+	e->ack[e->tries] = 12;
+	r.resent(*e, 2000);
+	CHECK(!r.ack(99) && r.ack(11) && !r.ack(12) && r.due(5000) == nullptr);
+
+	// Sent TRIES times, then given up.
+	r.add(a, 0, 101, 1, false, "dos", 1000);
+	for (int i = 1; i < bbs::ReplyRetry::TRIES; i++) {
+		e = r.due(1000);
+		CHECK(e && e->tries == i);
+		r.resent(*e, 1000);
+	}
+	CHECK(r.due(1000) == nullptr && !r.nextDue(1000, due));
+
+	// Meshtastic: node and packet id. An entry of a node is not cleared by a MeshCore ACK.
+	r.add(a, 0x11, 500, 3, false, "tres", 1000);
+	CHECK(!r.ack(0) && !r.ackMt(0x12, 500) && !r.ackMt(0x11, 501) && r.ackMt(0x11, 500));
+
+	// Answers of the user go when the user writes again; notifications and others stay.
+	r.add(a, 0, 1, 1, false, "respuesta", 1000);
+	r.add(a, 0, 2, 1, true, "aviso", 1000);
+	r.add(b, 0, 3, 1, false, "otra", 1000);
+	r.answered(a);
+	e = r.due(1000);
+	CHECK(e && e->notice);
+	r.drop(*e);
+	e = r.due(1000);
+	CHECK(e && memcmp(e->key, b, 32) == 0);
+	r.clear();
+	CHECK(r.due(1000) == nullptr);
+
+	// Full: the oldest one makes room. The clock wraps.
+	for (int i = 0; i <= bbs::ReplyRetry::SLOTS; i++) {
+		r.add(a, 0x11, 600 + (uint32_t)i, 3, false, "x", 0xFFFFFF00u);
+	}
+	CHECK(!r.ackMt(0x11, 600) && r.ackMt(0x11, 601));
+	CHECK(r.due(0x10) != nullptr && r.due(0xFFFFFE00u) == nullptr);
 }

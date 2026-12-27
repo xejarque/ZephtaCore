@@ -644,6 +644,9 @@ bool ContactsScreen::handleEditPathKey(char key)
 						uint8_t hop_count = (uint8_t)(nbytes / hash_size);
 						live->out_path_len = (uint8_t)(((hash_size - 1) << 6) | (hop_count & 0x3F));
 						_active_contact = *live;
+						if (CompanionMesh *cm = static_cast<CompanionMesh *>(_task->getMesh())) {
+							cm->markContactsDirtyPublic();  /* ZTC */
+						}
 						_task->showAlert(nbytes == 0 ? "Path cleared" : "Path saved", 800);
 					}
 				}
@@ -688,6 +691,9 @@ bool ContactsScreen::handleEditPathKey(char key)
 					uint8_t hop_count = (uint8_t)(nbytes / hash_size);
 					live->out_path_len = (uint8_t)(((hash_size - 1) << 6) | (hop_count & 0x3F));
 					_active_contact = *live;
+					if (CompanionMesh *cm = static_cast<CompanionMesh *>(_task->getMesh())) {
+						cm->markContactsDirtyPublic();  /* ZTC */
+					}
 					_task->showAlert(nbytes == 0 ? "Path cleared" : "Path saved", 800);
 				}
 			}

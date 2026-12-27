@@ -41,6 +41,8 @@
 #include <helpers/bbs/BbsEngine.h>
 #include <helpers/bbs/BbsAnnouncements.h>  // ZTC
 #include <helpers/bbs/BbsPeers.h>  // ZTC
+#include <helpers/bbs/BbsMtOutbox.h>  // ZTC
+#include <helpers/bbs/BbsReplyRetry.h>  // ZTC
 #include "../helpers/bbs/BbsSync.h"
 #include <helpers/meshtastic/MtNodeInfo.h>  // mt::ChannelUtil
 #endif
@@ -228,6 +230,10 @@ class RepeaterMesh : public mesh::Mesh, public CommonCLICallbacks {
   MtSource _mt_source{*this};
   bool _mt_ready = false;
   void mtApplyPrefs();
+  // The name our NodeInfo carries: with the BBS on, its "ZBBS" name. buf is used only then.
+  const char* mtNodeName(char* buf, size_t cap) const;
+  bool mtTakesMessages() const;
+  void mtRefreshName();
   void mtSetChannels();
   void mtStoreKey(uint32_t node, const uint8_t key[32]);
   void mtSendAck(uint32_t to, uint32_t request_id, uint8_t hop_limit);
@@ -306,6 +312,8 @@ class RepeaterMesh : public mesh::Mesh, public CommonCLICallbacks {
   mesh::Packet* roomCreateSelfAdvert();
   void roomSendSelfAdvert(int delay_millis, bool flood);
   void roomScheduleStaggeredAdvert(bool flood);
+  bool roomOpenAcl();
+  bool roomRemoveClient(const uint8_t* pubkey, int key_len);
   void roomDropMembers();
   void roomOnAccessChanged();
   void roomAddPost(const mesh::Identity& author, const char* postData);
@@ -337,8 +345,7 @@ class RepeaterMesh : public mesh::Mesh, public CommonCLICallbacks {
     mesh::Identity id;
     uint8_t secret[PUB_KEY_SIZE];
     uint8_t board;
-    uint8_t path[MAX_PATH_SIZE];
-    uint8_t path_len;
+    bbs::sync::PeerRoute route;
     bbs::sync::Timing timing;
     uint64_t last_ok;
   };
@@ -374,6 +381,7 @@ class RepeaterMesh : public mesh::Mesh, public CommonCLICallbacks {
   void bbsSyncRequest(int link, mesh::Packet* packet, bbs::sync::Op op, uint64_t nonce,
                       const uint8_t* data, size_t length);
   void bbsSyncResponse(int link, bbs::sync::Op op, const uint8_t* data, size_t size);
+  void bbsSyncShareRoute(int link);
   void bbsSyncFinish(const char* error);
   void bbsSyncNextPost();
 #else
@@ -456,6 +464,27 @@ private:
   bool bbsOnPeerPathRecv(mesh::Packet* packet, int sender_idx, const uint8_t* secret, uint8_t* path, uint8_t path_len, uint8_t extra_type, uint8_t* extra, uint8_t extra_len);
   bool bbsHandleCommand(uint32_t sender_timestamp, const char* command, char* reply);
   void bbsSendDirectNotify(const bbs::NotifyEvent& ev);
+  bbs::ReplyRetry _bbs_retry;  // what was sent and is not yet acknowledged
+  mesh::Packet* bbsTextPacket(const BbsPeer& peer, uint32_t timestamp, uint8_t attempt, const char* text, uint32_t& ack);
+  void bbsRetryStep();
+  void bbsFillSnapshot(bbs::NodeSnapshot& snap);
+#if IS_ENABLED(CONFIG_ZEPHTACORE_MESHTASTIC)
+  // A Meshtastic direct message, until bbsLoop() runs the BBS with it.
+  struct BbsMtText {
+    bool pending;
+    uint32_t from;
+    int8_t snr_x4;
+    int16_t rssi;
+    uint8_t hops;
+    uint8_t reply_hops;  // hop limit that reaches the sender
+    char text[161];      // as long as a MeshCore text
+  };
+  BbsMtText _bbs_mt_in{};
+  bbs::MtOutbox _bbs_mt;
+  bool bbsMtAccept(uint32_t from, const char* text, size_t len, int8_t snr_x4, uint8_t hops, uint8_t reply_hops);
+  void bbsMtProcess();
+  void bbsMtSendStep();
+#endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_REPEATER_BBS_FEEDS)
   void bbsFeedsBegin();
   void bbsFeedsDrain();
@@ -593,7 +622,9 @@ protected:
   void onSecondaryPeerDataRecv(mesh::Packet* packet, uint8_t type, int sender_idx, const uint8_t* secret, uint8_t* data, size_t len) override;
   bool onSecondaryPeerPathRecv(mesh::Packet* packet, int sender_idx, const uint8_t* secret, uint8_t* path, uint8_t path_len, uint8_t extra_type, uint8_t* extra, uint8_t extra_len) override;
   void onSecondaryAnonDataRecv(mesh::Packet* packet, const uint8_t* secret, const mesh::Identity& sender, uint8_t* data, size_t len) override;
-  void onAckRecv(mesh::Packet* packet, uint32_t ack_crc) override;
+#endif
+#if IS_ENABLED(CONFIG_ZEPHCORE_REPEATER_ROOM) || IS_ENABLED(CONFIG_ZEPHCORE_REPEATER_BBS)
+  void onAckRecv(mesh::Packet* packet, uint32_t ack_crc) override;  // ZTC
 #endif
 // ZTC: secondary identity slots (virtual room in slot 0 when built, BBS after it; app/RepeaterBbs.cpp)
 #if IS_ENABLED(CONFIG_ZEPHCORE_REPEATER_BBS)
@@ -608,6 +639,7 @@ protected:
 #endif
 
   void sendFloodReply(mesh::Packet* packet, unsigned long delay_millis, uint8_t path_hash_size);
+  TransportKey replyScope();  // ZTC
 
 #if IS_ENABLED(CONFIG_ZEPHCORE_REPEATER_UPLINK)
   // ZEPHCORE: MQTT uplink (app/RepeaterUplink.cpp).
@@ -671,6 +703,9 @@ public:
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_REPEATER_BBS)
     if (_bbs_running) {
+#if IS_ENABLED(CONFIG_ZEPHTACORE_MESHTASTIC)
+      mtRefreshName();
+#endif
       bbsSendSelfAdvert(4000, true);
     }
 #endif

@@ -90,6 +90,8 @@ public:
 	/* Further messages of an answer that did not fit in the one handleMessage() wrote; false when
 	 * there are none left. */
 	bool nextPart(char* reply_out, size_t reply_cap);
+	/* Moves those messages to out, for a sender that outlasts the next handleMessage(). */
+	void takeBurst(ReplyBurst& out) { out = _burst; _burst.clear(); }
 
 private:
 	BbsStore* _store;
@@ -127,6 +129,11 @@ private:
 			    const char* input, const NodeSnapshot& node, bool is_sysop,
 			    char* reply, size_t cap, NotifyEvent& notify_out,
 			    PendingBotTask* bot_task_out);
+
+#ifndef CONFIG_ZEPHCORE_BBS_LITE
+	void b1ListGames(const UserRecord& u, const char* seq, char* reply, size_t cap);
+#endif
+	void b1ListRooms(const char* seq, uint32_t pg, uint32_t now_secs, char* reply, size_t cap);
 
 	bool handleSysOpText(UserRecord& u, uint32_t now_secs, const char* args,
 			     char* reply, size_t cap);

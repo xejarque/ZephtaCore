@@ -109,27 +109,36 @@ record, widened with zeroed new fields and saved at once as version 3.
 - `/lfs/repeater/bbs.id` — `LocalIdentity` for `_bbs_id`, beside `room.id`. Once saved it is never replaced.
 - `/bbs/users.dat` — `CONFIG_ZEPHCORE_BBS_MAX_USERS` fixed `UserRecord`s: pubkey, handle, bio, SysOp/ban flags,
   `lang`, `notify`, `last_seen`, ELO, door score and the day's door points. Banned users and SysOps are never
-  evicted.
+  evicted. With the table full a new key takes the place of the least recently seen user that has done nothing of its
+  own (`USER_FLAG_AUTO`: automatic handle, no bio, settings, posts, mail sent, wall entries or scores), or else of the
+  least recently seen one after 30 days (`USER_IDLE_SECS`). With neither it is told the BBS is full (`USERS_FULL` in
+  `@B1`). On a private BBS a key takes a place only once it has sent the password.
 - `/bbs/boards.dat` — up to `CONFIG_ZEPHCORE_BBS_MAX_BOARDS` `BoardMeta` (id 1-255, name, post count, next seq).
 - `/bbs/boards/b<id>.dat` — one per board: header plus length-prefixed local posts.
   The mount geometry and message lengths determine how many records fit within the atomic replacement budget,
   bounded by `CONFIG_ZEPHCORE_BBS_MAX_POSTS_PER_BOARD`. See [ztc ADR 0037](../adr/ztc/0037-bbs-volume-limit.md).
 - `/bbs/mail.dat` — header plus up to `CONFIG_ZEPHCORE_BBS_MAX_MAIL` packed mails across all recipients (unread
   flag, sender, recipient, text). When it is full, read mail is replaced first, then the oldest unread mail of 30 days or more; one sender may hold `MAX_MAIL/8`
-  unread mails.
+  unread mails and one recipient a quarter of the store in unread mail newer than 30 days (`MAIL_BOX_SHARE`), so a
+  flooded mailbox does not refuse mail to the others. SysOps skip both quotas. Senders that spread their mail over
+  four or more recipients can still fill the store until it is read or 30 days old.
 - `/bbs/wall.dat`, `/bbs/polls.dat`, `/bbs/bulletins.dat` — the wall ring
   (`CONFIG_ZEPHCORE_BBS_MAX_WALL`), polls with up to `POLL_MAX_VOTERS` voter hashes (`CONFIG_ZEPHCORE_BBS_MAX_POLLS`;
   a full poll takes no more votes) and SysOp bulletins (`CONFIG_ZEPHCORE_BBS_MAX_BULLETINS`).
 
 `users.dat`, `boards.dat`, `wall.dat`, `polls.dat` and `bulletins.dat` are written whole in one atomic replace
-(temporary file, sync, rename). New posts, mail and game matches stream a replacement so the record and
+(temporary file, sync, rename). While `boards.dat`, the last file the first start writes, does not exist, a start
+puts the complete temporary files in place and removes the half-written ones; afterwards a missing file with a
+temporary copy needs `mc.bbs.repair`. New posts, mail and game matches stream a replacement so the record and
 next-ID header commit together. The board catalogue derives post counts from the record file at boot.
 A user record is written
 5 s after it is created or edited; `last_seen` alone at most every 10 minutes. Adverts write nothing.
 
 - `/bbs/games/chess.dat`, `/bbs/games/checkers.dat` — header plus `ChessMatch` / `CheckersMatch` slots, written in
-  place. A key may have `MAX_ACTIVE_MATCHES_PER_KEY` (4) active matches of each game; a new match takes a free or
-  finished slot and never evicts an active one.
+  place. A key may have `MAX_ACTIVE_MATCHES_PER_KEY` (4) active matches of each game, counting those it started or has
+  moved in: challenges it never answered do not use up its places. A new match takes a free or finished slot; with
+  none left it replaces the active match longest without a move, if that is 30 days or more
+  (`MATCH_IDLE_SECS`), and is refused otherwise.
 
 - `/bbs/feeds/cache.dat` (feeds builds only) — header plus one `FeedCache` (weather, solar, up to 6 RSS items), one
   atomic replace per poll. It is derived data: one that cannot be read back is dropped and refetched, and a loaded one
@@ -199,8 +208,8 @@ with explicit sequence numbers and pagination cursors so the client can render r
   - `@B1:READ:<SEQ>:board|mail|bulletin:<ID>:<PAGE>:full` — whole texts; a board page holds four posts (without
     `full`: two, cut to 39 B). The answer is `@B1:PART:<SEQ>:<I>/<N>:<CHUNK>` messages, sent two airtimes apart;
     the chunks joined in order are `<PAGE>/<TOTAL>:<PAYLOAD>`. Each part after the first takes a token of the shared
-    reply bucket, and the answer is `ERR` `RATE_LIMIT` when there are too few. A lost part is not resent: the client
-    asks again. Firmware without it ignores `full` and sends one short reply.
+    reply bucket, and the answer is `ERR` `RATE_LIMIT` when there are too few. A part that is not acknowledged is sent
+    again (ztc ADR 0055). Firmware without it ignores `full` and sends one short reply.
   - `@B1:MAIL_SEND:<SEQ>:<PUBKEY_PREFIX|HANDLE>:<TEXT>`
   - `@B1:GAME_NEW:<SEQ>:chess|checkers:<OPPONENT|BOT>:<SIDE>`
   - `@B1:GAME_STATE:<SEQ>:<GAME_ID>` — returns compact FEN / packed Checkers board + legal/last move + turn + clocks.

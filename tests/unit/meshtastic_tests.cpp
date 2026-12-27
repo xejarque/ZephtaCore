@@ -6,6 +6,7 @@
 #include <helpers/ContactChange.h>
 #include <helpers/meshtastic/MtBridge.h>
 #include <helpers/meshtastic/MtPolicy.h>
+#include <helpers/meshtastic/MtPosition.h>
 #include <helpers/meshtastic/MtNodeInfo.h>
 #include <helpers/meshtastic/MtDiscriminate.h>
 #include <helpers/meshtastic/MtConfig.h>
@@ -755,6 +756,11 @@ TEST(mt_pki_direct, "UNIT-MT-020", "A PKI direct text reaches only its addressee
 
     size_t n = a.buildDirectText(0xB2B2B2B2u, qb, "hola beta", 9, frame, sizeof(frame), 0x0BADF00Du);
     Header h;
+    // A reply to a node farther than our hop limit asks for the hops it needs.
+    uint8_t far[kMaxTxFrame];
+    Header hf;
+    size_t nf = a.buildDirectText(0xB2B2B2B2u, qb, "lejos", 5, far, sizeof(far), 0, false, 0, 6);
+    CHECK(nf > 0 && parseHeader(far, nf, hf) && hf.hopLimit() == 6 && hf.hopStart() == 6);
     CHECK(n > kHeaderLen + 9 + kPkiOverhead && n <= kMaxTxFrame && parseHeader(frame, n, h));
     CHECK(h.to == 0xB2B2B2B2u && h.from == 0xA1A1A1A1u && h.channel == 0 && !h.wantAck());
     CHECK(std::string((const char*)frame, n).find("hola") == std::string::npos);
@@ -1547,6 +1553,11 @@ TEST(mt_config_cli, "UNIT-MT-033", "mt. commands read and change the settings, r
     CHECK(mtCmd(p, "set z.mt.hops x", &ch).find("Error") == 0);
     CHECK(mtCmd(p, "set z.mt.nodeinfo 100", &ch) == "OK - 600 s" && p.nodeinfo_s == 600);  // raised to the floor
     CHECK(mtCmd(p, "set z.mt.nodeinfo 0", &ch) == "OK - 0 s" && p.nodeinfo_s == 0);
+    CHECK(mtCmd(p, "get z.mt.position.interval") == "> 86400");
+    CHECK(mtCmd(p, "set z.mt.position.interval 100", &ch) == "OK - 600 s" && ch && p.position_s == 600);
+    CHECK(mtCmd(p, "set z.mt.position.interval 604801", &ch).find("Error") == 0 && !ch && p.position_s == 600);
+    CHECK(mtCmd(p, "set z.mt.position.interval 0", &ch, false) == "OK - 0 s" && ch && p.position_s == 0);
+    CHECK(p.nodeinfo_s == 0);
     CHECK(mtCmd(p, "set z.mt.telemetry 30", &ch) == "OK - 60 s");
 }
 
@@ -1584,14 +1595,14 @@ TEST(mt_config_channel, "UNIT-MT-034", "The channel takes a name and an optional
 TEST(mt_config_sanitize, "UNIT-MT-035", "Out of range stored settings are put back in range") {
     RepeaterPrefs p;
     setDefaults(p, 3, RELAY_ALL, ROLE_CLIENT);
-    CHECK(p.enable == 1 && p.hops == 3 && p.relay == RELAY_ALL && p.nodeinfo_s == 43200);
+    CHECK(p.enable == 1 && p.hops == 3 && p.relay == RELAY_ALL && p.nodeinfo_s == 43200 && p.position_s == 86400);
     p.enable = 9; p.role = 77; p.hops = 99; p.relay = 9; p.relay_opaque = 3;
-    p.psk_len = 7; p.nodeinfo_s = 5; p.telemetry_s = 99999999;
+    p.psk_len = 7; p.nodeinfo_s = 5; p.position_s = 99999999; p.telemetry_s = 99999999;
     std::memset(p.channel, 0x01, sizeof(p.channel));  // control characters
     sanitize(p);
     CHECK(p.enable == 1 && p.role == ROLE_CLIENT && p.hops == 7 && p.relay == RELAY_ALL);
     CHECK(p.relay_opaque == 1 && p.psk_len == 1 && p.psk[0] == 1);
-    CHECK(p.nodeinfo_s == 600 && p.telemetry_s == 86400);
+    CHECK(p.nodeinfo_s == 600 && p.position_s == 604800 && p.telemetry_s == 86400);
     CHECK(std::string(p.channel) == "SFNarrow");
     CHECK(roleSendsEarly(ROLE_ROUTER) && !roleSendsEarly(ROLE_ROUTER_LATE));
 }
@@ -1736,6 +1747,28 @@ TEST(mt_config_roles, "UNIT-MT-039", "A companion has no channel or telemetry se
     CHECK(!t.armed());
     t.rearm(3000, true, 0);                        // on, but no period set
     CHECK(!t.armed());
+}
+
+TEST(mt_position_timer, "UNIT-MT-101", "Our position goes out once a period; another setting does not bring it forward, and a round not sent comes again") {
+    constexpr uint32_t kDayMs = 86400000u;
+    const uint32_t boot = 0xFFFFF000u;            // the clock wraps before the first round
+    const uint32_t first = boot + 30000u;
+    PositionTimer t;
+    CHECK(!t.due(boot) && !t.timer().armed());
+    t.apply(boot, 86400);
+    CHECK(!t.due(first - 1) && t.due(first));
+    t.done(first, true);
+    t.apply(first + 5000, 86400);                 // some other mt. setting changed
+    CHECK(!t.due(first + 5000 + 30000) && !t.due(first + kDayMs - 1) && t.due(first + kDayMs));
+    const uint32_t day = first + kDayMs;
+    t.done(day, false);                           // no position yet, or a busy channel
+    CHECK(!t.due(day + PositionTimer::kRetryMs - 1) && t.due(day + PositionTimer::kRetryMs));
+    t.apply(day, 3600);                           // its own period changed
+    CHECK(!t.due(day + 29999) && t.due(day + 30000));
+    t.apply(day, 0);
+    CHECK(!t.due(day + 30000) && !t.timer().armed());
+    t.apply(day, 3600);                           // on again
+    CHECK(t.due(day + 30000));
 }
 
 TEST(mt_discriminate_shapes, "UNIT-MT-040", "Every MeshCore payload type, route and path width passes the shape test; Meshtastic broadcast and version 2/3 first bytes never do") {
@@ -2519,15 +2552,7 @@ TEST(mt_key_cache, "UNIT-MT-071", "The key cache answers the nodes it holds, a n
     CHECK(!c.get(20, out) && !c.get(30, out));
 }
 
-TEST(mt_key_set_eviction, "UNIT-MT-090", "The stored-node set forgets the oldest; a full key file keeps nodes online and drops only the first others") {
-    mt::NodeSet<2> s;
-    CHECK(!s.has(0) && !s.has(7));
-    s.add(7); s.add(8); s.add(7);                                   // already held: 7 is not added twice
-    CHECK(s.has(7) && s.has(8));
-    s.add(9);                                                       // full: 7, added longest ago, goes
-    CHECK(!s.has(7) && s.has(8) && s.has(9));
-    s.clear();
-    CHECK(!s.has(9));
+TEST(mt_key_set_eviction, "UNIT-MT-090", "A full key file keeps nodes online and drops only the first others") {
     auto online = [](uint32_t n, void*) { return n % 2 == 0; };     // even nodes are online
     mt::KeyEviction e(online, nullptr, 2);
     std::vector<uint32_t> kept;
@@ -2564,6 +2589,46 @@ bool mtkeys_rewrite(const char *, MtKeyKeep keep, void *ctx, uint32_t *kept)
     g_mtkeys = out;
     *kept = (uint32_t)out.size();
     return true;
+}
+
+TEST(mt_nodeinfo_takes_messages, "ZTC-MT-008", "A node that answers direct messages says is_unmessagable false; another says nothing") {
+    User u = {};
+    std::strcpy(u.id, "!00000001");
+    u.role = 2;
+    uint8_t plain[128], says[128];
+    const size_t n = encodeUser(u, plain, sizeof(plain));
+    u.takes_messages = true;
+    CHECK(encodeUser(u, says, sizeof(says)) == n + 2);
+    CHECK(std::memcmp(plain, says, n) == 0);
+    // Field 9, varint, 0: present, so an app does not fall back on the role.
+    CHECK(says[n] == 0x48 && says[n + 1] == 0x00);
+}
+
+TEST(mt_key_file_find_node, "ZTC-MT-007", "A key file gives the node of a key, read a block at a time, and none for a key it lacks or a torn last record") {
+    std::vector<uint8_t> file;
+    for (uint32_t n = 1; n <= 9; n++) {                             // past the first block of 7
+        uint8_t rec[MTKEY_REC_SZ];
+        memcpy(rec, &n, 4);
+        memset(rec + 4, (int)n, 32);
+        file.insert(file.end(), rec, rec + sizeof(rec));
+    }
+    file.insert(file.end(), 10, 0xAA);                              // torn by a power cut mid-append
+    auto finds = [&](int fill, uint32_t *node) {
+        size_t at = 0;
+        uint8_t key[32];
+        memset(key, fill, sizeof(key));
+        return mtkeys_find_node([&](uint8_t *buf, size_t cap) {
+            const size_t n = std::min(cap, file.size() - at);
+            memcpy(buf, file.data() + at, n);
+            at += n;
+            return n;
+        }, key, node);
+    };
+    uint32_t node = 0;
+    CHECK(finds(3, &node) && node == 3);
+    CHECK(finds(9, &node) && node == 9);
+    CHECK(!finds(0x42, &node));
+    CHECK(!finds(0xAA, &node));
 }
 
 TEST(mt_key_file_epoch, "UNIT-MT-098", "The key file asks its epoch only when it is full, and a full file whose keys are all in use is not rewritten again until the epoch changes") {
@@ -2782,4 +2847,64 @@ TEST(mt_key_cache_find, "ZTC-MT-003", "The node behind a loose key is found by a
     CHECK(keys.findNode([](uint32_t n) { return n == 0x22u; }, node) && node == 0x22u);
     keys.remove(0x22u);
     CHECK(!keys.findNode([](uint32_t n) { return n == 0x22u; }, node));
+}
+
+TEST(mt_direct_ids, "ZTC-MT-004", "A retry keeps the id of its first try, unless the node it went to could not open that one") {
+    DirectIds ids;
+    ids.note(0xA1u, 100, 0x11u);
+    ids.note(0xB2u, 100, 0x22u);
+    CHECK(ids.find(0xA1u, 100) == 0x11u && ids.find(0xB2u, 100) == 0x22u && ids.find(0xA1u, 101) == 0);
+    ids.unopened(0xB2u, 0x11u);  // another node cannot refuse it
+    ids.unopened(0xA1u, 0x33u);  // not a direct text of ours
+    CHECK(ids.find(0xA1u, 100) == 0x11u);
+    ids.unopened(0xA1u, 0x11u);
+    CHECK(ids.find(0xA1u, 100) == 0 && ids.find(0xB2u, 100) == 0x22u);
+    ids.note(0xA1u, 100, 0x44u);  // the retry went out with a new id: the next one keeps it
+    CHECK(ids.find(0xA1u, 100) == 0x44u);
+    for (uint32_t i = 0; i < DirectIds::kKeep; i++) ids.note(0xC3u, i, 0x50u + i);
+    CHECK(ids.find(0xA1u, 100) == 0 && ids.find(0xC3u, 0) == 0x50u);
+}
+
+TEST(mt_advert_position, "ZTC-MT-005", "Meshtastic gets the position of the MeshCore adverts: the live one with share, the stored one with prefs") {
+    NodePrefs p = {};
+    p.node_lat = 41.5;
+    p.node_lon = 2.25;
+    Position pos = {};
+    p.advert_loc_policy = ADVERT_LOC_NONE;
+    CHECK(!advertLatLon(p, 40.5, -3.25, pos) && !pos.has_lat);
+    p.advert_loc_policy = ADVERT_LOC_PREFS;
+    CHECK(advertLatLon(p, 40.5, -3.25, pos) && pos.lat_i == 415000000 && pos.lon_i == 22500000);
+    p.advert_loc_policy = ADVERT_LOC_SHARE;
+    CHECK(advertLatLon(p, 40.5, -3.25, pos) && pos.has_lat && pos.has_lon);
+    CHECK(pos.lat_i == 405000000 && pos.lon_i == -32500000);
+    CHECK(!advertLatLon(p, 0, 0, pos));  // no fix and no stored position to start from
+}
+
+TEST(mt_nodeinfo_change, "ZTC-MT-006", "A change the gate held back is announced when it opens, not a period later; without a change a round lost waits a period") {
+    const uint32_t half_hour = 1800000u, period_s = 43200;
+    const uint32_t sent = 0xFFFFF000u;  // the clock wraps
+    NodeInfoGate gate;
+    NodeInfoTimer t;
+    gate.sent(sent);
+    const uint32_t renamed = sent + 600000u;
+    t.changed(renamed, true);
+    const uint32_t due = renamed + NodeInfoTimer::kFirstMs;
+    CHECK(!t.due(due - 1) && t.due(due) && !gate.clear(due, half_hour, false));
+    t.done(due, period_s, gate.waitMs(due, half_hour));
+    CHECK(!t.due(sent + half_hour - 1) && t.due(sent + half_hour) && gate.clear(sent + half_hour, half_hour, false));
+    // The channel was busy or the queue full when it opened: soon again, still not a period.
+    const uint32_t open = sent + half_hour;
+    CHECK(gate.waitMs(open, half_hour) == 0);
+    t.done(open, period_s, 0);
+    CHECK(!t.due(open + NodeInfoTimer::kRetryMs - 1) && t.due(open + NodeInfoTimer::kRetryMs));
+    // Out at last: from here on, once a period, and a round lost is not made up for.
+    const uint32_t out = open + NodeInfoTimer::kRetryMs;
+    t.announced();
+    t.done(out, period_s, half_hour);
+    CHECK(!t.due(out + period_s * 1000u - 1) && t.due(out + period_s * 1000u));
+    const uint32_t next = out + period_s * 1000u;
+    t.done(next, period_s, 1000);
+    CHECK(!t.due(next + 1000) && t.due(next + period_s * 1000u));
+    t.changed(next, false);
+    CHECK(!t.timer().armed());
 }

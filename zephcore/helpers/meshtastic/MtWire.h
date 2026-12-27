@@ -152,6 +152,8 @@ struct User {
 	uint32_t role;
 	bool has_public_key;
 	uint8_t public_key[32];  /* X25519, field 8 */
+	/* Field 9, is_unmessagable, sent as false: an app takes messages for us whatever our role. */
+	bool takes_messages;
 };
 bool decodeUser(const uint8_t *buf, size_t len, User &u);
 size_t encodeUser(const User &u, uint8_t *out, size_t cap);

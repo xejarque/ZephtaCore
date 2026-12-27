@@ -68,6 +68,7 @@ public:
 
 #if IS_ENABLED(CONFIG_ZEPHTACORE_MESHTASTIC)  /* ZTC: Meshtastic node public keys */
 	bool getMtKey(uint32_t node, uint8_t key[32]) { return _mtkeys.get(MTKEYS_PATH, node, key); }
+	bool findMtNode(const uint8_t key[32], uint32_t &node) { return mtkeys_scan_key(MTKEYS_PATH, key, &node); }
 	MtKeyResult putMtKey(uint32_t node, const uint8_t key[32], uint32_t max_keys, MtKeyKeep keep,
 			     void *ctx, MtKeyEpoch epoch)
 	{

@@ -82,6 +82,7 @@ struct ui_state {
 
 	/* Bluetooth page */
 	bool     ble_enabled;      /* true = BLE active, false = serial mode */
+	uint32_t ble_pin;          /* ZTC: pairing PIN in force */
 
 #ifdef CONFIG_ZEPHCORE_COMPANION_WIFI
 	/* WiFi page */

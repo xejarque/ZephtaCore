@@ -207,7 +207,8 @@
 		com-invdir;
 		inversion-on;
 		prechargep = <0x22>;
-		reset-gpios = <&gpio0 21 GPIO_ACTIVE_LOW>;   /* RST_OLED = GPIO21 */
+		/* ZTC: held in light sleep, or the powered panel resets and stays black */
+		reset-gpios = <&gpio0 21 (GPIO_ACTIVE_LOW | ESP32_GPIO_SLEEP_HOLD_EN)>;   /* RST_OLED = GPIO21 */
 		vin-supply = <&vext_enable>;
 	};
 };

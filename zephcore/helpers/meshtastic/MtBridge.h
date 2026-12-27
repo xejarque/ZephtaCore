@@ -210,6 +210,8 @@ public:
 	void setNames(const char *long_name, const char *short_name);
 	/* Our role in the NodeInfo we send (Config.DeviceConfig.Role). */
 	void setRole(uint8_t role) { _user.role = role; }
+	/* True when a direct message to us is answered. */
+	void setTakesMessages(bool takes) { _user.takes_messages = takes; }
 
 	/* channel_id is the caller's own handle (the companion channel index).
 	 * False when the table is full or the PSK length is not 1, 16 or 32. */
@@ -257,7 +259,7 @@ public:
 	 * ACK answers and which a node that already has the frame drops as a duplicate. */
 	size_t buildDirectText(uint32_t to, const uint8_t peer_pub[32], const char *text, size_t len,
 			       uint8_t *out, size_t cap, uint32_t reply_id = 0, bool want_ack = false,
-			       uint32_t packet_id = 0);
+			       uint32_t packet_id = 0, uint8_t hop_limit = kOwnHopLimit);
 	size_t buildAck(uint32_t to, uint32_t request_id, const uint8_t peer_pub[32], uint8_t *out,
 			size_t cap, uint8_t hop_limit = kOwnHopLimit);
 	/* The traceroute answering ask (TraceRouteModule::allocReply, setReplyTo). */

@@ -164,7 +164,7 @@ inline const char* langName(uint8_t lang)
 	return lang == LANG_EN ? "en" : "es";
 }
 
-/* Derived advert name "<node_name> BBS" / " BBS [RO]" / " BBS [Priv]",
+/* Derived advert name "<node_name> ZBBS" / " ZBBS [RO]" / " ZBBS [Priv]",
  * capped to min(cap - 1, ADVERT_NAME_MAX) while preserving the full suffix
  * and never splitting a UTF-8 codepoint inside node_name. */
 inline size_t formatBbsName(const char* node_name, uint8_t access, char* out, size_t cap)
@@ -172,11 +172,11 @@ inline size_t formatBbsName(const char* node_name, uint8_t access, char* out, si
 	if (!out || cap == 0) {
 		return 0;
 	}
-	const char* suffix = " BBS";
+	const char* suffix = " ZBBS";
 	if (access == ACCESS_READ_ONLY) {
-		suffix = " BBS [RO]";
+		suffix = " ZBBS [RO]";
 	} else if (access == ACCESS_PRIVATE) {
-		suffix = " BBS [Priv]";
+		suffix = " ZBBS [Priv]";
 	}
 
 	const size_t max_total = (cap - 1 < ADVERT_NAME_MAX) ? (cap - 1) : ADVERT_NAME_MAX;

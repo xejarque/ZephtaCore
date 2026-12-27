@@ -638,6 +638,9 @@ size_t encodeUser(const User &u, uint8_t *out, size_t cap)
 	if (u.has_public_key) {
 		w.bytes(8, u.public_key, sizeof(u.public_key));
 	}
+	if (u.takes_messages) {
+		w.uint(9, 0);
+	}
 	return w.ok ? (size_t)(w.p - out) : 0;
 }
 

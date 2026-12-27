@@ -28,6 +28,15 @@ void finishReply(char* out, size_t cap, size_t len)
 	out[safe] = '\0';
 }
 
+/* Adds to a reply that the text was stored cut. */
+void noteCut(char* reply, size_t cap, uint8_t lang, const char* text, size_t max)
+{
+	const size_t used = strlen(reply);
+	if (strlen(text) > max && used < cap) {
+		snprintf(reply + used, cap - used, tr(lang, STR_CUT), (unsigned)max);
+	}
+}
+
 const char* nextToken(const char* s, char* tok, size_t cap)
 {
 	while (*s == ' ') s++;
@@ -367,41 +376,48 @@ void BbsEngine::handleMessage(const uint8_t* sender_pub, const char* sender_name
 	_burst.clear();
 	if (!_store || !_cfg || !sender_pub) return;
 
-	int user_idx = _store->upsertUser(sender_pub, sender_name_hint, _cfg->default_lang, now_secs);
-	if (user_idx < 0) return;
-	UserRecord* u = _store->getUserMut(user_idx);
-	if (!u) return;
-
-	bool is_sysop = is_admin_override || u->isSysOp();
 	Session* s = getOrCreateSession(sender_pub, now_secs);
 	if (!s) return;
 
 	const char* trimmed = skipSpaces(input);
 	bool is_b1 = (strncmp(trimmed, "@B1:", 4) == 0);
 
-	if (u->isBanned()) {
-		if (is_b1) {
-			char seq[12] = "0";
-			const char* p = trimmed + 4;
-			char cmd[16];
-			p = nextColonField(p, cmd, sizeof(cmd));
-			nextColonField(p, seq, sizeof(seq));
-			formatB1Reply(reply_out, cap, "ERR", seq, 0, 0, "BANNED");
-		} else {
-			safeFormat(reply_out, cap, tr(u->lang, STR_BANNED));
-		}
-		return;
-	}
+	/* A key without the password of a private BBS can only send it, and takes no user place. */
+	UserRecord guest;
+	guest.clear();
+	guest.lang = _cfg->default_lang;
+	UserRecord* u = &guest;
+	int user_idx = _store->findUserByPubKey(sender_pub);
+	const bool is_guest = user_idx < 0 && _cfg->access == ACCESS_PRIVATE && !s->authed_private &&
+			      !is_admin_override;
 
-	if (!is_sysop && !checkRateLimit(*s, now_secs)) {
+	auto refuse = [&](const char* code, StrId text) {
 		if (is_b1) {
 			char cmd[20], seq[12];
 			const char* fields = nextColonField(trimmed + 4, cmd, sizeof(cmd));
 			nextColonField(fields, seq, sizeof(seq));
-			formatB1Reply(reply_out, cap, "ERR", seq, 0, 0, "RATE_LIMIT");
+			formatB1Reply(reply_out, cap, "ERR", seq, 0, 0, code);
 		} else {
-			safeFormat(reply_out, cap, tr(u->lang, STR_RATE_LIMIT));
+			safeFormat(reply_out, cap, tr(u->lang, text));
 		}
+	};
+
+	if (!is_guest) {
+		user_idx = _store->upsertUser(sender_pub, sender_name_hint, _cfg->default_lang, now_secs);
+		if (user_idx >= 0) u = _store->getUserMut(user_idx);
+	}
+	if (u->isBanned()) {
+		refuse("BANNED", STR_BANNED);
+		return;
+	}
+
+	bool is_sysop = is_admin_override || u->isSysOp();
+	if (!is_sysop && !checkRateLimit(*s, now_secs)) {
+		refuse("RATE_LIMIT", STR_RATE_LIMIT);
+		return;
+	}
+	if (!is_guest && user_idx < 0) {
+		refuse("USERS_FULL", STR_USERS_FULL);
 		return;
 	}
 
@@ -411,6 +427,10 @@ void BbsEngine::handleMessage(const uint8_t* sender_pub, const char* sender_name
 	} else {
 		handleText(*s, *u, user_idx, now_secs, trimmed, node, is_sysop,
 			   reply_out, cap, notify_out);
+	}
+	if (is_guest && s->authed_private &&
+	    _store->upsertUser(sender_pub, sender_name_hint, _cfg->default_lang, now_secs) < 0) {
+		refuse("USERS_FULL", STR_USERS_FULL);
 	}
 }
 
@@ -496,7 +516,7 @@ void BbsEngine::renderBoardPosts(Session& s, const UserRecord& u, uint8_t board_
 {
 	int bidx = _store->findBoardIndex(board_id);
 	if (bidx < 0) {
-		safeFormat(reply, cap, tr(u.lang, STR_POST_ERR));
+		safeFormat(reply, cap, tr(u.lang, STR_NOT_FOUND));
 		return;
 	}
 	const BoardMeta* b = _store->getBoard(bidx);
@@ -1067,7 +1087,7 @@ void BbsEngine::handleText(Session& s, UserRecord& u, int user_idx, uint32_t now
 			int n = snprintf(reply, cap, "#%u @%s: %s", (unsigned)p.seq, p.author_name, p.text);
 			finishReply(reply, cap, n < 0 ? 0 : (size_t)n);
 		} else {
-			safeFormat(reply, cap, tr(u.lang, STR_POST_ERR));
+			safeFormat(reply, cap, tr(u.lang, STR_NOT_FOUND));
 		}
 		return;
 	}
@@ -1099,7 +1119,7 @@ void BbsEngine::handleText(Session& s, UserRecord& u, int user_idx, uint32_t now
 		} else if (_store->deletePost(bid, seq, u.pubkey)) {
 			safeFormat(reply, cap, "OK");
 		} else {
-			safeFormat(reply, cap, tr(u.lang, STR_POST_ERR));
+			safeFormat(reply, cap, tr(u.lang, STR_DEL_ERR));
 		}
 		return;
 	}
@@ -1121,6 +1141,7 @@ void BbsEngine::handleText(Session& s, UserRecord& u, int user_idx, uint32_t now
 			notify_out.new_post = true;
 			int n = snprintf(reply, cap, tr(u.lang, STR_POST_OK), (unsigned)seq);
 			finishReply(reply, cap, n < 0 ? 0 : (size_t)n);
+			noteCut(reply, cap, u.lang, text, POST_TEXT_MAX);
 		} else {
 			safeFormat(reply, cap, tr(u.lang, STR_POST_ERR));
 		}
@@ -1187,6 +1208,7 @@ void BbsEngine::handleText(Session& s, UserRecord& u, int user_idx, uint32_t now
 		maybeQueueMailNotify(u, ridx, now_secs, notify_out);
 		int n = snprintf(reply, cap, tr(u.lang, STR_MAIL_SENT), rcpt->handle);
 		finishReply(reply, cap, n < 0 ? 0 : (size_t)n);
+		noteCut(reply, cap, u.lang, body, POST_TEXT_MAX);
 		return;
 	}
 	if (startsWithCi(input, "/node")) {
@@ -1206,6 +1228,7 @@ void BbsEngine::handleText(Session& s, UserRecord& u, int user_idx, uint32_t now
 		}
 		const uint32_t id = _store->addWall(u.pubkey, u.handle, txt, now_secs);
 		safeFormat(reply, cap, tr(u.lang, id ? STR_WALL_OK : STR_STORE_ERR));
+		if (id) noteCut(reply, cap, u.lang, txt, WALL_TEXT_MAX);
 		return;
 	}
 	if (startsWithCi(input, "/polls")) {
@@ -1253,7 +1276,7 @@ void BbsEngine::handleText(Session& s, UserRecord& u, int user_idx, uint32_t now
 		return;
 	}
 #endif
-	if (startsWithCi(input, "/who")) {
+	if (startsWithCi(input, "/who") && !startsWithCi(input, "/whoami")) {
 		uint32_t pg = 1;
 		const char* arg = skipSpaces(input + 4);
 		if (arg[0]) parseU32(arg, pg);
@@ -1700,6 +1723,97 @@ void BbsEngine::queueBotTurn(PendingBotTask* out, uint8_t kind, uint32_t match_i
 #endif
 /* ── @B1: Structured Client Protocol ────────────────────────────────── */
 
+/* Lists with large records keep their own stack frame: inlined, every command would pay for them. */
+#ifndef CONFIG_ZEPHCORE_BBS_LITE
+__attribute__((noinline)) void BbsEngine::b1ListGames(const UserRecord& u, const char* seq, char* reply, size_t cap)
+{
+	char payload[136] = "";
+	size_t used = 0;
+	{
+		ChessMatch cm[4];
+		int cn = _store->listChessMatches(u.pubkey, cm, 4);
+		for (int i = 0; i < cn; i++) {
+			const int side = matchSideOf(cm[i], u.pubkey);
+			const bool is_w = (side == 0);
+			bool my_turn = (cm[i].status == GAME_ACTIVE) && side == cm[i].turn;
+			const char* opp = is_w ? cm[i].black_name : cm[i].white_name;
+			char item[36];
+			int l = snprintf(item, sizeof(item), "%sc%u%s%s:%u",
+					 used ? "|" : "", (unsigned)cm[i].id,
+					 my_turn ? "*" : "_", opp, (unsigned)cm[i].status);
+			if (l > 0 && used + (size_t)l < sizeof(payload)) {
+				memcpy(payload + used, item, (size_t)l);
+				used += (size_t)l;
+			}
+		}
+	}
+	{
+		CheckersMatch km[4];
+		int kn = _store->listCheckersMatches(u.pubkey, km, 4);
+		for (int i = 0; i < kn; i++) {
+			const int side = matchSideOf(km[i], u.pubkey);
+			const bool is_w = (side == 0);
+			bool my_turn = (km[i].status == GAME_ACTIVE) && side == km[i].turn;
+			const char* opp = is_w ? km[i].black_name : km[i].white_name;
+			char item[36];
+			int l = snprintf(item, sizeof(item), "%sk%u%s%s:%u",
+					 used ? "|" : "", (unsigned)km[i].id,
+					 my_turn ? "*" : "_", opp, (unsigned)km[i].status);
+			if (l > 0 && used + (size_t)l < sizeof(payload)) {
+				memcpy(payload + used, item, (size_t)l);
+				used += (size_t)l;
+			}
+		}
+	}
+	payload[used] = '\0';
+	formatB1Reply(reply, cap, "OK", seq, 1, 1, payload);
+}
+#endif
+
+__attribute__((noinline)) void BbsEngine::b1ListRooms(const char* seq, uint32_t pg, uint32_t now_secs,
+						      char* reply, size_t cap)
+{
+	char payload[136] = "";
+	size_t used = 0;
+	RoomInfo local{};
+	const bool has_local = _room_bridge && _room_bridge->getInfo(local) && local.available;
+	RoomDirEntry entries[MAX_KNOWN_ROOMS];
+	int remote_tot = 0;
+	int remote_got = _room_bridge ? _room_bridge->listKnownRooms(1, MAX_KNOWN_ROOMS, entries, remote_tot) : 0;
+	int total = (has_local ? 1 : 0) + remote_got;
+	/* Two per page: three full names do not fit one reply. */
+	int total_pages = total > 0 ? (total + 1) / 2 : 1;
+	if (pg < 1) pg = 1;
+	if (pg > (uint32_t)total_pages) pg = (uint32_t)total_pages;
+	int start = (int)(pg - 1) * 2;
+	int end = start + 2;
+	for (int idx = start; idx < end && idx < total; idx++) {
+		char pk[13];
+		char name_clean[ROOM_NAME_MAX + 1];
+		char kind = 'R';
+		uint32_t age_s = 0;
+		uint8_t hops = 0;
+		if (has_local && idx == 0) {
+			kind = 'L';
+			formatHexPrefix(local.pubkey, 6, pk, sizeof(pk));
+			copyField(local.name, name_clean, sizeof(name_clean));
+		} else {
+			const RoomDirEntry& e = entries[idx - (has_local ? 1 : 0)];
+			formatHexPrefix(e.pubkey, 6, pk, sizeof(pk));
+			copyField(e.name, name_clean, sizeof(name_clean));
+			age_s = (now_secs >= e.last_heard) ? (now_secs - e.last_heard) : 0;
+			hops = e.hops;
+		}
+		char item[64];
+		int l = snprintf(item, sizeof(item), "%s%c:%s:%s:%u:%u",
+				 used ? "|" : "", kind, pk, name_clean,
+				 (unsigned)age_s, (unsigned)hops);
+		appendItem(payload, sizeof(payload), used, item, l, sizeof(item));
+	}
+	payload[used] = '\0';
+	formatB1Reply(reply, cap, "OK", seq, (int)pg, total_pages, payload);
+}
+
 void BbsEngine::handleClientB1(Session& s, UserRecord& u, int user_idx, uint32_t now_secs,
 			       const char* input, const NodeSnapshot& node, bool is_sysop,
 			       char* reply, size_t cap, NotifyEvent& notify_out,
@@ -1712,9 +1826,8 @@ void BbsEngine::handleClientB1(Session& s, UserRecord& u, int user_idx, uint32_t
 	p = nextColonField(p, seq, sizeof(seq));
 
 	if (strcmp(cmd, "PASS") == 0) {
-		char pw[20];
-		nextColonField(p, pw, sizeof(pw));
-		switch (tryPassword(s, pw, now_secs)) {
+		/* The rest of the frame: a password may hold ':'. */
+		switch (tryPassword(s, p, now_secs)) {
 		case Pass::Ok:
 			formatB1Reply(reply, cap, "OK", seq, 1, 1, "authed=1");
 			break;
@@ -1901,40 +2014,7 @@ void BbsEngine::handleClientB1(Session& s, UserRecord& u, int user_idx, uint32_t
 			return;
 		}
 		if (strcmp(what, "games") == 0) {
-			ChessMatch cm[4];
-			int cn = _store->listChessMatches(u.pubkey, cm, 4);
-			for (int i = 0; i < cn; i++) {
-				const int side = matchSideOf(cm[i], u.pubkey);
-				const bool is_w = (side == 0);
-				bool my_turn = (cm[i].status == GAME_ACTIVE) && side == cm[i].turn;
-				const char* opp = is_w ? cm[i].black_name : cm[i].white_name;
-				char item[36];
-				int l = snprintf(item, sizeof(item), "%sc%u%s%s:%u",
-						 used ? "|" : "", (unsigned)cm[i].id,
-						 my_turn ? "*" : "_", opp, (unsigned)cm[i].status);
-				if (l > 0 && used + (size_t)l < sizeof(payload)) {
-					memcpy(payload + used, item, (size_t)l);
-					used += (size_t)l;
-				}
-			}
-			CheckersMatch km[4];
-			int kn = _store->listCheckersMatches(u.pubkey, km, 4);
-			for (int i = 0; i < kn; i++) {
-				const int side = matchSideOf(km[i], u.pubkey);
-				const bool is_w = (side == 0);
-				bool my_turn = (km[i].status == GAME_ACTIVE) && side == km[i].turn;
-				const char* opp = is_w ? km[i].black_name : km[i].white_name;
-				char item[36];
-				int l = snprintf(item, sizeof(item), "%sk%u%s%s:%u",
-						 used ? "|" : "", (unsigned)km[i].id,
-						 my_turn ? "*" : "_", opp, (unsigned)km[i].status);
-				if (l > 0 && used + (size_t)l < sizeof(payload)) {
-					memcpy(payload + used, item, (size_t)l);
-					used += (size_t)l;
-				}
-			}
-			payload[used] = '\0';
-			formatB1Reply(reply, cap, "OK", seq, 1, 1, payload);
+			b1ListGames(u, seq, reply, cap);
 			return;
 		}
 		if (strcmp(what, "hof") == 0) {
@@ -1962,43 +2042,7 @@ void BbsEngine::handleClientB1(Session& s, UserRecord& u, int user_idx, uint32_t
 		}
 #endif
 		if (strcmp(what, "rooms") == 0) {
-			RoomInfo local{};
-			const bool has_local = _room_bridge && _room_bridge->getInfo(local) && local.available;
-			RoomDirEntry entries[MAX_KNOWN_ROOMS];
-			int remote_tot = 0;
-			int remote_got = _room_bridge ? _room_bridge->listKnownRooms(1, MAX_KNOWN_ROOMS, entries, remote_tot) : 0;
-			int total = (has_local ? 1 : 0) + remote_got;
-			/* Two per page: three full names do not fit one reply. */
-			int total_pages = total > 0 ? (total + 1) / 2 : 1;
-			if (pg < 1) pg = 1;
-			if (pg > (uint32_t)total_pages) pg = (uint32_t)total_pages;
-			int start = (int)(pg - 1) * 2;
-			int end = start + 2;
-			for (int idx = start; idx < end && idx < total; idx++) {
-				char pk[13];
-				char name_clean[ROOM_NAME_MAX + 1];
-				char kind = 'R';
-				uint32_t age_s = 0;
-				uint8_t hops = 0;
-				if (has_local && idx == 0) {
-					kind = 'L';
-					formatHexPrefix(local.pubkey, 6, pk, sizeof(pk));
-					copyField(local.name, name_clean, sizeof(name_clean));
-				} else {
-					const RoomDirEntry& e = entries[idx - (has_local ? 1 : 0)];
-					formatHexPrefix(e.pubkey, 6, pk, sizeof(pk));
-					copyField(e.name, name_clean, sizeof(name_clean));
-					age_s = (now_secs >= e.last_heard) ? (now_secs - e.last_heard) : 0;
-					hops = e.hops;
-				}
-				char item[64];
-				int l = snprintf(item, sizeof(item), "%s%c:%s:%s:%u:%u",
-						 used ? "|" : "", kind, pk, name_clean,
-						 (unsigned)age_s, (unsigned)hops);
-				appendItem(payload, sizeof(payload), used, item, l, sizeof(item));
-			}
-			payload[used] = '\0';
-			formatB1Reply(reply, cap, "OK", seq, (int)pg, total_pages, payload);
+			b1ListRooms(seq, pg, now_secs, reply, cap);
 			return;
 		}
 		formatB1Reply(reply, cap, "ERR", seq, 0, 0, "BAD_LIST");
@@ -2805,9 +2849,7 @@ void BbsEngine::handleClientB1(Session& s, UserRecord& u, int user_idx, uint32_t
 			formatB1Reply(reply, cap, "ERR", seq, 0, 0, "ROOM_OFF");
 			return;
 		}
-		char pw[20];
-		nextColonField(p, pw, sizeof(pw));
-		const RoomPostResult res = _room_bridge->authenticate(u.pubkey, pw, now_secs);
+		const RoomPostResult res = _room_bridge->authenticate(u.pubkey, p, now_secs);
 		if (res == RoomPostResult::Ok) {
 			s.room_authed = 1;
 			formatB1Reply(reply, cap, "OK", seq, 1, 1, "authed=1");

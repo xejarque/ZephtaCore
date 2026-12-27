@@ -126,6 +126,7 @@
     plain("z.mt.relay.opaque"),
     plain("z.mt.hops"),
     plain("z.mt.nodeinfo"),
+    plain("z.mt.position.interval"),
     plain("z.mt.telemetry"),
     CHANNEL,
     ZERO_HOP,

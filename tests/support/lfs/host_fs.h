@@ -22,6 +22,9 @@ void host_fs_remount(void);
  * power were cut; negative disables. Cleared by host_fs_remount(). */
 void host_fs_cut_after(long ops);
 
+/* ZTC: after n more device reads every further one fails; negative disables. */
+void host_fs_fail_reads_after(long n);
+
 /* Program and erase operations so far. */
 long host_fs_ops(void);
 

@@ -193,7 +193,8 @@
     appendLog('line-rx', `<< [${fromHex.slice(0, 8)}${snrText}] ${text}`);
     tone(1320, 40, 'sine', 0.025);
 
-    if (!text.startsWith('@B1:')) {
+    // Any node can send us a text: only the BBS we talk to answers.
+    if (!text.startsWith('@B1:') || fromHex !== state.selectedPkHex) {
       return;
     }
     const parts = text.split(':');
@@ -364,7 +365,7 @@
         const txt = new TextDecoder().decode(u8.slice(20));
         appendRoomLog('line-rx', pkHex, senderPrefix, ts, txt);
       } else {
-        const txt = new TextDecoder().decode(u8.slice(15));
+        const txt = new TextDecoder().decode(u8.slice(16));
         handleIncomingBbsText(pkHex, txt, ` ${(snrRaw / 4).toFixed(1)}dB`);
       }
       sendCompanionFrame(new Uint8Array([CMD_SYNC_NEXT_MSG]));
@@ -730,9 +731,13 @@
     return out;
   }
 
+  // Chess: c;id;status;side;last;fen. Checkers: k;id;status;turn;[side;]last;board.
+  const GAME_PAYLOAD = /^(c;\d+;\d+;[wb];[^;]*;([^/; ]+\/){7}[^/; ]+( .*)?|k;\d+;\d+;[wb];([wb];)?[^;]*;[wWbB.]{32})$/;
+
   function applyGamePayload(payload) {
+    if (!GAME_PAYLOAD.test(payload)) return;
     const p = payload.split(';');
-    if (p[0] === 'c' && p.length >= 6) {
+    if (p[0] === 'c') {
       const id = Number(p[1]);
       const status = Number(p[2]);
       const fourth = p[3];
@@ -742,7 +747,7 @@
       const mySide = (state.activeGame && state.activeGame.id === id && state.activeGame.kind === 'c')
         ? state.activeGame.mySide : fourth;
       state.activeGame = { kind: 'c', id, status, turn: curTurn, mySide, lastMove: p[4], fenOrBoard: fen };
-    } else if (p[0] === 'k') {
+    } else {
       const id = Number(p[1]);
       const status = Number(p[2]);
       const turn = p[3];
@@ -1352,17 +1357,32 @@
     }
   }
 
+  // Reads of one sync: with its ROOM_INFO they stay under the BBS's 12 requests in 30 s.
+  const ROOM_SYNC_READS = 10;
+
   async function syncLocalBbsRoom(incremental = true) {
     const info = await sendB1('ROOM_INFO');
     if (!info.ok) { el('lbl-room-status').textContent = info.payload; return; }
     const kv = parseKvPayload(info.payload);
     if (kv.on === '0') { el('lbl-room-status').textContent = 'Local BBS Room is off.'; return; }
     el('lbl-room-status').textContent = `${kv.n} [${kv.acc}] posts=${kv.cnt} cli=${kv.cl}`;
-    const arg = (incremental && state.roomLastTs > 0) ? `s=${state.roomLastTs}` : '1';
-    const res = await sendB1(`ROOM_READ:${arg}`);
-    if (!res.ok) { el('lbl-room-status').textContent = res.payload; return; }
-    if (!res.payload) return;
-    for (const item of res.payload.split('|')) {
+    // s=<ts> gives the two oldest posts after ts and how many pages are left: read on from the last one.
+    for (let reads = 1; ; reads++) {
+      const since = incremental ? state.roomLastTs : 0;
+      const res = await sendB1(`ROOM_READ:${since > 0 ? `s=${since}` : '1'}`);
+      if (!res.ok) { el('lbl-room-status').textContent = res.payload; return; }
+      showRoomPosts(kv.pk || 'local', res.payload);
+      const pages = Number(res.pageStr.split('/')[1]) || 1;
+      if (since === 0 || pages <= 1 || state.roomLastTs <= since) return;
+      if (reads === ROOM_SYNC_READS) {
+        el('lbl-room-status').textContent += ' (more posts: sync again)';
+        return;
+      }
+    }
+  }
+
+  function showRoomPosts(roomPk, payload) {
+    for (const item of payload.split('|')) {
       const at = item.indexOf('@');
       const col = item.indexOf(':', at + 1);
       if (at > 0 && col > at) {
@@ -1370,7 +1390,7 @@
         const author = item.slice(at + 1, col);
         const text = item.slice(col + 1);
         if (ts > state.roomLastTs) state.roomLastTs = ts;
-        appendRoomLog('line-rx', kv.pk || 'local', author, ts, text);
+        appendRoomLog('line-rx', roomPk, author, ts, text);
       }
     }
   }

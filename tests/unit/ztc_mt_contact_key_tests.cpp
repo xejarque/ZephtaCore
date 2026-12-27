@@ -46,3 +46,12 @@ TEST(mtckey_loose_remove, "ZTC-MTCKEY-004", "A loose key removed is gone and the
 	CHECK(!keys.get(10, out));
 	CHECK(keys.get(11, out) && out[0] == 2);
 }
+
+TEST(mtckey_nodeinfo_taken, "ZTC-MTCKEY-005", "A NodeInfo from a node whose key is known is taken only with that same key") {
+	const Key first(7), other(9), none(0);
+	CHECK(mt::nodeInfoTaken(nullptr, true, first.b));
+	CHECK(mt::nodeInfoTaken(nullptr, false, none.b));
+	CHECK(mt::nodeInfoTaken(first.b, true, first.b));
+	CHECK(!mt::nodeInfoTaken(first.b, true, other.b));
+	CHECK(!mt::nodeInfoTaken(first.b, false, none.b));
+}

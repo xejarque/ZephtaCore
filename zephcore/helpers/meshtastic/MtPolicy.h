@@ -27,6 +27,48 @@ inline bool createsContact(bool has_name, bool has_key)
 	return has_name && has_key;
 }
 
+/* The last direct texts we sent, so a retry of an earlier one goes out with the id of its
+ * first try: a node drops a frame it already has by (from, id) and would show it twice. */
+class DirectIds {
+public:
+	static constexpr uint8_t kKeep = 4;
+
+	/* The packet id of the first try of the text (node, timestamp), 0 when it is not kept. */
+	uint32_t find(uint32_t node, uint32_t timestamp) const
+	{
+		for (uint8_t i = 0; i < kKeep; i++) {
+			const Sent &s = _sent[(_next + kKeep - 1 - i) % kKeep];
+
+			if (s.id != 0 && s.node == node && s.timestamp == timestamp) {
+				return s.id;
+			}
+		}
+		return 0;
+	}
+	void note(uint32_t node, uint32_t timestamp, uint32_t id)
+	{
+		_sent[_next] = {node, timestamp, id};
+		_next = (uint8_t)((_next + 1) % kKeep);
+	}
+	/* The node could not open id, but remembers it: it would drop a retry with that id and
+	 * still ACK it, so the next retry takes a new one. */
+	void unopened(uint32_t node, uint32_t id)
+	{
+		for (Sent &s : _sent) {
+			if (s.id == id && s.node == node) {
+				s = {};
+			}
+		}
+	}
+
+private:
+	struct Sent {
+		uint32_t node, timestamp, id;
+	};
+	Sent _sent[kKeep] = {};
+	uint8_t _next = 0;
+};
+
 /* A one-shot deadline in milliseconds that may wrap: the NodeInfo and the
  * telemetry we send now and then. */
 class Timer {
@@ -53,6 +95,36 @@ public:
 private:
 	uint32_t _at = 0;
 	bool _on = false;
+};
+
+/* When our position goes out unasked: soon after boot or after its own period changed, then once
+ * a period. A round that could not send it (no position yet, a busy channel, a full queue)
+ * comes again after kRetryMs, as PositionModule keeps trying. now_ms may wrap. */
+class PositionTimer {
+public:
+	static constexpr uint32_t kFirstMs = 30u * 1000u;
+	static constexpr uint32_t kRetryMs = 10u * 60u * 1000u;
+
+	/* period_s 0: off. The period it already has leaves the next round where it was. */
+	void apply(uint32_t now_ms, uint32_t period_s)
+	{
+		if (period_s == _period_s) {
+			return;
+		}
+		_period_s = period_s;
+		if (period_s) {
+			_timer.arm(now_ms, kFirstMs);
+		} else {
+			_timer.stop();
+		}
+	}
+	void done(uint32_t now_ms, bool sent) { _timer.arm(now_ms, sent ? _period_s * 1000u : kRetryMs); }
+	bool due(uint32_t now_ms) const { return _timer.due(now_ms); }
+	const Timer &timer() const { return _timer; }
+
+private:
+	Timer _timer;
+	uint32_t _period_s = 0;
 };
 
 /* Least time between two answers to a position request (PositionModule::allocReply): a

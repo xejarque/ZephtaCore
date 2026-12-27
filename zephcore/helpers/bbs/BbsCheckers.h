@@ -34,7 +34,7 @@ struct CheckersMatch {
 	uint8_t turn;       // 0 = White, 1 = Black
 	uint8_t status;     // GameStatus
 	uint16_t fullmove;
-	uint8_t bot_white;  // vs_bot only: 1 when the bot has White
+	uint8_t bot_white;  // 1 when Black started the match, so with vs_bot the bot has White
 	uint8_t quiet_plies;  // plies since the last capture or man move
 	uint32_t id;
 	uint32_t updated_at;

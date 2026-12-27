@@ -63,6 +63,10 @@ number.
   other. The engine trace must show a frame of the sender heard by the repeater, sent again by the repeater and heard
   by the far node, and nothing heard directly; the repeater's `stats-packets` must count at least the two sends.
 
+- `bbs` (needs `ZTC_BBS_LITE_UF2`): a BBS Lite repeater with its BBS on, placed as for `relay`. One official node waits
+  for its NodeInfo to name it `… ZBBS`, sends it `menu` as a direct message and expects the menu back, then asks
+  `@B1:READ:7:board:1:1:full` of a long post and expects every part (ztc ADR 0054).
+
 `events.json`, `texts.json`, the consoles and, for `relay`, `relay-stats.json` land in
 `$ZTC_LAB/results/mt_official` and `mt_official_relay`; a run clears its own folder first.
 

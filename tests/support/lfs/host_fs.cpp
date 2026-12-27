@@ -11,6 +11,7 @@ constexpr const char *MOUNT = "/lfs";
 uint8_t device[HOST_FS_BLOCK_SIZE * HOST_FS_BLOCK_COUNT];
 long ops;
 long cut_at = -1;
+long reads_left = -1;  // ZTC
 lfs_t volume;
 bool mounted;
 
@@ -18,6 +19,8 @@ bool power_lost() { return cut_at >= 0 && ops >= cut_at; }
 
 int bd_read(const lfs_config *, lfs_block_t block, lfs_off_t off, void *buf, lfs_size_t size)
 {
+	if (reads_left == 0) return LFS_ERR_IO;  // ZTC
+	if (reads_left > 0) reads_left--;
 	std::memcpy(buf, device + block * HOST_FS_BLOCK_SIZE + off, size);
 	return 0;
 }
@@ -100,6 +103,7 @@ void host_fs_remount(void)
 	mount();
 }
 
+void host_fs_fail_reads_after(long n) { reads_left = n; }  // ZTC
 void host_fs_cut_after(long n) { cut_at = n < 0 ? -1 : ops + n; }
 long host_fs_ops(void) { return ops; }
 uint8_t *host_fs_image(void) { return device; }

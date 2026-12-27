@@ -65,6 +65,7 @@ struct RepeaterPrefs {
 	uint8_t psk_len;       /* 1: the default key, whose byte is psk[0] */
 	uint8_t psk[kPskMax];
 	uint32_t nodeinfo_s;
+	uint32_t position_s;
 	uint32_t telemetry_s;
 	char channel[kChannelNameMax + 1];
 	ChannelEntry channels[kTableMax];  /* a companion's channels, see ztc ADR 0015 */
@@ -152,6 +153,7 @@ inline void sanitize(RepeaterPrefs &p)
 		p.psk[0] = 1;
 	}
 	p.nodeinfo_s = clampInterval(p.nodeinfo_s, 600, 604800);
+	p.position_s = clampInterval(p.position_s, 600, 604800);
 	p.telemetry_s = clampInterval(p.telemetry_s, 60, 86400);
 	for (auto &e : p.channels) {
 		e.name[kChannelNameMax] = '\0';
@@ -184,6 +186,7 @@ inline void setDefaults(RepeaterPrefs &p, uint8_t hops, uint8_t relay, uint8_t r
 	p.psk_len = 1;
 	p.psk[0] = 1;
 	p.nodeinfo_s = 43200;
+	p.position_s = 86400;
 	sanitize(p);
 }
 

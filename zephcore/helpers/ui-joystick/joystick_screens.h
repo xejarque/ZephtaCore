@@ -274,6 +274,7 @@ class BLECodeScreen : public UIScreen {
 	int _digit_sel;
 public:
 	BLECodeScreen(JoystickUITask *task);
+	void loadPin();  /* ZTC: the PIN in force, saved or not */
 	int render(JoystickDisplay &display) override;
 	bool handleInput(char c) override;
 };

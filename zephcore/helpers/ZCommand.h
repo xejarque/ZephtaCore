@@ -107,6 +107,7 @@ inline constexpr Help kHelp[] = {
 	{"mt.zerohop.clear", "Clear the fixed node list.", Mode::Action},
 	{"mt.nodeinfo", "Queue NodeInfo now (60 s cooldown).", Mode::Direct},
 	{"mt.nodeinfo.interval", "[seconds] Broadcast interval (0 off, 600-604800).", Mode::Setting, "mt.nodeinfo"},
+	{"mt.position.interval", "[seconds] Position interval (0 off, 600-604800).", Mode::Setting},
 	{"mt.telemetry", "the metrics interval in seconds (0 off, 60-86400). Repeater.", Mode::Setting},
 	{"mt.channel", "[<name> [default|<base64 key>]] Primary channel (repeater). Lists channels on a companion.", Mode::Setting},
 	{"mt.channel.add", "Add <name> [default|<base64 key>] (companion, max 8).", Mode::Required},

@@ -9,6 +9,7 @@
 
 #include <helpers/meshtastic/MtConfig.h>
 #include <helpers/meshtastic/MtDiscriminate.h>
+#include <helpers/meshtastic/MtPosition.h>
 #include <stdio.h>
 #include <mesh/ContentionTracker.h>
 #include <mesh/Utils.h>
@@ -103,7 +104,6 @@ void MtRelayPort::renameSelf(mt::Bridge &bridge, const char *name)
 	bridge.setNames(name, short_name);
 }
 
-static constexpr uint32_t kFirstNodeInfoMs = 30000;
 static constexpr uint32_t kFirstTelemetryMs = 60000;
 
 MtRelayPort::Policy MtRelayPort::policyFor(const mt::RepeaterPrefs &p)
@@ -112,14 +112,12 @@ MtRelayPort::Policy MtRelayPort::policyFor(const mt::RepeaterPrefs &p)
 		p.zerohop == mt::ZEROHOP_AUTO, p.zerohop_nodes};
 }
 
-bool MtRelayPort::advertPosition(const NodePrefs &p, uint32_t now_s, mt::Position &pos)
+bool MtRelayPort::advertPosition(const NodePrefs &p, double live_lat, double live_lon, uint32_t now_s,
+				 mt::Position &pos)
 {
-	if (p.advert_loc_policy == ADVERT_LOC_NONE || (p.node_lat == 0 && p.node_lon == 0)) {
+	if (!mt::advertLatLon(p, live_lat, live_lon, pos)) {
 		return false;
 	}
-	pos.has_lat = pos.has_lon = true;
-	pos.lat_i = (int32_t)(p.node_lat * 1e7);
-	pos.lon_i = (int32_t)(p.node_lon * 1e7);
 	pos.time = now_s > kClockSetAfter ? now_s : 0;
 	return true;
 }
@@ -134,11 +132,8 @@ void MtRelayPort::apply(const mt::RepeaterPrefs &p)
 
 void MtRelayPort::arm(uint32_t now_ms, const mt::RepeaterPrefs &p)
 {
-	if (p.enable && p.nodeinfo_s) {
-		_nodeinfo.arm(now_ms, kFirstNodeInfoMs);
-	} else {
-		_nodeinfo.stop();
-	}
+	_nodeinfo.changed(now_ms, p.enable && p.nodeinfo_s);
+	_position.apply(now_ms, p.enable ? p.position_s : 0);
 	if (p.enable && p.telemetry_s) {
 		_telemetry.arm(now_ms, kFirstTelemetryMs);
 	} else {
@@ -148,14 +143,24 @@ void MtRelayPort::arm(uint32_t now_ms, const mt::RepeaterPrefs &p)
 
 bool MtRelayPort::sendNodeInfo(uint8_t channel, uint32_t now_ms, const mt::RepeaterPrefs &p)
 {
-	if (!nodeInfoClear(now_ms, p, true)) {
+	return broadcastNodeInfo(channel, now_ms, p, true);
+}
+
+bool MtRelayPort::broadcastNodeInfo(uint8_t channel, uint32_t now_ms, const mt::RepeaterPrefs &p,
+				    bool short_timeout)
+{
+	if (!nodeInfoClear(now_ms, p, short_timeout)) {
 		return false;
 	}
 
 	uint8_t frame[mt::kMaxTxFrame];
 	const size_t n = _bridge.buildNodeInfo(channel, frame, sizeof(frame));
 
-	return n > 0 && sendNodeInfoFrame(frame, n, now_ms, mt::OwnFrame::Message);
+	if (n == 0 || !sendNodeInfoFrame(frame, n, now_ms, mt::OwnFrame::Message)) {
+		return false;
+	}
+	_nodeinfo.announced();
+	return true;
 }
 
 void MtRelayPort::tick(uint32_t now_ms, const mt::RepeaterPrefs &p, uint8_t channel, Source &src)
@@ -163,18 +168,12 @@ void MtRelayPort::tick(uint32_t now_ms, const mt::RepeaterPrefs &p, uint8_t chan
 	uint8_t frame[mt::kMaxTxFrame];
 
 	if (_nodeinfo.due(now_ms)) {
-		_nodeinfo.rearm(now_ms, p.enable, p.nodeinfo_s);
-		size_t n;
-
-		if (nodeInfoClear(now_ms, p, false) &&
-		    (n = _bridge.buildNodeInfo(channel, frame, sizeof(frame))) > 0) {
-			sendNodeInfoFrame(frame, n, now_ms, mt::OwnFrame::Message);
-		}
-		mt::Position pos = {};
-
-		if (src.position(pos) && (n = _bridge.buildPosition(channel, pos, frame, sizeof(frame))) > 0) {
-			send(frame, n);
-		}
+		broadcastNodeInfo(channel, now_ms, p, false);
+		_nodeinfo.done(now_ms, p.enable ? p.nodeinfo_s : 0,
+			       _nodeinfo_gate.waitMs(now_ms, nodeInfoTimeout(p)));
+	}
+	if (_position.due(now_ms)) {
+		_position.done(now_ms, sendPosition(channel, now_ms, src));
 	}
 	if (_telemetry.due(now_ms)) {
 		_telemetry.rearm(now_ms, p.enable, p.telemetry_s);
@@ -194,6 +193,21 @@ static uint32_t uptimeS()
 
 /* Channel utilisation above which no NodeInfo goes out (AirTime::max_channel_util_percent). */
 static constexpr uint32_t kNodeInfoMaxUtil = 40;
+/* The same for our position (AirTime::polite_channel_util_percent). */
+static constexpr uint32_t kPositionMaxUtil = 25;
+
+bool MtRelayPort::sendPosition(uint8_t channel, uint32_t now_ms, Source &src)
+{
+	uint8_t frame[mt::kMaxTxFrame];
+	mt::Position pos = {};
+
+	if (!_util.below(now_ms, kPositionMaxUtil) || !src.position(pos)) {
+		return false;
+	}
+	const size_t n = _bridge.buildPosition(channel, pos, frame, sizeof(frame));
+
+	return n > 0 && send(frame, n);
+}
 
 void MtRelayPort::noteAirtime(uint32_t now_ms, uint32_t heard_ms)
 {
@@ -201,14 +215,18 @@ void MtRelayPort::noteAirtime(uint32_t now_ms, uint32_t heard_ms)
 	_mt_util.note(now_ms, _mesh.getForeignAirTime() + heard_ms);
 }
 
-bool MtRelayPort::nodeInfoClear(uint32_t now_ms, const mt::RepeaterPrefs &p, bool short_timeout)
+uint32_t MtRelayPort::nodeInfoTimeout(const mt::RepeaterPrefs &p) const
 {
 	const mesh::Radio *radio = _mesh.getRadio();
-	const uint32_t timeout = mt::nodeInfoTimeoutMs(p.role, _online.count(uptimeS()),
-						       radio->getActiveSpreadingFactor(),
-						       radio->getActiveBandwidthKHzX10() / 10.0f);
 
-	return _util.below(now_ms, kNodeInfoMaxUtil) && _nodeinfo_gate.clear(now_ms, timeout, short_timeout);
+	return mt::nodeInfoTimeoutMs(p.role, _online.count(uptimeS()), radio->getActiveSpreadingFactor(),
+				     radio->getActiveBandwidthKHzX10() / 10.0f);
+}
+
+bool MtRelayPort::nodeInfoClear(uint32_t now_ms, const mt::RepeaterPrefs &p, bool short_timeout)
+{
+	return _util.below(now_ms, kNodeInfoMaxUtil) &&
+	       _nodeinfo_gate.clear(now_ms, nodeInfoTimeout(p), short_timeout);
 }
 
 bool MtRelayPort::sendNodeInfoFrame(const uint8_t *frame, size_t len, uint32_t now_ms, mt::OwnFrame kind)
@@ -371,15 +389,16 @@ bool MtRelayPort::isOnline(uint32_t node) const
 
 bool MtRelayPort::nextAt(uint32_t &at_ms) const
 {
-	if (_nodeinfo.armed() && _telemetry.armed()) {
-		at_ms = (int32_t)(_telemetry.at() - _nodeinfo.at()) < 0 ? _telemetry.at() : _nodeinfo.at();
-		return true;
+	const mt::Timer *const timers[] = {&_nodeinfo.timer(), &_position.timer(), &_telemetry};
+	bool planned = false;
+
+	for (const mt::Timer *t : timers) {
+		if (t->armed() && (!planned || (int32_t)(t->at() - at_ms) < 0)) {
+			at_ms = t->at();
+			planned = true;
+		}
 	}
-	if (_nodeinfo.armed() || _telemetry.armed()) {
-		at_ms = _nodeinfo.armed() ? _nodeinfo.at() : _telemetry.at();
-		return true;
-	}
-	return false;
+	return planned;
 }
 
 void MtRelayPort::formatStats(char *out, size_t cap) const

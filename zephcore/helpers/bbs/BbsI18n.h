@@ -20,6 +20,7 @@ enum StrId : uint8_t {
 	STR_HELP_2,
 	STR_BANNED,
 	STR_RATE_LIMIT,
+	STR_USERS_FULL,
 	STR_READ_ONLY,
 	STR_PRIVATE_LOCK,
 	STR_PASS_OK,
@@ -56,6 +57,9 @@ enum StrId : uint8_t {
 	STR_ROOM_POST_OK,
 	STR_ROOM_EMPTY,
 	STR_ROOMS_EMPTY,
+	STR_NOT_FOUND,
+	STR_DEL_ERR,
+	STR_CUT,
 	STR_COUNT
 };
 
@@ -66,10 +70,11 @@ inline const char* tr(uint8_t lang, StrId id)
 		"1.Tablones 2.Mail 3.Nodo",
 		"4.Muro/Enc 5.Juegos 6.Info",
 		"7.Feeds 0.Who/Lang (?=ayuda)",
-		"Atajos: /boards /read B /post B T /mail /send @u T /room /say",
+		"Atajos: /boards /read B /r B # /post B T /mail /send @u T /room /say",
 		"/rooms /node /wall /polls /info /who /wordle /hangman /bj /trivia /hof /lang",
 		"Acceso denegado: usuario baneado.",
 		"Espera un poco (limite de envio).",
+		"BBS llena: no quedan plazas de usuario. Prueba otro dia.",
 		"BBS solo lectura. Usa /pass <clave> si tienes acceso.",
 		"BBS privada. Envia: /pass <clave>",
 		"Acceso concedido!",
@@ -96,7 +101,7 @@ inline const char* tr(uint8_t lang, StrId id)
 		"Este nodo no tiene feeds WiFi.",
 		"Solo SysOp.",
 		"SysOp OK.",
-		"Buzones llenos de correo sin leer; prueba mas tarde.",
+		"Buzon lleno de correo sin leer; prueba mas tarde.",
 		"Tienes demasiados correos sin leer pendientes.",
 		"Encuesta completa: no admite mas votos.",
 		"No se pudo guardar el cambio.",
@@ -106,6 +111,9 @@ inline const char* tr(uint8_t lang, StrId id)
 		"Publicado en la sala.",
 		"Sala vacia.",
 		"Sin salas conocidas aun.",
+		"No encontrado.",
+		"No se pudo borrar.",
+		" Recortado a %u bytes.",
 	};
 
 	static constexpr const char* const kEn[STR_COUNT] = {
@@ -113,10 +121,11 @@ inline const char* tr(uint8_t lang, StrId id)
 		"1.Boards 2.Mail 3.Node",
 		"4.Wall/Polls 5.Games 6.Info",
 		"7.Feeds 0.Who/Lang (?=help)",
-		"Cmds: /boards /read B /post B T /mail /send @u T /room /say",
+		"Cmds: /boards /read B /r B # /post B T /mail /send @u T /room /say",
 		"/rooms /node /wall /polls /info /who /wordle /hangman /bj /trivia /hof /lang",
 		"Access denied: banned user.",
 		"Slow down (rate limit).",
+		"BBS full: no user places left. Try another day.",
 		"Read-only BBS. Use /pass <key> if allowed.",
 		"Private BBS. Send: /pass <key>",
 		"Access granted!",
@@ -143,7 +152,7 @@ inline const char* tr(uint8_t lang, StrId id)
 		"This node has no WiFi feeds.",
 		"SysOp only.",
 		"SysOp OK.",
-		"Mail store full of unread mail; try later.",
+		"Mailbox full of unread mail; try later.",
 		"Too many of your mails are still unread.",
 		"Poll is full: no more votes.",
 		"Could not save the change.",
@@ -153,6 +162,9 @@ inline const char* tr(uint8_t lang, StrId id)
 		"Posted to room.",
 		"Room is empty.",
 		"No known rooms yet.",
+		"Not found.",
+		"Could not delete.",
+		" Cut to %u bytes.",
 	};
 
 	const size_t idx = (size_t)id;

@@ -25,8 +25,17 @@ execute_process(COMMAND "${Python3_EXECUTABLE}" "${ZTC_SX_HAL_EXTRACT}"
   "${SX126X_PATCH}" "${ZTC_LORA_RADIO_PATCH}" "${CMAKE_CURRENT_BINARY_DIR}/ztc_sx_hal.inc"
   COMMAND_ERROR_IS_FATAL ANY)
 
+set(ZTC_ROLES_EXTRACT "${CMAKE_CURRENT_LIST_DIR}/support/ztc_extract_roles.py")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+  "${ZTC_ROLES_EXTRACT}" "${PRODUCTION}/app/RepeaterMesh.cpp" "${PRODUCTION}/app/RepeaterRoom.cpp"
+  "${PRODUCTION}/app/RoomServerMesh.cpp" "${PRODUCTION}/app/SensorMesh.cpp"
+  "${PRODUCTION}/helpers/CommonCLI.cpp")
+execute_process(COMMAND "${Python3_EXECUTABLE}" "${ZTC_ROLES_EXTRACT}"
+  "${PRODUCTION}" "${CMAKE_CURRENT_BINARY_DIR}" COMMAND_ERROR_IS_FATAL ANY)
+
 target_sources(zephcore_unit PRIVATE
   unit/ztc_sx_hal_tests.cpp
+  unit/ztc_room_tests.cpp
   unit/ztc_sx_sync_tests.cpp
   unit/foreign_relay_tests.cpp
   unit/meshtastic_tests.cpp
@@ -44,7 +53,11 @@ target_sources(zephcore_unit PRIVATE
   unit/region_pages_tests.cpp
   unit/vroom_tests.cpp
   ${PRODUCTION}/helpers/SharedSecretCache.cpp
+  unit/ztc_ble_link_tests.cpp
+  unit/ztc_ble_passkey_tests.cpp
   unit/ztc_chat_tests.cpp
+  unit/ztc_cli_line_tests.cpp
+  unit/ztc_cli_replay_tests.cpp
   unit/ztc_dispatcher_tests.cpp
   unit/ztc_esp32_usb_tests.cpp
   unit/ztc_lora_timing_tests.cpp
@@ -55,6 +68,7 @@ target_sources(zephcore_unit PRIVATE
   unit/ztc_prefs_json_tests.cpp
   unit/ztc_radio_tests.cpp
   unit/ztc_timesync_tests.cpp
+  unit/ztc_ui_text_tests.cpp
   unit/ztc_bbs_tests.cpp
   unit/ztc_advert_default_tests.cpp
   unit/ztc_vsx_tests.cpp
@@ -95,7 +109,9 @@ target_include_directories(zephcore_unit PRIVATE
 # Contact chunk conversion on the pinned LittleFS.
 if(TARGET zephcore_fs_unit)
   target_sources(zephcore_fs_unit PRIVATE
+    unit/ztc_channel_file_tests.cpp
     unit/ztc_contact_chunks_tests.cpp
+    ${PRODUCTION}/adapters/datastore/ChannelFile.c
     ${PRODUCTION}/adapters/datastore/ContactChunks.c
   )
 endif()
@@ -106,3 +122,12 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ZTC_LR_DRIVER}
 execute_process(COMMAND "${Python3_EXECUTABLE}" "${ZTC_LR_EXTRACT}"
   "${ZTC_LR_DRIVER}" "${CMAKE_CURRENT_BINARY_DIR}/ztc_lr_tx.inc" COMMAND_ERROR_IS_FATAL ANY)
 target_sources(zephcore_unit PRIVATE support/ztc_lr_irq_bus.c support/ztc_lr_bus.c unit/ztc_lr_tx_tests.cpp)
+
+set(ZTC_LR_RX_EXTRACT "${CMAKE_CURRENT_LIST_DIR}/support/ztc_extract_lr_rx.py")
+set(ZTC_LR20_DRIVER "${PRODUCTION}/patches/zephyr-new/drivers/lora/lr20xx/lr20xx_lora.c")
+set(ZTC_RADIO_ADAPTER "${PRODUCTION}/adapters/radio/LoRaRadio.cpp")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+  "${ZTC_LR_RX_EXTRACT}" "${ZTC_LR20_DRIVER}" "${ZTC_RADIO_ADAPTER}")
+execute_process(COMMAND "${Python3_EXECUTABLE}" "${ZTC_LR_RX_EXTRACT}" "${ZTC_LR_DRIVER}" "${ZTC_LR20_DRIVER}"
+  "${SX126X_PATCH}" "${ZTC_RADIO_ADAPTER}" "${CMAKE_CURRENT_BINARY_DIR}" COMMAND_ERROR_IS_FATAL ANY)
+target_sources(zephcore_unit PRIVATE unit/ztc_lr_rx_tests.cpp)

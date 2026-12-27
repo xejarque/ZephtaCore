@@ -10,7 +10,9 @@
 
 #if IS_ENABLED(CONFIG_ZEPHTACORE_MESHTASTIC)
 
+#include <adapters/sensors/ZephyrSensorManager.h>
 #include <helpers/meshtastic/MtConfig.h>
+#include <helpers/meshtastic/MtContactKey.h>
 #include <helpers/battery_curve.h>
 #include <Serial.h>
 #include <stdio.h>
@@ -25,7 +27,7 @@ static constexpr uint8_t kBotChannel = 1;
 /* The position MeshCore adverts carry, the battery and the radio's utilisation. */
 bool RepeaterMesh::MtSource::position(mt::Position &pos)
 {
-	return MtRelayPort::advertPosition(m._prefs, m.getRTCClock()->getCurrentTime(), pos);
+	return MtRelayPort::advertPosition(m._prefs, sensors.node_lat, sensors.node_lon, m.getRTCClock()->getCurrentTime(), pos);
 }
 
 /* Channel utilisation is the share of the time since the last report that the
@@ -59,6 +61,44 @@ bool RepeaterMesh::MtSource::metrics(mt::DeviceMetrics &d)
 	return true;
 }
 
+/* A companion adds " (MT)" to a contact name and cuts it at 31 bytes: the BBS suffix stays. */
+static constexpr size_t kMtBbsNameCap = 27;
+
+const char *RepeaterMesh::mtNodeName(char *buf, size_t cap) const
+{
+#if IS_ENABLED(CONFIG_ZEPHCORE_REPEATER_BBS)
+	if (_bbs_running) {
+		bbs::formatBbsName(_prefs.node_name, _prefs.bbs.access, buf, cap);
+		return buf;
+	}
+#endif
+	(void)buf; (void)cap;
+	return _prefs.node_name;
+}
+
+/* Only the BBS answers a direct message to a repeater. */
+bool RepeaterMesh::mtTakesMessages() const
+{
+#if IS_ENABLED(CONFIG_ZEPHCORE_REPEATER_BBS)
+	return _bbs_running;
+#else
+	return false;
+#endif
+}
+
+/* The name changed: our NodeInfo says so as soon as its gate lets it. */
+void RepeaterMesh::mtRefreshName()
+{
+	char name[kMtBbsNameCap];
+
+	if (!_mt_ready) {
+		return;
+	}
+	MtRelayPort::renameSelf(_mt, mtNodeName(name, sizeof(name)));
+	_mt.setTakesMessages(mtTakesMessages());
+	_mtport.arm((uint32_t)_ms->getMillis(), _prefs.mt);
+}
+
 /* Pushes our settings into the bridge; also the first start. */
 void RepeaterMesh::mtApplyPrefs()
 {
@@ -66,13 +106,16 @@ void RepeaterMesh::mtApplyPrefs()
 
 	_radio->setMtListen(p.enable != 0);
 	_mt.setScreen(&_mt_screen);
+	char name[kMtBbsNameCap];
+
 	if (!_mt_ready) {
-		MtRelayPort::initSelf(_mt, self_id, _prefs.node_name, *getRNG());
+		MtRelayPort::initSelf(_mt, self_id, mtNodeName(name, sizeof(name)), *getRNG());
 		MtRelayPort::initPki(_mt, self_id);
 		_mt_ready = true;
 	} else {
-		MtRelayPort::renameSelf(_mt, _prefs.node_name);
+		MtRelayPort::renameSelf(_mt, mtNodeName(name, sizeof(name)));
 	}
+	_mt.setTakesMessages(mtTakesMessages());
 	_mtport.apply(p);
 	mtSetChannels();
 	_mtport.arm((uint32_t)_ms->getMillis(), p);
@@ -108,9 +151,6 @@ void RepeaterMesh::mtStoreKey(uint32_t node, const uint8_t key[32])
 	case MTKEY_STORED:
 		LOG_INF("mt: key of %08x stored", (unsigned)node);
 		break;
-	case MTKEY_CONFLICT:
-		LOG_WRN("mt: node %08x sent another key, keeping the first", (unsigned)node);
-		break;
 	case MTKEY_FAILED:
 		LOG_WRN("mt: key of %08x not stored", (unsigned)node);
 		break;
@@ -130,9 +170,16 @@ void RepeaterMesh::mtSendAck(uint32_t to, uint32_t request_id, uint8_t hop_limit
 
 void RepeaterMesh::MtSink::onNodeInfo(uint32_t from, const mt::User &user)
 {
+	uint8_t known[32];
+	const bool has_known = m._store->getMtKey(from, known);
+
+	if (!mt::nodeInfoTaken(has_known ? known : nullptr, user.has_public_key, user.public_key)) {
+		LOG_WRN("mt: NodeInfo of %08x without its known key, dropped", (unsigned)from);
+		return;
+	}
 	m._mtport.neighbours().setName(from, user.short_name);
 	m._mtport.noteRole(from, user.role);
-	if (user.has_public_key) {
+	if (user.has_public_key && !has_known) {
 		m.mtStoreKey(from, user.public_key);
 	}
 }
@@ -166,12 +213,19 @@ bool RepeaterMesh::MtSink::peerKey(uint32_t node, uint8_t key[32])
 	return m._store->getMtKey(node, key);
 }
 
-/* A repeater shows no message, but acknowledges it as a router does. */
+/* With the BBS on, a direct message is a request to it. Else a repeater shows no message, but
+ * acknowledges it as a router does. */
 bool RepeaterMesh::MtSink::onDirectText(uint32_t from, uint32_t id, uint32_t reply_id, bool want_ack,
 					const char *text, size_t len, int8_t snr_x4, uint8_t hops,
 					uint8_t ack_hops)
 {
 	(void)reply_id; (void)text; (void)len; (void)snr_x4; (void)hops;
+#if IS_ENABLED(CONFIG_ZEPHCORE_REPEATER_BBS)
+	/* Not taken: no ACK, and the sender's next copy is offered again. */
+	if (m._bbs_running && !m.bbsMtAccept(from, text, len, snr_x4, hops, ack_hops)) {
+		return false;
+	}
+#endif
 	if (want_ack) {
 		m.mtSendAck(from, id, ack_hops);
 	}
@@ -190,7 +244,13 @@ void RepeaterMesh::MtSink::onAckForAck(uint32_t from, uint32_t request_id)
 
 void RepeaterMesh::MtSink::onAck(uint32_t from, uint32_t request_id, uint32_t error_reason)
 {
+#if IS_ENABLED(CONFIG_ZEPHCORE_REPEATER_BBS)
+	if (error_reason == 0) {
+		m._bbs_retry.ackMt(from, request_id);
+	}
+#else
 	(void)request_id;
+#endif
 	if (error_reason == mt::ROUTING_PKI_UNKNOWN_PUBKEY) {
 		m._mtport.sendNodeInfoSoon(from, kPrimaryChannel, (uint32_t)m._ms->getMillis(), m._prefs.mt);
 	}

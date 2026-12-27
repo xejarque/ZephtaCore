@@ -78,10 +78,16 @@ struct SharedEntry {
 	uint8_t owned;
 };
 
-/* Only one board is active on the main thread. Each scan starts a new member lifetime. */
+struct MailKey {
+	uint32_t offset;
+	uint32_t id;
+};
+
+/* Only one board or mailbox is active on the main thread. Each scan starts a new member lifetime. */
 union BoardScratch {
 	PostKey keys[MAX_POSTS_PER_BOARD];
 	SharedEntry entries[SHARED_POSTS];
+	MailKey mails[MAX_MAIL];
 
 	PostKey* local()
 	{
@@ -94,13 +100,24 @@ union BoardScratch {
 		entries[0].seq = 0;
 		return entries;
 	}
+
+	MailKey* mail()
+	{
+		mails[0].id = 0;
+		return mails;
+	}
 };
+
+/* Local posts one new post can take the place of: enough of the shortest for the longest one. */
+static constexpr unsigned POST_VICTIMS = 4;
+static_assert(POST_VICTIMS * (PackedMessage<BoardPost>::prefix + 4) >= sizeof(PackedMessage<BoardPost>),
+	      "the longest post must fit in the place of POST_VICTIMS short ones");
 
 // One sorted page in RAM. The packed file remains the only persistent index.
 struct PostWindow {
 	PostKey* keys;
 	PostKey after{};
-	PostKey victim{};
+	PostKey victims[POST_VICTIMS] = {};  // the first ones to give up, in that order
 	uint32_t highest = 0;
 	uint16_t live = 0;
 	uint16_t size = 0;
@@ -108,6 +125,11 @@ struct PostWindow {
 	explicit PostWindow(PostKey* buffer) : keys(buffer) {}
 	void accept(PostKey key);
 	void sort();
+};
+
+struct RecordCut {
+	uint32_t offset;
+	uint32_t len;
 };
 
 class Backend {
@@ -124,10 +146,12 @@ public:
 	virtual bool replaceFile(const char* rel_path, const void* head, size_t head_len,
 				 const void* body, size_t body_len) = 0;
 	/* Keep the existing records around one replacement or append, committing the
-	 * new header and record in the same atomic replacement. */
+	 * new header and record in the same atomic replacement. It also leaves out
+	 * the cuts, which come after the replaced record in file order. */
 	virtual bool replaceRecord(const char* rel_path, const void* head, size_t head_len,
 				   uint32_t offset, const void* record, size_t record_len,
-				   uint32_t end, size_t removed = 0) = 0;
+				   uint32_t end, size_t removed = 0,
+				   const RecordCut* cuts = nullptr, unsigned cut_count = 0) = 0;
 	virtual bool writeFileAt(const char* rel_path, uint32_t offset, const void* data, size_t len) = 0;
 	virtual bool removeFile(const char* rel_path) = 0;
 	/* Moves a file in one step, replacing to when it exists. */
@@ -183,7 +207,8 @@ public:
 	int findUserByHexPrefix(const char* hex) const;
 	const UserRecord* getUser(int idx) const;
 	UserRecord* getUserMut(int idx);
-	/* A known user only has last_seen touched (written by flush()); a new one marks users dirty. */
+	/* A known user only has last_seen touched (written by flush()); a new one marks users dirty.
+	 * -1 when the table is full and nobody can be evicted. */
 	int upsertUser(const uint8_t* pubkey, const char* default_name, uint8_t default_lang,
 		       uint32_t now, bool* is_new = nullptr);
 	/* Fails for an invalid, taken or reserved ("SysOp") handle. */
@@ -258,6 +283,7 @@ public:
 	const BulletinRecord* getBulletinByKey(const char* key) const;
 
 	/* Games & Hall of Fame (Phase 2) */
+	/* bot_white: the caller has Black, against the bot or a user. 0 with no place left. */
 	uint32_t createChessMatch(const uint8_t* white_pub, const char* white_name,
 				  const uint8_t* black_pub, const char* black_name,
 				  bool vs_bot, bool bot_white, uint32_t now);
@@ -352,6 +378,9 @@ private:
 	uint32_t _next_media_id = 1;
 #endif
 
+	/* The user did something of its own: it is no longer among the first to evict. */
+	void keepUser(int idx);
+
 	UserRecord _users[MAX_USERS];
 	BoardMeta _boards[MAX_BOARDS];
 	uint8_t _indexed_board = 0;
@@ -359,7 +388,7 @@ private:
 	uint16_t _window_start = 0;
 	uint16_t _window_size = 0;
 	uint32_t _highest_seq = 0;
-	PostKey _victim{};
+	PostKey _victims[POST_VICTIMS] = {};
 	bool indexBoard(uint8_t board, const char* path, const FileHeader& hdr, unsigned rank = 0);
 	bool findPost(uint8_t board, uint32_t seq, BoardPost& post, char (&path)[32], uint32_t& offset);
 	PostKey* _post_keys = nullptr;

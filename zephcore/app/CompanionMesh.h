@@ -7,6 +7,7 @@
 
 /* ZTC: Companion extensions (OfflineQueue, NeighbourList, PingBot, UI dashboard, Meshtastic) */
 #include <helpers/ContactChange.h>
+#include <helpers/CliReplay.h>
 #include <helpers/RateLimiter.h>
 #include <helpers/BaseChatMesh.h>
 #include <helpers/BaseSerialInterface.h>
@@ -23,6 +24,7 @@
 #include <zephyr/kernel.h>
 #if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)  /* ZTC */
 #include <helpers/bbs/BbsModemFraming.h>
+#include <helpers/bbs/BbsModemResend.h>
 #endif
 
 #if IS_ENABLED(CONFIG_ZEPHTACORE_MESHTASTIC)
@@ -30,6 +32,7 @@
 #include "MtRelayPort.h"
 #include <helpers/meshtastic/MtPolicy.h>
 #include <helpers/meshtastic/MtContactKey.h>
+#include <helpers/meshtastic/MtContactRekey.h>
 #include <helpers/meshtastic/MtKeyCache.h>
 #endif
 
@@ -405,14 +408,7 @@ private:
 	static constexpr int MT_RELAYS_KEEP = 8;
 	MtSent _mt_sent[MT_SENT_KEEP] = {};
 	uint8_t _mt_sent_next = 0;
-	/* The last direct texts we sent, so a retry of an earlier one goes out with the id of its
-	 * first try: a node drops a frame it already has by (from, id) and would show it twice. */
-	struct MtDirect {
-		uint32_t node, timestamp, id;
-	};
-	static constexpr int MT_DIRECT_KEEP = 4;
-	MtDirect _mt_direct[MT_DIRECT_KEEP] = {};
-	uint8_t _mt_direct_next = 0;
+	mt::DirectIds _mt_direct;
 	/* Who wrote the last texts on Meshtastic channels (ours included), by Meshtastic
 	 * packet id: a reply names its target by id in Meshtastic and by "@[name] "
 	 * in MeshCore. */
@@ -453,9 +449,9 @@ private:
 	/* A retry (attempt > 0 of the same timestamp) goes out with the packet id of the first try. */
 	bool mtSendDirectText(const ContactInfo &contact, uint32_t timestamp, uint8_t attempt,
 			      const char *text, size_t len, bool &sent, uint32_t &ack);
-	/* The packet id of the first try of the direct text (node, timestamp), 0 when it is not kept. */
-	uint32_t mtDirectId(uint32_t node, uint32_t timestamp) const;
-	void mtNoteDirect(uint32_t node, uint32_t timestamp, uint32_t id);
+	struct AckEntry;
+	/* The pending ACK of our packet id, null unless it went to node. */
+	AckEntry *mtPendingAck(uint32_t node, uint32_t id);
 	/* The Meshtastic contact of a node, null when there is none. */
 	ContactInfo *mtContactOf(uint32_t node);
 	/* The node's X25519 public key, from its contact or among the loose keys. */
@@ -477,6 +473,8 @@ public:
 	static constexpr uint8_t MT_DEFAULTS_REV = 2;
 	/* How long the app waits for the ACK of a message to a Meshtastic node. */
 	static constexpr uint32_t MT_ACK_TIMEOUT_MS = 20000;
+	/* After self_id changed: moves the Meshtastic contacts to its keys. */
+	void mtRekeyContacts();
 	/* Adds the channels of CONFIG_ZEPHTACORE_DEFAULT_CHANNELS that are not in the list. */
 	void mtAddDefaultChannels();
 	/* mt.* settings changed through the CLI, and its stats. */
@@ -525,6 +523,10 @@ private:
 		char client_seq[12];
 	};
 	BbsRequest _bbs_requests[16]{};
+	bbs::ModemResend _bbs_resend{};
+	int bbsModemTransmit(ContactInfo &contact, uint32_t timestamp, uint8_t attempt,
+			     const char *text, uint32_t &ack, uint32_t &timeout);
+	void bbsModemResendStep();
 	uint32_t _bbs_wire_seq = 0;
 	unsigned _bbs_request_next = 0;
 	int _bbs_contacts_next = 0;
@@ -586,6 +588,7 @@ private:
 			      uint32_t &ack, uint32_t &timeout);
 	RouteHold _route_hold;      /* routes that delivered (LLD 06) */
 	TextRepeats _text_repeats;  /* received texts, for a lost ACK (LLD 06) */
+	CliReplay _cli_replay;      /* ZTC: remote CLI commands already run */
 
 	AdvertPath _advert_paths[ADVERT_PATH_TABLE_SIZE];
 
@@ -617,7 +620,7 @@ private:
 
 	void markContactsDirty(bool substantive = true);
 	void markChannelsDirty();
-	void flushDirtyContacts();
+	bool flushDirtyContacts();  /* ZTC: false when changes are still not saved */
 	void flushDirtyChannels();
 
 	/* What the contact record held before the advert being processed, so

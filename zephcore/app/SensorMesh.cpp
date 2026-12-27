@@ -822,7 +822,11 @@ void SensorMesh::onPeerDataRecv(mesh::Packet* packet, uint8_t type, int sender_i
         uint8_t temp[5 + CLI_REMOTE_REPLY_SIZE];  // ZEPHCORE: the size CommonCLI limits itself to
         char *command = (char *) &data[5];
         char *reply = (char *) &temp[5];
+        const mesh::Identity sender = from->id;
         handleCommand(from, sender_timestamp, command, reply);
+        // ZTC: setperm can remove a client, which shifts the table.
+        from = acl.getClient(sender.pub_key, PUB_KEY_SIZE);
+        if (from == NULL) return;  // it removed itself
 
         int text_len = strlen(reply);
         if (text_len > 0) {

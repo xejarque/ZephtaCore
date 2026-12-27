@@ -531,11 +531,47 @@ static bool recoverOptionalArray(Backend* backend, const char* path, T* records,
 	return recoverArray(backend, path, records, capacity, repaired);
 }
 
+/* boards.dat is the last file the first start writes. Until it exists nobody has used the
+ * volume, so what a power cut left half written is removed and what it left whole is put in place. */
+static void settleFirstStart(Backend* backend)
+{
+	static const char* const kFiles[] = {
+		"boards.dat", "users.dat",
+#ifndef CONFIG_ZEPHCORE_BBS_LITE
+		"wall.dat", "polls.dat", "bulletins.dat",
+#endif
+#ifdef CONFIG_ZEPHCORE_REPEATER_BBS_MEDIA
+		BbsStore::MEDIA_INDEX_PATH,
+#endif
+		"mail.dat",
+	};
+	if (backend->probe("boards.dat") != 0) return;
+	for (const char* path : kFiles) {
+		char temporary[48];
+		snprintf(temporary, sizeof(temporary), "%s.tmp", path);
+		if (backend->probe(path) != 0 || backend->probe(temporary) <= 0) continue;
+		const uint32_t size = backend->fileSize(temporary);
+		FileHeader hdr{};
+		size_t n = 0;
+		if (size >= sizeof(hdr) &&
+		    (!backend->readFile(temporary, 0, &hdr, sizeof(hdr), &n) || n != sizeof(hdr))) continue;
+		const bool known = n && headerKnown(hdr);
+		if (known && hdr.count && hdr.record_size >= PACKED_BOARD) continue;
+		if (known && size >= sizeof(hdr) + (size_t)hdr.count * hdr.record_size) {
+			if (!backend->renameFile(temporary, path) || path == kFiles[0]) return;
+		} else {
+			backend->removeFile(temporary);
+		}
+	}
+}
+
 bool BbsStore::repair(Backend* backend, uint8_t lang, unsigned& verified, unsigned& repaired)
 {
 	verified = repaired = 0;
 	if (!backend) return false;
 	_indexed_board = 0;
+	settleFirstStart(backend);
+	if (backend->probe("boards.dat") == 0) return begin(backend, lang);
 	if (!recoverArray(backend, "users.dat", _users, MAX_USERS, repaired)) {
 		_failed_file = "users.dat";
 		return false;
@@ -597,6 +633,8 @@ bool BbsStore::begin(Backend* backend, uint8_t default_lang)
 		return false;
 	}
 #endif
+
+	settleFirstStart(_backend);
 
 	uint32_t unused = 0;
 #ifdef CONFIG_ZEPHCORE_REPEATER_BBS_MEDIA
@@ -694,15 +732,6 @@ bool BbsStore::begin(Backend* backend, uint8_t default_lang)
 
 void BbsStore::seedDefaults(uint8_t default_lang)
 {
-	if (countBoards() == 0) {
-		addBoard("General");
-		addBoard(default_lang == LANG_EN ? "Emergency" : "Emergencias");
-		if (MAX_BOARDS > 3) {
-			addBoard(default_lang == LANG_EN ? "Tech" : "RadioTech");
-			addBoard(default_lang == LANG_EN ? "Market" : "Mercadillo");
-		}
-	}
-
 #ifndef CONFIG_ZEPHCORE_BBS_LITE
 	bool has_bulletin = false;
 	for (int i = 0; i < MAX_BULLETINS; i++) {
@@ -726,6 +755,15 @@ void BbsStore::seedDefaults(uint8_t default_lang)
 	}
 #endif
 
+	/* Last: settleFirstStart() takes boards.dat as the end of the first start. */
+	if (countBoards() == 0) {
+		addBoard("General");
+		addBoard(default_lang == LANG_EN ? "Emergency" : "Emergencias");
+		if (MAX_BOARDS > 3) {
+			addBoard(default_lang == LANG_EN ? "Tech" : "RadioTech");
+			addBoard(default_lang == LANG_EN ? "Market" : "Mercadillo");
+		}
+	}
 }
 
 #ifdef CONFIG_ZEPHCORE_REPEATER_BBS_MEDIA
@@ -891,30 +929,26 @@ int BbsStore::upsertUser(const uint8_t* pubkey, const char* default_name, uint8_
 		return idx;
 	}
 
-	/* Free slot, or the least recently seen user that is neither SysOp nor banned. */
+	/* Free slot, or the least recently seen automatic user, or the least recently seen of the
+	 * others if that is long ago. Never a SysOp or a banned user. */
 	int slot = -1;
-	int oldest_idx = -1;
-	uint32_t oldest_ts = 0xFFFFFFFFu;
 	for (int i = 0; i < MAX_USERS; i++) {
-		if (!_users[i].valid) {
+		const UserRecord& c = _users[i];
+		if (!c.valid) {
 			slot = i;
 			break;
 		}
-		if (!_users[i].isSysOp() && !_users[i].isBanned() && _users[i].last_seen <= oldest_ts) {
-			oldest_ts = _users[i].last_seen;
-			oldest_idx = i;
-		}
+		if (c.isSysOp() || c.isBanned() ||
+		    (!c.isAuto() && (now < c.last_seen || now - c.last_seen < USER_IDLE_SECS))) continue;
+		if (slot < 0 || (c.isAuto() != _users[slot].isAuto() ? c.isAuto()
+								     : c.last_seen < _users[slot].last_seen)) slot = i;
 	}
-	if (slot < 0) {
-		slot = oldest_idx;
-	}
-	if (slot < 0) {
-		return -1;
-	}
+	if (slot < 0) return -1;
 
 	UserRecord& u = _users[slot];
 	u.clear();
 	u.valid = 1;
+	u.flags = USER_FLAG_AUTO;
 	u.lang = (default_lang == LANG_EN) ? LANG_EN : LANG_ES;
 	memcpy(u.pubkey, pubkey, PUBKEY_LEN);
 	u.last_seen = now;
@@ -929,6 +963,14 @@ int BbsStore::upsertUser(const uint8_t* pubkey, const char* default_name, uint8_
 	_users_dirty = true;
 	if (is_new) *is_new = true;
 	return slot;
+}
+
+void BbsStore::keepUser(int idx)
+{
+	UserRecord* u = getUserMut(idx);
+	if (!u || !u->isAuto()) return;
+	u->flags &= (uint8_t)~USER_FLAG_AUTO;
+	_users_dirty = true;
 }
 
 bool BbsStore::setHandle(int idx, const char* handle)
@@ -953,6 +995,7 @@ bool BbsStore::setHandle(int idx, const char* handle)
 		return false;
 	}
 	safeCopy(u->handle, sizeof(u->handle), handle);
+	keepUser(idx);
 	_users_dirty = true;
 	return true;
 }
@@ -962,6 +1005,7 @@ bool BbsStore::setBio(int idx, const char* bio)
 	UserRecord* u = getUserMut(idx);
 	if (!u || !bio) return false;
 	safeCopy(u->bio, sizeof(u->bio), bio);
+	keepUser(idx);
 	_users_dirty = true;
 	return true;
 }
@@ -971,6 +1015,7 @@ bool BbsStore::setLang(int idx, uint8_t lang)
 	UserRecord* u = getUserMut(idx);
 	if (!u) return false;
 	u->lang = (lang == LANG_EN) ? LANG_EN : LANG_ES;
+	keepUser(idx);
 	_users_dirty = true;
 	return true;
 }
@@ -981,6 +1026,7 @@ bool BbsStore::setNotify(int idx, bool enabled)
 	if (!u) return false;
 	if (enabled) u->flags |= USER_FLAG_NOTIFY;
 	else u->flags &= (uint8_t)~USER_FLAG_NOTIFY;
+	keepUser(idx);
 	_users_dirty = true;
 	return true;
 }
@@ -1492,9 +1538,22 @@ static bool earlier(const PostKey& a, const PostKey& b)
 	return a.offset < b.offset;
 }
 
+/* Deleted posts first, then the oldest without a pin. */
+static bool leavesFirst(const PostKey& a, const PostKey& b)
+{
+	return a.valid != b.valid ? !a.valid : earlier(b, a);
+}
+
 void PostWindow::accept(PostKey key)
 {
-	if (!victim.offset || (victim.valid && (!key.valid || earlier(victim, key)))) victim = key;
+	PostKey next = key;
+	for (auto& victim : victims) {
+		if (victim.offset && !leavesFirst(next, victim)) continue;
+		const PostKey moved = victim;
+		victim = next;
+		next = moved;
+		if (!next.offset) break;
+	}
 	if (key.seq > highest) highest = key.seq;
 	if (!key.valid) return;
 	++live;
@@ -1550,7 +1609,7 @@ bool BbsStore::indexBoard(uint8_t board, const char* path, const FileHeader& hdr
 		_post_keys = window.keys;
 		_indexed_count = window.live;
 		_highest_seq = window.highest;
-		_victim = window.victim;
+		memcpy(_victims, window.victims, sizeof(_victims));
 		_indexed_board = board;
 	}
 	return true;
@@ -1571,6 +1630,7 @@ uint32_t BbsStore::addPost(uint8_t board_id, const uint8_t* author_pub, const ch
 		safeCopy(post.text, sizeof(post.text), text);
 		uint32_t seq;
 		if (storeShared(board_id, post, &seq, author_pub) != Import::Stored) return 0;
+		keepUser(findUserByPubKey(author_pub));
 		if (ok) *ok = true;
 		return seq;
 	}
@@ -1608,27 +1668,37 @@ uint32_t BbsStore::addPost(uint8_t board_id, const uint8_t* author_pub, const ch
 	if (end < sizeof(hdr)) return 0;
 	const uint32_t budget = total / 10 - 2 * block;
 	uint32_t ofs = end;
-	size_t removed = 0;
-	bool replacing = false;
+	RecordCut cuts[POST_VICTIMS] = {};
+	unsigned cut_count = 0;
+	int live_removed = 0;
 	if (_boards[bidx].post_count < slots || slots >= UINT16_MAX ||
 	    end + packed.size() > budget || used >= total - total / 10) {
 		if (!slots || !indexBoard(board_id, path, hdr)) return 0;
-		replacing = _indexed_count == slots;
-		const auto& key = _victim;
-		if (key.valid && key.pinned) return 0;
-		ofs = key.offset;
-		BoardPost old;
-		removed = readMessage(_backend, path, ofs, old, old.author_name);
-		if (!removed || ofs + removed > end || end - removed + packed.size() > budget) return 0;
-	} else {
-		++hdr.count;
+		uint32_t left = end;
+		do {
+			if (cut_count == POST_VICTIMS) return 0;
+			const PostKey& key = _victims[cut_count];
+			if (!key.offset || (key.valid && key.pinned)) return 0;
+			BoardPost old;
+			const uint32_t len = readMessage(_backend, path, key.offset, old, old.author_name);
+			if (!len || key.offset + len > end) return 0;
+			unsigned i = cut_count++;
+			for (; i && cuts[i - 1].offset > key.offset; i--) cuts[i] = cuts[i - 1];
+			cuts[i] = {key.offset, len};
+			live_removed += key.valid;
+			left -= len;
+		} while (left + packed.size() > budget);
+		ofs = cuts[0].offset;
 	}
+	hdr.count = (uint16_t)(slots - cut_count + 1);
 	if (!_backend->replaceRecord(path, &hdr, sizeof(hdr), ofs, &packed, packed.size(),
-				     removed ? end : end + packed.size(), removed)) return 0;
+				     cut_count ? end : end + packed.size(), cuts[0].len,
+				     cuts + 1, cut_count ? cut_count - 1 : 0)) return 0;
 
 	_indexed_board = 0;
-	if (!replacing) ++_boards[bidx].post_count;
+	_boards[bidx].post_count += 1 - live_removed;
 	_boards[bidx].next_seq = hdr.next_id;
+	keepUser(findUserByPubKey(author_pub));
 	if (ok) *ok = true;
 	return seq;
 }
@@ -1768,6 +1838,7 @@ uint32_t BbsStore::sendMail(const uint8_t* from_pub, const char* from_name,
 	const int cap = dynamicPackedLimit(_backend, sizeof(MailRecord), MAX_MAIL);
 	const int sender_quota = (cap / 8 > MAIL_UNREAD_PER_SENDER) ? MAIL_UNREAD_PER_SENDER :
 				 (cap / 8 > 0 ? cap / 8 : 1);
+	const int box_quota = cap > MAIL_BOX_SHARE ? cap / MAIL_BOX_SHARE : 1;
 	int slots = (hdr.count < MAX_MAIL) ? (int)hdr.count : MAX_MAIL;
 	int free_slot = -1;
 	uint32_t free_ofs = 0, oldest_ofs = 0;
@@ -1778,6 +1849,7 @@ uint32_t BbsStore::sendMail(const uint8_t* from_pub, const char* from_name,
 	uint32_t expired_id = 0xFFFFFFFFu, expired_ofs = 0;
 	size_t expired_len = 0;
 	int unread_from_sender = 0;
+	int unread_in_box = 0;
 
 	uint32_t id = hdr.next_id ? hdr.next_id : 1;
 	MailRecord tmp;
@@ -1794,8 +1866,9 @@ uint32_t BbsStore::sendMail(const uint8_t* from_pub, const char* from_name,
 		if (tmp.id >= id && tmp.id < UINT32_MAX) id = tmp.id + 1;
 		if (tmp.unread) {
 			if (memcmp(tmp.from_pub, from_pub, PUBKEY_LEN) == 0) unread_from_sender++;
-			if (now >= tmp.timestamp && now - tmp.timestamp >= MAIL_UNREAD_KEEP_SECS &&
-			    tmp.id < expired_id) {
+			if (now < tmp.timestamp || now - tmp.timestamp < MAIL_UNREAD_KEEP_SECS) {
+				if (memcmp(tmp.to_pub, to_pub, PUBKEY_LEN) == 0) unread_in_box++;
+			} else if (tmp.id < expired_id) {
 				expired_id = tmp.id;
 				expired_slot = i;
 				expired_ofs = ofs;
@@ -1811,6 +1884,10 @@ uint32_t BbsStore::sendMail(const uint8_t* from_pub, const char* from_name,
 
 	if (!bypass_quota && unread_from_sender >= sender_quota) {
 		e = MailError::Quota;
+		return 0;
+	}
+	if (!bypass_quota && unread_in_box >= box_quota) {
+		e = MailError::Full;
 		return 0;
 	}
 	int target_slot = free_slot;
@@ -1852,6 +1929,7 @@ uint32_t BbsStore::sendMail(const uint8_t* from_pub, const char* from_name,
 	if (!_backend->replaceRecord("mail.dat", &hdr, sizeof(hdr), ofs, &packed, packed.size(),
 				     append ? cursor + packed.size() : cursor, removed)) return 0;
 	_next_mail_id = hdr.next_id;
+	keepUser(findUserByPubKey(from_pub));
 	e = MailError::None;
 	return id;
 }
@@ -1887,11 +1965,8 @@ int BbsStore::listInboxPage(const uint8_t* to_pub, int page, int per_page, MailR
 	FileHeader hdr{};
 	if (!ensureMailHeader(hdr)) return 0;
 
-	struct Key {
-		uint32_t offset;
-		uint32_t id;
-	};
-	Key keys[MAX_MAIL];
+	_indexed_board = 0;  // the scratch no longer holds a board
+	MailKey* keys = _backend->scratch().mail();
 	int count = 0;
 	int slots = (hdr.count < MAX_MAIL) ? (int)hdr.count : MAX_MAIL;
 	MailRecord tmp;
@@ -1903,12 +1978,12 @@ int BbsStore::listInboxPage(const uint8_t* to_pub, int page, int per_page, MailR
 		cursor += len;
 		if (tmp.valid &&
 		    memcmp(tmp.to_pub, to_pub, PUBKEY_LEN) == 0) {
-			keys[count++] = Key{ofs, tmp.id};
+			keys[count++] = MailKey{ofs, tmp.id};
 		}
 	}
 
 	for (int i = 1; i < count; i++) {
-		Key k = keys[i];
+		MailKey k = keys[i];
 		int j = i - 1;
 		while (j >= 0 && keys[j].id < k.id) {
 			keys[j + 1] = keys[j];
@@ -2065,6 +2140,7 @@ uint32_t BbsStore::addWall(const uint8_t* author_pub, const char* author_name,
 	if (!_backend->replaceRecord("wall.dat", &hdr, sizeof(hdr), ofs, &packed, packed.size(),
 				     append ? cursor + packed.size() : cursor, removed)) return 0;
 	_next_wall_id = hdr.next_id;
+	keepUser(findUserByPubKey(author_pub));
 	return id;
 }
 
@@ -2396,6 +2472,8 @@ static uint32_t createMatchFile(Backend* b, const char* path, FileHeader hdr, co
 	int free_slot = -1;
 	int oldest_done = -1;
 	uint32_t oldest_done_ts = 0xFFFFFFFFu;
+	int idle = -1;
+	uint32_t idle_ts = 0xFFFFFFFFu;
 	int active_white = 0;
 	int active_black = 0;
 
@@ -2413,8 +2491,13 @@ static uint32_t createMatchFile(Backend* b, const char* path, FileHeader hdr, co
 		}
 		if (tmp.id >= id && tmp.id < UINT32_MAX) id = tmp.id + 1;
 		if (tmp.status == GAME_ACTIVE) {
-			if (white_is_key && matchSideOf(tmp, white_pub) >= 0) active_white++;
-			if (black_is_key && matchSideOf(tmp, black_pub) >= 0) active_black++;
+			if (white_is_key && matchCountsFor(tmp, white_pub)) active_white++;
+			if (black_is_key && matchCountsFor(tmp, black_pub)) active_black++;
+			if (now >= tmp.updated_at && now - tmp.updated_at >= MATCH_IDLE_SECS &&
+			    tmp.updated_at < idle_ts) {
+				idle_ts = tmp.updated_at;
+				idle = i;
+			}
 		} else if (tmp.updated_at <= oldest_done_ts) {
 			oldest_done_ts = tmp.updated_at;
 			oldest_done = i;
@@ -2429,6 +2512,7 @@ static uint32_t createMatchFile(Backend* b, const char* path, FileHeader hdr, co
 		hdr.count = (uint16_t)(slots + 1);
 	}
 	if (target_slot < 0) target_slot = oldest_done;
+	if (target_slot < 0) target_slot = idle;
 	if (target_slot < 0) return 0;
 
 	if (id == UINT32_MAX) return 0;
@@ -2436,7 +2520,7 @@ static uint32_t createMatchFile(Backend* b, const char* path, FileHeader hdr, co
 
 	MatchT rec;
 	initFn(rec, id, white_pub, white_name, black_pub, black_name, vs_bot, now);
-	rec.bot_white = (vs_bot && bot_white) ? 1 : 0;
+	rec.bot_white = bot_white ? 1 : 0;
 	uint32_t ofs = (uint32_t)(sizeof(hdr) + (size_t)target_slot * sizeof(MatchT));
 	if (!b->replaceRecord(path, &hdr, sizeof(hdr), ofs, &rec, sizeof(rec),
 				     sizeof(hdr) + hdr.count * sizeof(rec))) {
@@ -2465,6 +2549,24 @@ static bool findMatchFile(Backend* b, const char* path, uint32_t id, MatchT& out
 	return false;
 }
 
+/* Waiting on the player's move, then the other active ones, then the finished. */
+template <typename MatchT>
+static int matchRank(const MatchT& m, const uint8_t* pubkey)
+{
+	if (m.status != GAME_ACTIVE) {
+		return 0;
+	}
+	return pubkey && matchSideOf(m, pubkey) == m.turn ? 2 : 1;
+}
+
+template <typename MatchT>
+static bool listedBefore(const MatchT& a, const MatchT& b, const uint8_t* pubkey)
+{
+	const int ra = matchRank(a, pubkey), rb = matchRank(b, pubkey);
+
+	return ra != rb ? ra > rb : a.updated_at > b.updated_at;
+}
+
 template <typename MatchT, int MaxSlots>
 static int listMatchesFile(Backend* b, const char* path, const uint8_t* pubkey, MatchT* out, int max_out)
 {
@@ -2475,28 +2577,25 @@ static int listMatchesFile(Backend* b, const char* path, const uint8_t* pubkey, 
 	int slots = (hdr.count < MaxSlots) ? (int)hdr.count : MaxSlots;
 	int count = 0;
 	MatchT tmp;
-	for (int i = 0; i < slots && count < max_out; i++) {
+	/* Every slot: out keeps the best so far, by matchRank and then the newest. */
+	for (int i = 0; i < slots; i++) {
 		uint32_t ofs = (uint32_t)(sizeof(hdr) + (size_t)i * sizeof(MatchT));
 		size_t got = 0;
 		if (!b->readFile(path, ofs, &tmp, sizeof(tmp), &got) || got != sizeof(tmp) || !tmp.valid) {
 			continue;
 		}
-		if (!pubkey || matchSideOf(tmp, pubkey) >= 0) {
-			out[count++] = tmp;
+		if (pubkey && matchSideOf(tmp, pubkey) < 0) {
+			continue;
 		}
-	}
-	/* Active matches first, then most recently updated. */
-	for (int i = 1; i < count; i++) {
-		MatchT k = out[i];
-		int j = i - 1;
-		while (j >= 0 &&
-		       ((out[j].status != GAME_ACTIVE && k.status == GAME_ACTIVE) ||
-			((out[j].status == GAME_ACTIVE) == (k.status == GAME_ACTIVE) &&
-			 out[j].updated_at < k.updated_at))) {
-			out[j + 1] = out[j];
+		if (count == max_out && !listedBefore(tmp, out[count - 1], pubkey)) {
+			continue;
+		}
+		int j = count < max_out ? count++ : count - 1;
+		while (j > 0 && listedBefore(tmp, out[j - 1], pubkey)) {
+			out[j] = out[j - 1];
 			j--;
 		}
-		out[j + 1] = k;
+		out[j] = tmp;
 	}
 	return count;
 }
@@ -2669,11 +2768,13 @@ void BbsStore::updateMatchElo(const uint8_t* white_pub, const uint8_t* black_pub
 	if (wi >= 0) {
 		if (is_chess) _users[wi].chess_elo = (uint16_t)n_rw;
 		else _users[wi].checkers_elo = (uint16_t)n_rw;
+		keepUser(wi);
 		_users_dirty = true;
 	}
 	if (bi >= 0) {
 		if (is_chess) _users[bi].chess_elo = (uint16_t)n_rb;
 		else _users[bi].checkers_elo = (uint16_t)n_rb;
+		keepUser(bi);
 		_users_dirty = true;
 	}
 }
@@ -2693,6 +2794,7 @@ uint16_t BbsStore::addDoorsScore(int user_idx, uint16_t pts, uint32_t now)
 	u->doors_day_pts = (uint16_t)(u->doors_day_pts + award);
 	u->doors_score = (u->doors_score <= (uint16_t)(65535u - award)) ? (uint16_t)(u->doors_score + award)
 									 : 65535u;
+	u->flags &= (uint8_t)~USER_FLAG_AUTO;
 	_users_touched = true;
 	return award;
 }
