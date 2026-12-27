@@ -761,7 +761,7 @@ size_t Bridge::buildUserFrame(TxSpec &t, uint8_t *out, size_t cap)
 
 size_t Bridge::buildDirectText(uint32_t to, const uint8_t peer_pub[32], const char *text,
 			       size_t len, uint8_t *out, size_t cap, uint32_t reply_id, bool want_ack,
-			       uint32_t packet_id)
+			       uint32_t packet_id, uint8_t hop_limit)
 {
 	uint8_t key[32];
 
@@ -778,6 +778,7 @@ size_t Bridge::buildDirectText(uint32_t to, const uint8_t peer_pub[32], const ch
 	t.reply_id = reply_id;
 	t.packet_id = packet_id;
 	t.want_ack = want_ack;
+	t.hops = hop_limit;
 	size_t n = buildFrame(t, out, cap);
 
 	crypto_wipe(key, sizeof(key));

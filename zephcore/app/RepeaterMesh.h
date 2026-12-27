@@ -41,6 +41,7 @@
 #include <helpers/bbs/BbsEngine.h>
 #include <helpers/bbs/BbsAnnouncements.h>  // ZTC
 #include <helpers/bbs/BbsPeers.h>  // ZTC
+#include <helpers/bbs/BbsMtOutbox.h>  // ZTC
 #include "../helpers/bbs/BbsSync.h"
 #include <helpers/meshtastic/MtNodeInfo.h>  // mt::ChannelUtil
 #endif
@@ -461,6 +462,24 @@ private:
   bool bbsOnPeerPathRecv(mesh::Packet* packet, int sender_idx, const uint8_t* secret, uint8_t* path, uint8_t path_len, uint8_t extra_type, uint8_t* extra, uint8_t extra_len);
   bool bbsHandleCommand(uint32_t sender_timestamp, const char* command, char* reply);
   void bbsSendDirectNotify(const bbs::NotifyEvent& ev);
+  void bbsFillSnapshot(bbs::NodeSnapshot& snap);
+#if IS_ENABLED(CONFIG_ZEPHTACORE_MESHTASTIC)
+  // A Meshtastic direct message, until bbsLoop() runs the BBS with it.
+  struct BbsMtText {
+    bool pending;
+    uint32_t from;
+    int8_t snr_x4;
+    int16_t rssi;
+    uint8_t hops;
+    uint8_t reply_hops;  // hop limit that reaches the sender
+    char text[161];      // as long as a MeshCore text
+  };
+  BbsMtText _bbs_mt_in{};
+  bbs::MtOutbox _bbs_mt;
+  bool bbsMtAccept(uint32_t from, const char* text, size_t len, int8_t snr_x4, uint8_t hops, uint8_t reply_hops);
+  void bbsMtProcess();
+  void bbsMtSendStep();
+#endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_REPEATER_BBS_FEEDS)
   void bbsFeedsBegin();
   void bbsFeedsDrain();

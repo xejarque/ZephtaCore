@@ -51,6 +51,31 @@ template <class Read> bool mtkeys_find(Read read, uint32_t node, uint8_t key[32]
 	return found;
 }
 
+/* The node of the first record with key among those read(buf, cap) gives, as mtkeys_find. */
+template <class Read> bool mtkeys_find_node(Read read, const uint8_t key[32], uint32_t *node)
+{
+	uint8_t buf[MTKEY_SCAN_RECS * MTKEY_REC_SZ];
+
+	for (;;) {
+		const long n = (long)read(buf, sizeof(buf));
+
+		if (n <= 0) {
+			return false;
+		}
+		for (long at = 0; at + (long)MTKEY_REC_SZ <= n; at += MTKEY_REC_SZ) {
+			if (memcmp(buf + at + 4, key, 32) == 0) {
+				memcpy(node, buf + at, 4);
+				return true;
+			}
+		}
+		if (n != (long)sizeof(buf)) {
+			return false;
+		}
+	}
+}
+
+/* The node whose key this is, or false. */
+bool mtkeys_scan_key(const char *path, const uint8_t key[32], uint32_t *node);
 /* The record of node, or false; *count is the number of records. */
 bool mtkeys_scan(const char *path, uint32_t node, uint8_t key[32], uint32_t *count);
 bool mtkeys_append(const char *path, uint32_t node, const uint8_t key[32]);

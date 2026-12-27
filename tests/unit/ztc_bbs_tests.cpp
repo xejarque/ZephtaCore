@@ -16,6 +16,7 @@
 #include "bbs/BbsLocation.h"
 #include "bbs/BbsText.h"
 #include "bbs/BbsSync.h"
+#include "bbs/BbsMtOutbox.h"
 #include "meshtastic/MtNodeInfo.h"
 #include "PrefsJson.h"
 #include "ZCommand.h"
@@ -3309,6 +3310,17 @@ TEST(bbs_b1_full_read, "ZTC-BBS-070", "READ ...:full sends whole texts as PART f
 	CHECK(frames[0].rfind("@B1:OK:8:", 0) == 0);
 	CHECK(frames[0].find(plain) == std::string::npos);
 
+	// Parts taken out, as for a Meshtastic user, outlast the next message.
+	eng.handleMessage(alice, "alice", 1100, "@B1:READ:10:board:1:1:full", sampleNode(), true, reply,
+			  sizeof(reply), nev);
+	bbs::ReplyBurst later;
+	eng.takeBurst(later);
+	CHECK(!eng.nextPart(reply, sizeof(reply)));
+	eng.handleMessage(alice, "alice", 1100, "@B1:READ:11:board:1:1", sampleNode(), true, reply,
+			  sizeof(reply), nev);
+	CHECK(later.next(reply, sizeof(reply)));
+	CHECK(std::string(reply).rfind("@B1:PART:10:2/", 0) == 0);
+
 	// Every part costs a reply, so asking again and again runs the bucket dry.
 	bool limited = false;
 	for (int i = 0; i < 16 && !limited; i++) {
@@ -5184,4 +5196,67 @@ TEST(bbs_sync_peer_route, "ZTC-BBS-SYNC-014", "A Discover gives a first route, n
 
 	/* A direct neighbour has an empty path, which is a route. */
 	CHECK(r.offer(heard, 0x40) && r.known() && r.len == 0x40);
+}
+
+TEST(bbs_mt_outbox, "ZTC-BBS-095", "The Meshtastic outbox remembers who wrote, paces one message at a time and drops what is refused")
+{
+	bbs::MtOutbox out;
+	uint8_t a[32], b[32];
+	makePub(0xA1, a);
+	makePub(0xB2, b);
+	uint32_t node = 0;
+	uint8_t hops = 0;
+
+	// Only a node whose message a key opened is a writer of it; the latest one counts.
+	CHECK(!out.writer(a, node, hops));
+	out.wrote(a, 0x11, 3);
+	out.wrote(a, 0x12, 5);
+	CHECK(out.writer(a, node, hops) && node == 0x12 && hops == 5);
+	CHECK(!out.writer(b, node, hops));
+	for (int i = 0; i < bbs::MtOutbox::WRITERS; i++) {
+		uint8_t k[32];
+		makePub((uint8_t)(i + 1), k);
+		out.wrote(k, 100 + (uint32_t)i, 3);
+	}
+	CHECK(!out.writer(a, node, hops));
+
+	// A reply in parts: one frame at a time, each one given the gap of the one before.
+	snprintf(out.burst().body(), bbs::ReplyBurst::BODY_CAP, "%s", std::string(200, 'x').c_str());
+	CHECK(out.burst().start("7") == 2);
+	CHECK(out.burst().next(out.text(), out.textCap()));
+	out.start(0x11, a, 4, 1000);
+	CHECK(out.busy() && out.due(999) == nullptr);
+	const bbs::MtOutbox::Frame* f = out.due(1000);
+	CHECK(f && f->node == 0x11 && f->hop_limit == 4 && std::string(f->text).rfind("@B1:PART:7:1/2:", 0) == 0);
+	out.sent(1000, 500);
+	CHECK(out.busy() && out.due(1499) == nullptr);
+	f = out.due(1500);
+	CHECK(f && std::string(f->text).rfind("@B1:PART:7:2/2:", 0) == 0);
+
+	// What waits goes after the frame in flight, and keeps its gap too.
+	CHECK(out.queue(b, "first") && out.queue(a, "second"));
+	uint8_t key[32];
+	CHECK(!out.takeQueued(key));
+	out.sent(1500, 500);
+	CHECK(!out.busy() && out.queued() && out.takeQueued(key));
+	CHECK(memcmp(key, b, 32) == 0 && std::string(out.text()) == "first");
+	out.start(0x22, key, 3, 1600);
+	CHECK(out.dueAt() == 2000);
+
+	// Refused: offered again, then dropped.
+	for (int i = 0; i < bbs::MtOutbox::TRIES; i++) {
+		CHECK(out.busy() && out.due(out.dueAt()) != nullptr);
+		out.refused(out.dueAt());
+	}
+	CHECK(!out.busy());
+
+	// No room, and the millisecond clock wraps.
+	for (int i = out.queued() ? 1 : 0; i < bbs::MtOutbox::WAITING; i++) CHECK(out.queue(a, "x"));
+	CHECK(!out.queue(a, "y"));
+	out.clear();
+	CHECK(!out.queued() && !out.writer(a, node, hops));
+	CHECK(out.takeQueued(key) == false);
+	snprintf(out.text(), out.textCap(), "wrap");
+	out.start(0x22, a, 3, 0xFFF00000u);
+	CHECK(out.due(0xFFEFFF00u) == nullptr && out.due(0x00000010u) != nullptr);
 }

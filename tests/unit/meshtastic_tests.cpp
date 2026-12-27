@@ -756,6 +756,11 @@ TEST(mt_pki_direct, "UNIT-MT-020", "A PKI direct text reaches only its addressee
 
     size_t n = a.buildDirectText(0xB2B2B2B2u, qb, "hola beta", 9, frame, sizeof(frame), 0x0BADF00Du);
     Header h;
+    // A reply to a node farther than our hop limit asks for the hops it needs.
+    uint8_t far[kMaxTxFrame];
+    Header hf;
+    size_t nf = a.buildDirectText(0xB2B2B2B2u, qb, "lejos", 5, far, sizeof(far), 0, false, 0, 6);
+    CHECK(nf > 0 && parseHeader(far, nf, hf) && hf.hopLimit() == 6 && hf.hopStart() == 6);
     CHECK(n > kHeaderLen + 9 + kPkiOverhead && n <= kMaxTxFrame && parseHeader(frame, n, h));
     CHECK(h.to == 0xB2B2B2B2u && h.from == 0xA1A1A1A1u && h.channel == 0 && !h.wantAck());
     CHECK(std::string((const char*)frame, n).find("hola") == std::string::npos);
@@ -2584,6 +2589,33 @@ bool mtkeys_rewrite(const char *, MtKeyKeep keep, void *ctx, uint32_t *kept)
     g_mtkeys = out;
     *kept = (uint32_t)out.size();
     return true;
+}
+
+TEST(mt_key_file_find_node, "ZTC-MT-007", "A key file gives the node of a key, read a block at a time, and none for a key it lacks or a torn last record") {
+    std::vector<uint8_t> file;
+    for (uint32_t n = 1; n <= 9; n++) {                             // past the first block of 7
+        uint8_t rec[MTKEY_REC_SZ];
+        memcpy(rec, &n, 4);
+        memset(rec + 4, (int)n, 32);
+        file.insert(file.end(), rec, rec + sizeof(rec));
+    }
+    file.insert(file.end(), 10, 0xAA);                              // torn by a power cut mid-append
+    auto finds = [&](int fill, uint32_t *node) {
+        size_t at = 0;
+        uint8_t key[32];
+        memset(key, fill, sizeof(key));
+        return mtkeys_find_node([&](uint8_t *buf, size_t cap) {
+            const size_t n = std::min(cap, file.size() - at);
+            memcpy(buf, file.data() + at, n);
+            at += n;
+            return n;
+        }, key, node);
+    };
+    uint32_t node = 0;
+    CHECK(finds(3, &node) && node == 3);
+    CHECK(finds(9, &node) && node == 9);
+    CHECK(!finds(0x42, &node));
+    CHECK(!finds(0xAA, &node));
 }
 
 TEST(mt_key_file_epoch, "UNIT-MT-098", "The key file asks its epoch only when it is full, and a full file whose keys are all in use is not rewritten again until the epoch changes") {

@@ -42,6 +42,37 @@ def wait(what, check, seconds=240):
 		time.sleep(0.5)
 
 
+def console_command(peer, console, name, line, reply, seconds=120):
+	mark = len(console(name))
+	peer.console.send(line)
+	wait(f"{name} {line}", lambda: reply in console(name)[mark:], seconds)
+
+
+def check_bbs(interface, port, texts, peer, console):
+	"""An official node uses the BBS of the repeater by direct message: a menu, then a reply in parts."""
+	def bbs_node():
+		return next((n for n in list((interface.nodes or {}).values())
+			if n.get("user", {}).get("longName", "").endswith(" ZBBS") and n["user"].get("publicKey")), None)
+
+	wait("the ZBBS NodeInfo at MtA", bbs_node, 600)
+	bbs = bbs_node()["num"]
+
+	def replies():
+		return [t["text"] for t in texts if t["port"] == port and t["from"] == bbs and t["text"]]
+
+	interface.sendText("menu", destinationId=bbs, wantAck=True)
+	wait("the BBS menu", lambda: any(t.startswith("BBS Lite") for t in replies()))
+	console_command(peer, console, "Relay", "mc.bbs.post 1 " + "x" * 110, b"OK - post")
+
+	def parts():
+		found = [t.split(":") for t in replies() if t.startswith("@B1:PART:7:")]
+		return {p[3].split("/")[0]: p[3].split("/")[1] for p in found}
+
+	interface.sendText("@B1:READ:7:board:1:1:full", destinationId=bbs, wantAck=True)
+	wait("every part of the post", lambda: parts() and len(parts()) == int(next(iter(parts().values()))))
+	assert len(parts()) > 1
+
+
 def check_relayed(events, source, dest):
 	"""A frame of source reached dest only through Relay: heard, sent again, heard."""
 	assert not [e for e in events if e.kind == "rx" and e.from_ == source and e.to == dest]
@@ -65,6 +96,7 @@ def check_relayed(events, source, dest):
 	pytest.param("relay", marks=pytest.mark.skipif("ZTC_UF2" not in os.environ, reason="requires candidate repeater UF2")),
 	pytest.param("hop_limit_zero", marks=pytest.mark.skipif("ZTC_UF2" not in os.environ, reason="requires candidate repeater UF2")),
 	pytest.param("dual_protocol", marks=pytest.mark.skipif("ZTC_UF2" not in os.environ, reason="requires candidate repeater UF2")),
+	pytest.param("bbs", marks=pytest.mark.skipif("ZTC_BBS_LITE_UF2" not in os.environ, reason="requires a BBS Lite repeater UF2")),
 ])
 def test_meshtastic_official(case, monkeypatch, tmp_path):
 	pytest.importorskip("meshtastic")
@@ -76,7 +108,7 @@ def test_meshtastic_official(case, monkeypatch, tmp_path):
 	lab = Path(os.environ["ZTC_LAB"]).resolve()
 	image = Path(os.environ["ZTC_MT_OFFICIAL_UF2"]).resolve()
 	assert hashlib.sha256(image.read_bytes()).hexdigest() == UF2_SHA256
-	relay = case in ("relay", "hop_limit_zero", "dual_protocol")
+	relay = case in ("relay", "hop_limit_zero", "dual_protocol", "bbs")
 	dual = case == "dual_protocol"
 	if sys.platform == "linux":
 		bin_dir = lab / "meshbench"
@@ -94,6 +126,7 @@ def test_meshtastic_official(case, monkeypatch, tmp_path):
 		"relay": "mt_official_relay",
 		"hop_limit_zero": "mt_official_hop_zero",
 		"dual_protocol": "mt_official_dual_protocol",
+		"bbs": "mt_official_bbs",
 	}[case]
 	out = lab / "results" / out_name
 	out.mkdir(parents=True, exist_ok=True)
@@ -132,7 +165,7 @@ def test_meshtastic_official(case, monkeypatch, tmp_path):
 						wb.nodes.place(name, board=Board.RAK_4631, lat=56.19, lon=lon).set_firmware(build, apply=False)
 					if relay:
 						# A and B cannot hear each other; each hears the candidate repeater.
-						candidate = Path(os.environ["ZTC_UF2"]).resolve()
+						candidate = Path(os.environ["ZTC_BBS_LITE_UF2" if case == "bbs" else "ZTC_UF2"]).resolve()
 						peer = wb.nodes.place("Relay", board=Board.RAK_4631, lat=56.19, lon=-3.17)
 						peer.set_firmware(wb.firmware.import_(str(candidate), "repeater", board=Board.RAK_4631,
 							label="candidate", dialect="none"), apply=False)
@@ -181,6 +214,21 @@ def test_meshtastic_official(case, monkeypatch, tmp_path):
 							return any(e.kind == "tx" and e.from_ == "Relay" and e.detail.startswith("88 bytes,")
 								and e.at_ms + int(e.detail.split(", ")[1].split()[0]) <= now for e in wb.events.recent(200))
 						wait("Relay startup NodeInfo", startup_complete)
+					if case == "bbs":
+						# Before the official nodes reboot, so the NodeInfo they ask for names the BBS.
+						mark = len(console("Relay"))
+						peer.console.send("mc.bbs.enable on")
+						wait("BBS enable answer", lambda: b"mount-failed" in console("Relay")[mark:]
+							or b"OK - bbs ON" in console("Relay")[mark:], 120)
+						if b"mount-failed" in console("Relay")[mark:]:
+							console_command(peer, console, "Relay", "mc.bbs.reset confirm", b"reset")
+							def reset_done():
+								peer.console.send("mc.bbs.status")
+								time.sleep(2)
+								return b"state=reset-ok" in console("Relay")[mark:]
+
+							wait("BBS reset", reset_done, 120)
+							console_command(peer, console, "Relay", "mc.bbs.enable on", b"OK - bbs ON")
 					# The region is UNSET on a fresh node: set it, with a fixed key so no key is generated.
 					marks = {}
 					for index, name in enumerate(ports):
@@ -205,7 +253,9 @@ def test_meshtastic_official(case, monkeypatch, tmp_path):
 						api[name] = TCPInterface(hostname="127.0.0.1", portNumber=ports[name], timeout=120)
 						assert api[name].localNode.localConfig.lora.region == config_pb2.Config.LoRaConfig.RegionCode.EU_868
 					num = {name: api[name].myInfo.my_node_num for name in ports}
-					if case == "hop_limit_zero":
+					if case == "bbs":
+						check_bbs(api["MtA"], ports["MtA"], texts, peer, console)
+					elif case == "hop_limit_zero":
 						start = wb.sim.state().now_ms
 						api["MtA"].sendText("ztc-mt-hop0", wantAck=False, hopLimit=0)
 						wait("MtA hop0 tx", lambda: any(e.at_ms >= start and e.kind == "tx" and e.from_ == "MtA"
@@ -268,7 +318,7 @@ def test_meshtastic_official(case, monkeypatch, tmp_path):
 						stats = expect_json(relay_log, '"recv_errors"', mark, timeout=30)
 						(out / "relay-stats.json").write_text(json.dumps(stats, indent=2))
 						# The driver counts every completed transmit, the two relayed texts included.
-						if case == "hop_limit_zero":
+						if case in ("hop_limit_zero", "bbs"):
 							assert stats["recv_errors"] == 0
 						else:
 							assert stats["sent"] >= 2
