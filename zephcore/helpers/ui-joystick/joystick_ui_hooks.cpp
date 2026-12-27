@@ -264,6 +264,10 @@ extern "C" void ui_set_ble_enabled(bool enabled)
 	}
 }
 
+/* ZTC: BLECodeScreen reads the PIN in force when it opens. */
+extern "C" void ui_set_ble_pin(uint32_t) {}
+extern "C" void ui_show_ble_pin(void) {}
+
 /* ===== Pull-model no-ops =====
  * The joystick UI reads all hardware state on demand at render time, so these
  * push-model hooks from the old button UI have no work to do. */

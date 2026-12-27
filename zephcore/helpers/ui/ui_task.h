@@ -35,6 +35,13 @@ enum ui_event {
 #define UI_LINK_BLE  (1u << 0)
 #define UI_LINK_USB  (1u << 1)  /* wired serial: a binary app or a text-CLI session */
 #define UI_LINK_TCP  (1u << 2)  /* the WiFi companion's app socket */
+#define UI_LINK_BLE_PAIRING (1u << 3)  /* ZTC: a BLE link is up and not encrypted yet */
+
+/* ZTC: The BLE client is connected and paired; until then its user may still need the PIN. */
+static inline bool ui_link_ble_ready(uint8_t mask)
+{
+	return (mask & (UI_LINK_BLE | UI_LINK_BLE_PAIRING)) == UI_LINK_BLE;
+}
 
 /* WiFi companion station state (ui_set_wifi). */
 enum ui_wifi_state {
@@ -185,6 +192,12 @@ void ui_set_gps_state(uint8_t state, uint32_t last_fix_age_s, uint32_t next_sear
  * Set BLE enabled state (for display page).
  */
 void ui_set_ble_enabled(bool enabled);
+
+/** ZTC: Set the BLE pairing PIN the Bluetooth page shows. */
+void ui_set_ble_pin(uint32_t pin);
+
+/** ZTC: A phone is asking for the PIN: wake the display on the Bluetooth page. Main thread. */
+void ui_show_ble_pin(void);
 
 /**
  * Which companion transports have a client connected (UI_LINK_* bits).

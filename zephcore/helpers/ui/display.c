@@ -660,6 +660,11 @@ bool mc_display_is_on(void)
 	return disp_on;
 }
 
+bool mc_display_ready(void)  /* ZTC */
+{
+	return disp_initialized;
+}
+
 bool mc_display_is_epd(void)
 {
 	return is_epd;
