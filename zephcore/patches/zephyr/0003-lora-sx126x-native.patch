@@ -40,7 +40,7 @@ index 361d44d09..62899ddc6 100644
  
  zephyr_library_sources_ifdef(CONFIG_LORA_GFSK
 diff --git a/drivers/lora/native/sx126x/sx126x.c b/drivers/lora/native/sx126x/sx126x.c
-index e64c27b73..14d6c2946 100644
+index e64c27b73..31ee9ecb9 100644
 --- a/drivers/lora/native/sx126x/sx126x.c
 +++ b/drivers/lora/native/sx126x/sx126x.c
 @@ -6,15 +6,54 @@
@@ -1066,7 +1066,7 @@ index e64c27b73..14d6c2946 100644
  };
  
  static DEVICE_API(lora, sx126x_lora_api) = {
-@@ -1125,16 +1757,513 @@ static DEVICE_API(lora, sx126x_lora_api) = {
+@@ -1125,16 +1757,516 @@ static DEVICE_API(lora, sx126x_lora_api) = {
  	.config_gfsk = sx126x_lora_config_gfsk,
  #endif
  	.send = lora_radio_send,
@@ -1130,7 +1130,10 @@ index e64c27b73..14d6c2946 100644
 +	data->rx_boost_enabled = enable;
 +
 +	k_mutex_lock(&data->common.lock, K_FOREVER);
-+	sx126x_set_rx_gain(dev, enable);
++	/* ZTC: otherwise the chip sleeps or transmits, and the next RX entry writes it */
++	if (data->common.op == LORA_RADIO_OP_RX || data->common.op == LORA_RADIO_OP_RX_DUTY_CYCLE) {
++		sx126x_set_rx_gain(dev, enable);
++	}
 +	k_mutex_unlock(&data->common.lock);
 +}
 +
@@ -1583,7 +1586,7 @@ index e64c27b73..14d6c2946 100644
  #ifdef CONFIG_PM_DEVICE
  static int sx126x_pm_action(const struct device *dev,
  			    enum pm_device_action action)
-@@ -1151,12 +2280,28 @@ static int sx126x_pm_action(const struct device *dev,
+@@ -1151,12 +2283,28 @@ static int sx126x_pm_action(const struct device *dev,
  }
  #endif
  
@@ -1612,7 +1615,7 @@ index e64c27b73..14d6c2946 100644
  
  	/* Initialize HAL */
  	ret = sx126x_hal_init(dev);
-@@ -1203,6 +2348,7 @@ static int sx126x_init(const struct device *dev)
+@@ -1203,6 +2351,7 @@ static int sx126x_init(const struct device *dev)
  
  #define SX126X_INIT(node_id, variant_in)							\
  	static struct sx126x_data sx126x_data_##node_id;					\
@@ -1620,7 +1623,7 @@ index e64c27b73..14d6c2946 100644
  												\
  	static const struct sx126x_hal_config sx126x_config_##node_id = {			\
  		.common = { .ops = &sx126x_radio_ops },						\
-@@ -1214,6 +2360,7 @@ static int sx126x_init(const struct device *dev)
+@@ -1214,6 +2363,7 @@ static int sx126x_init(const struct device *dev)
  		.antenna_enable = GPIO_DT_SPEC_GET_OR(node_id, antenna_enable_gpios, {0}),	\
  		.tx_enable = GPIO_DT_SPEC_GET_OR(node_id, tx_enable_gpios, {0}),		\
  		.rx_enable = GPIO_DT_SPEC_GET_OR(node_id, rx_enable_gpios, {0}),		\
@@ -1628,7 +1631,7 @@ index e64c27b73..14d6c2946 100644
  		.dio2_tx_enable = DT_PROP(node_id, dio2_tx_enable),				\
  		.dio3_tcxo_enable = DT_NODE_HAS_PROP(node_id, dio3_tcxo_voltage),		\
  		.dio3_tcxo_voltage = DT_PROP_OR(node_id, dio3_tcxo_voltage, 0),			\
-@@ -1221,6 +2368,7 @@ static int sx126x_init(const struct device *dev)
+@@ -1221,6 +2371,7 @@ static int sx126x_init(const struct device *dev)
  		.rx_boosted = DT_PROP(node_id, rx_boosted),					\
  		.regulator_ldo = DT_PROP(node_id, regulator_ldo),				\
  		.force_ldro = DT_PROP(node_id, force_ldro),					\
@@ -1636,7 +1639,7 @@ index e64c27b73..14d6c2946 100644
  	};											\
  												\
  	PM_DEVICE_DT_DEFINE(node_id, sx126x_pm_action);						\
-@@ -1248,6 +2396,8 @@ DT_FOREACH_STATUS_OKAY_VARGS(semtech_llcc68, SX126X_INIT, SX126X_LLCC68)
+@@ -1248,6 +2399,8 @@ DT_FOREACH_STATUS_OKAY_VARGS(semtech_llcc68, SX126X_INIT, SX126X_LLCC68)
  
  #define SX126X_STM32WL_INIT(inst)						\
  	static struct sx126x_data sx126x_stm32wl_data_##inst;			\
@@ -1645,7 +1648,7 @@ index e64c27b73..14d6c2946 100644
  										\
  	static const struct sx126x_hal_config sx126x_stm32wl_config_##inst = {	\
  		.common = { .ops = &sx126x_radio_ops },				\
-@@ -1264,6 +2414,8 @@ DT_FOREACH_STATUS_OKAY_VARGS(semtech_llcc68, SX126X_INIT, SX126X_LLCC68)
+@@ -1264,6 +2417,8 @@ DT_FOREACH_STATUS_OKAY_VARGS(semtech_llcc68, SX126X_INIT, SX126X_LLCC68)
  						      {0}),			\
  		.rx_enable = GPIO_DT_SPEC_INST_GET_OR(inst, rx_enable_gpios,	\
  						      {0}),			\
@@ -1654,7 +1657,7 @@ index e64c27b73..14d6c2946 100644
  		.dio2_tx_enable = DT_INST_PROP(inst, dio2_tx_enable),		\
  		.dio3_tcxo_enable = DT_INST_NODE_HAS_PROP(inst, dio3_tcxo_voltage), \
  		.dio3_tcxo_voltage = DT_INST_PROP_OR(inst, dio3_tcxo_voltage, 0), \
-@@ -1272,6 +2424,7 @@ DT_FOREACH_STATUS_OKAY_VARGS(semtech_llcc68, SX126X_INIT, SX126X_LLCC68)
+@@ -1272,6 +2427,7 @@ DT_FOREACH_STATUS_OKAY_VARGS(semtech_llcc68, SX126X_INIT, SX126X_LLCC68)
  		.rx_boosted = DT_INST_PROP(inst, rx_boosted),			\
  		.regulator_ldo = DT_INST_PROP(inst, regulator_ldo),		\
  		.force_ldro = DT_INST_PROP(inst, force_ldro),			\

@@ -1909,9 +1909,8 @@ bool LoRaRadio::setRxBoost(bool enable)
 	_rx_boost_enabled = enable;
 	LOG_INF("RX boost %s (+3dB sensitivity, +2mA)",
 		enable ? "enabled" : "disabled");
-	if (atomic_get(&_in_recv_mode)) {
-		hwSetRxBoost(enable);
-	}
+	/* ZTC: outside a reception the driver applies it at the next RX entry */
+	hwSetRxBoost(enable);
 	return true;
 }
 

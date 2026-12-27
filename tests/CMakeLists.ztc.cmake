@@ -106,3 +106,12 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ZTC_LR_DRIVER}
 execute_process(COMMAND "${Python3_EXECUTABLE}" "${ZTC_LR_EXTRACT}"
   "${ZTC_LR_DRIVER}" "${CMAKE_CURRENT_BINARY_DIR}/ztc_lr_tx.inc" COMMAND_ERROR_IS_FATAL ANY)
 target_sources(zephcore_unit PRIVATE support/ztc_lr_irq_bus.c support/ztc_lr_bus.c unit/ztc_lr_tx_tests.cpp)
+
+set(ZTC_LR_RX_EXTRACT "${CMAKE_CURRENT_LIST_DIR}/support/ztc_extract_lr_rx.py")
+set(ZTC_LR20_DRIVER "${PRODUCTION}/patches/zephyr-new/drivers/lora/lr20xx/lr20xx_lora.c")
+set(ZTC_RADIO_ADAPTER "${PRODUCTION}/adapters/radio/LoRaRadio.cpp")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+  "${ZTC_LR_RX_EXTRACT}" "${ZTC_LR20_DRIVER}" "${ZTC_RADIO_ADAPTER}")
+execute_process(COMMAND "${Python3_EXECUTABLE}" "${ZTC_LR_RX_EXTRACT}" "${ZTC_LR_DRIVER}" "${ZTC_LR20_DRIVER}"
+  "${SX126X_PATCH}" "${ZTC_RADIO_ADAPTER}" "${CMAKE_CURRENT_BINARY_DIR}" COMMAND_ERROR_IS_FATAL ANY)
+target_sources(zephcore_unit PRIVATE unit/ztc_lr_rx_tests.cpp)

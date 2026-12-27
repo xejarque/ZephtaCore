@@ -107,7 +107,7 @@ struct lr11xx_data {
 	struct k_work_q dio1_wq;
 
 	bool rx_boost_enabled;
-	bool rx_boost_applied;  /* RX boost register written to hardware */
+	bool rx_boost_applied;  /* the chip's RX boost register holds rx_boost_enabled */
 
 	/* The chip is known to be in STDBY_RC (a packet ended the reception, or
 	 * a standby was issued), so the next RX entry needs no SetStandby. */
@@ -684,10 +684,7 @@ out:
 	return ret;
 }
 
-/* Set the radio up for the receptions that follow: the RX modem config, and
- * RX boost, written once. Not re-applied per re-arm: the LR11xx retains its
- * configuration across the duty-cycle sleep (UM §7.2.6); only the SX126x
- * needs a retention list. Do not port that fix here by analogy. */
+/* Set the radio up for the receptions that follow: the RX modem config. */
 static int lr11xx_rx_prepare(const struct device *dev)
 {
 	struct lr11xx_data *data = dev->data;
@@ -700,12 +697,23 @@ static int lr11xx_rx_prepare(const struct device *dev)
 		return ret;
 	}
 
-	if (data->rx_boost_enabled && !data->rx_boost_applied) {
-		lr11xx_radio_cfg_rx_boosted(&data->hal_ctx, true);
-		data->rx_boost_applied = true;
-	}
-
 	return 0;
+}
+
+/* RX boost, on or off, written once after a change or a reset, at the RX entry
+ * that follows, in standby. Not re-applied per re-arm: the LR11xx retains its
+ * configuration across the duty-cycle sleep (UM §7.2.6); only the SX126x
+ * needs a retention list. Do not port that fix here by analogy. */
+static int lr11xx_rx_boost_sync(struct lr11xx_data *data)
+{
+	int ret;
+
+	if (data->rx_boost_applied) {
+		return 0;
+	}
+	ret = lr11xx_status(lr11xx_radio_cfg_rx_boosted(&data->hal_ctx, data->rx_boost_enabled));
+	data->rx_boost_applied = ret == 0;
+	return ret;
 }
 
 /* Out of whatever the chip is doing, unless it is known to be in standby
@@ -747,6 +755,9 @@ static int lr11xx_rx_start(const struct device *dev, bool continuous)
 	int ret;
 
 	ret = lr11xx_rx_enter_standby(data);
+	if (ret == 0) {
+		ret = lr11xx_rx_boost_sync(data);
+	}
 	if (ret < 0) {
 		return ret;
 	}
@@ -804,6 +815,9 @@ static int lr11xx_rx_duty_cycle_start(const struct device *dev, uint32_t rx_us,
 	slp_steps = CLAMP(slp_steps, 1U, 0x00FFFFFFU);
 
 	ret = lr11xx_rx_enter_standby(data);
+	if (ret == 0) {
+		ret = lr11xx_rx_boost_sync(data);
+	}
 	if (ret < 0) {
 		return ret;
 	}
@@ -854,15 +868,19 @@ static int lr11xx_rx_read(const struct device *dev, uint32_t irq, uint8_t *buf, 
 			 * SignalRssiPkt. Conversions as lr11xx_radio_get_lora_pkt_status(). */
 			static const uint8_t pkt_status_cmd[2] = { 0x02, 0x04 };
 			uint8_t pkt_raw[3] = { 0 };
+			uint8_t pld_len = MIN(rx_stat.pld_len_in_bytes, size);
 
-			lr11xx_hal_read(ctx, pkt_status_cmd, sizeof(pkt_status_cmd),
-					pkt_raw, sizeof(pkt_raw));
-			*rssi = -(int16_t)(pkt_raw[0] >> 1);
-			*snr = (int8_t)(((int8_t)pkt_raw[1] + 2) >> 2);
-			data->last_snr_x4 = (int8_t)pkt_raw[1];
-
-			len = MIN(rx_stat.pld_len_in_bytes, size);
-			lr11xx_regmem_read_buffer8(ctx, buf, rx_stat.buffer_start_pointer, len);
+			if (lr11xx_hal_read(ctx, pkt_status_cmd, sizeof(pkt_status_cmd), pkt_raw,
+					    sizeof(pkt_raw)) == LR11XX_HAL_STATUS_OK &&
+			    lr11xx_regmem_read_buffer8(ctx, buf, rx_stat.buffer_start_pointer,
+						       pld_len) == LR11XX_STATUS_OK) {
+				*rssi = -(int16_t)(pkt_raw[0] >> 1);
+				*snr = (int8_t)(((int8_t)pkt_raw[1] + 2) >> 2);
+				data->last_snr_x4 = (int8_t)pkt_raw[1];
+				len = pld_len;
+			} else {
+				LOG_ERR("RX: packet read failed");
+			}
 		} else {
 			LOG_WRN("RX: invalid length");
 		}
@@ -1248,10 +1266,11 @@ void lr11xx_set_rx_boost(const struct device *dev, bool enable)
 			lr11xx_system_set_standby(&data->hal_ctx, LR11XX_SYSTEM_STANDBY_CFG_RC);
 			data->in_standby = true;
 		}
-		lr11xx_radio_cfg_rx_boosted(&data->hal_ctx, enable);
+		/* A failed write is repeated at the next RX entry */
+		data->rx_boost_applied = lr11xx_radio_cfg_rx_boosted(&data->hal_ctx, enable) ==
+					 LR11XX_STATUS_OK;
 		/* Clear spurious CMD_ERROR from SetRxBoosted (FW artifact) */
 		lr11xx_system_clear_irq_status(&data->hal_ctx, LR11XX_SYSTEM_IRQ_ALL_MASK);
-		data->rx_boost_applied = enable;
 		if (dc) {
 			lora_radio_rx_restart(dev);
 		}
