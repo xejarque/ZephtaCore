@@ -63,16 +63,26 @@ def check_bbs(interface, port, texts, peer, console):
 	def replies():
 		return [t["text"] for t in texts if t["port"] == port and t["from"] == bbs and t["text"]]
 
-	interface.sendText("menu", destinationId=bbs, wantAck=True)
-	wait("the BBS menu", lambda: any(t.startswith("BBS Lite") for t in replies()))
+	def ask(text, done):
+		# As a person would: again until answered. The first is refused while the repeater lacks our
+		# key, which the node then sends it; and a reply is not retransmitted.
+		for _ in range(5):
+			interface.sendText(text, destinationId=bbs, wantAck=True)
+			deadline = time.monotonic() + 60
+			while time.monotonic() < deadline:
+				if done():
+					return
+				time.sleep(0.5)
+		pytest.fail(f"no answer to {text!r}: {replies()}")
+
+	ask("menu", lambda: any(t.startswith("BBS Lite") for t in replies()))
 	console_command(peer, console, "Relay", "mc.bbs.post 1 " + "x" * 110, b"OK - post")
 
 	def parts():
 		found = [t.split(":") for t in replies() if t.startswith("@B1:PART:7:")]
 		return {p[3].split("/")[0]: p[3].split("/")[1] for p in found}
 
-	interface.sendText("@B1:READ:7:board:1:1:full", destinationId=bbs, wantAck=True)
-	wait("every part of the post", lambda: parts() and len(parts()) == int(next(iter(parts().values()))))
+	ask("@B1:READ:7:board:1:1:full", lambda: parts() and len(parts()) == int(next(iter(parts().values()))))
 	assert len(parts()) > 1
 
 
