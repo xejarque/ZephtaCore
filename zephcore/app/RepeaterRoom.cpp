@@ -20,7 +20,6 @@
 #include <mesh/Utils.h>
 #include <stdio.h>
 #include <string.h>
-#include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 
 LOG_MODULE_REGISTER(zephcore_vroom, CONFIG_ZEPHCORE_MAIN_LOG_LEVEL);
@@ -70,16 +69,6 @@ struct VirtualRoomStats {
 	uint16_t n_direct_dups, n_flood_dups;
 	uint16_t n_posted, n_post_push;
 };
-
-static inline unsigned long roomFutureMillis(uint32_t delta_ms)
-{
-	return k_uptime_get() + delta_ms;
-}
-
-static inline bool roomMillisPassed(unsigned long target)
-{
-	return (int64_t)k_uptime_get() >= (int64_t)target;
-}
 
 static bool roomSaveFilter(ClientInfo *client)
 {
@@ -209,10 +198,39 @@ void RepeaterMesh::roomScheduleStaggeredAdvert(bool flood)
 		return;
 	}
 	if (flood) {
-		_room_next_flood_advert = roomFutureMillis(ROOM_ADVERT_STAGGER_MS);
+		_room_next_flood_advert = futureMillis(ROOM_ADVERT_STAGGER_MS);
 	} else {
-		_room_next_local_advert = roomFutureMillis(ROOM_ADVERT_STAGGER_MS);
+		_room_next_local_advert = futureMillis(ROOM_ADVERT_STAGGER_MS);
 	}
+}
+
+/* The ACL in RAM, also when the room has been off since boot and it is only in
+ * the file. False without an identity: the room was never used. */
+bool RepeaterMesh::roomOpenAcl()
+{
+	if (_room_id_loaded) {
+		return true;
+	}
+	if (!_store || !_store->loadRoomIdentity(_room_id) ||
+	    !vroom::isValidSecondaryHash(self_id.pub_key, _room_id.pub_key)) {
+		return false;
+	}
+	_room_id_loaded = true;
+	roomLoadAcl();
+	return true;
+}
+
+/* `setperm` with role 0: any client, admins included. False if the room has no such key. */
+bool RepeaterMesh::roomRemoveClient(const uint8_t *pubkey, int key_len)
+{
+	if (!roomOpenAcl() || !_room_acl.applyPermissions(_room_id, pubkey, key_len, PERM_ACL_GUEST)) {
+		return false;
+	}
+	if (_room_next_client_idx >= _room_acl.getNumClients()) {
+		_room_next_client_idx = 0;
+	}
+	roomSaveAcl();
+	return true;
 }
 
 /* Ends what the room's password or access gave: every /room pass, and the logins.
@@ -222,14 +240,8 @@ void RepeaterMesh::roomDropMembers()
 #if IS_ENABLED(CONFIG_ZEPHCORE_REPEATER_BBS)
 	_bbs_engine.revokeRoomAuth();
 #endif
-	if (!_room_id_loaded) {
-		/* Off since boot: its members are only in the file. No identity, no members. */
-		if (!_store || !_store->loadRoomIdentity(_room_id) ||
-		    !vroom::isValidSecondaryHash(self_id.pub_key, _room_id.pub_key)) {
-			return;
-		}
-		_room_id_loaded = true;
-		roomLoadAcl();
+	if (!roomOpenAcl()) {
+		return;
 	}
 	bool dirty = false;
 	for (int i = _room_acl.getNumClients() - 1; i >= 0; i--) {
@@ -275,7 +287,7 @@ void RepeaterMesh::roomAddPost(const mesh::Identity &author, const char *postDat
 	_room_posts[_room_next_post_idx].post_timestamp = getRTCClock()->getCurrentTimeUnique();
 	_room_next_post_idx = (_room_next_post_idx + 1) % MAX_UNSYNCED_POSTS;
 
-	_room_next_push = roomFutureMillis(PUSH_NOTIFY_DELAY_MILLIS);
+	_room_next_push = futureMillis(PUSH_NOTIFY_DELAY_MILLIS);
 	_room_num_posted++;
 }
 
@@ -305,11 +317,11 @@ void RepeaterMesh::roomPushPostToClient(ClientInfo *client, RoomPostInfo &post)
 	if (reply) {
 		if (client->out_path_len == OUT_PATH_UNKNOWN) {
 			sendFloodScoped(default_scope, reply, 0, _prefs.path_hash_mode + 1);
-			client->extra.room.ack_timeout = roomFutureMillis(PUSH_ACK_TIMEOUT_FLOOD);
+			client->extra.room.ack_timeout = futureMillis(PUSH_ACK_TIMEOUT_FLOOD);
 		} else {
 			sendDirect(reply, client->out_path, client->out_path_len);
 			uint8_t path_hash_count = client->out_path_len & 63;
-			client->extra.room.ack_timeout = roomFutureMillis(
+			client->extra.room.ack_timeout = futureMillis(
 				PUSH_TIMEOUT_BASE + PUSH_ACK_TIMEOUT_FACTOR * (path_hash_count + 1));
 		}
 		_room_num_post_pushes++;
@@ -460,7 +472,10 @@ void RepeaterMesh::onSecondaryAnonDataRecv(mesh::Packet *packet, const uint8_t *
 	}
 
 	if (client == nullptr) {
-		if (_room_login_fail_limiter.blocked(getRTCClock()->getCurrentTime())) {
+		/* With the failed-login limit spent no password counts, the right one included:
+		 * an open or read-only room still gives what its access mode gives. */
+		const bool blocked = _room_login_fail_limiter.blocked(getRTCClock()->getCurrentTime());
+		if (blocked && _prefs.vroom.access == vroom::ACCESS_PRIVATE) {
 			LOG_WRN("Room login rate-limited");
 			return;
 		}
@@ -474,10 +489,10 @@ void RepeaterMesh::onSecondaryAnonDataRecv(mesh::Packet *packet, const uint8_t *
 
 		bool admin_match = mesh::Utils::constantTimeEqual(received, admin_pw, sizeof(received));
 		bool room_pw_match = mesh::Utils::constantTimeEqual(received, room_pw, sizeof(received));
-		if (_prefs.password[0] == 0) {
+		if (blocked || _prefs.password[0] == 0) {
 			admin_match = false;
 		}
-		if (_prefs.vroom.password[0] == 0) {
+		if (blocked || _prefs.vroom.password[0] == 0) {
 			room_pw_match = false;
 		}
 
@@ -489,6 +504,9 @@ void RepeaterMesh::onSecondaryAnonDataRecv(mesh::Packet *packet, const uint8_t *
 				LOG_WRN("Incorrect virtual room password");
 			}
 			return;
+		}
+		if (!admin_match && !room_pw_match && !blocked && received[0] != 0) {
+			_room_login_fail_limiter.allow(getRTCClock()->getCurrentTime());
 		}
 
 		client = _room_acl.putClient(sender, 0);
@@ -526,17 +544,18 @@ void RepeaterMesh::onSecondaryAnonDataRecv(mesh::Packet *packet, const uint8_t *
 			if (client->isAdmin()) {
 				roomSaveAcl();
 			} else if (!_room_dirty_acl_expiry) {
-				_room_dirty_acl_expiry = roomFutureMillis(LAZY_CONTACTS_WRITE_DELAY);
+				_room_dirty_acl_expiry = futureMillis(LAZY_CONTACTS_WRITE_DELAY);
 			}
 		}
 	} else {
-		/* ZTC: 1.18.3 LLD 07 §28 — blank re-login clears forged request mark without moving last_timestamp. */
+		/* ZTC: 1.18.3 LLD 07 §28 — blank re-login clears forged request mark without moving last_timestamp.
+		 * So it can be replayed: sync_since only moves forward. */
 		if (sender_timestamp <= client->last_timestamp) {
 			LOG_WRN("Possible virtual room login replay attack");
 			return;
 		}
 		client->last_req_timestamp = sender_timestamp;
-		if (sender_sync_since > 0) {
+		if (sender_sync_since > client->extra.room.sync_since) {
 			client->extra.room.sync_since = sender_sync_since;
 		}
 		if (!client->isAdmin()) {
@@ -560,7 +579,7 @@ void RepeaterMesh::onSecondaryAnonDataRecv(mesh::Packet *packet, const uint8_t *
 	getRNG()->random(&reply_data[8], 4);
 	reply_data[12] = FIRMWARE_VER_LEVEL;
 
-	_room_next_push = roomFutureMillis(PUSH_NOTIFY_DELAY_MILLIS);
+	_room_next_push = futureMillis(PUSH_NOTIFY_DELAY_MILLIS);
 
 	if (packet->isRouteFlood()) {
 		mesh::Packet *path = createPathReturnFrom(_room_id, sender, client->shared_secret,
@@ -824,10 +843,10 @@ void RepeaterMesh::roomLoop()
 		return;
 	}
 
-	if (roomMillisPassed(_room_next_push) && _room_acl.getNumClients() > 0) {
+	if (millisHasNowPassed(_room_next_push) && _room_acl.getNumClients() > 0) {
 		for (int i = 0; i < _room_acl.getNumClients(); i++) {
 			ClientInfo *c = _room_acl.getClientByIdx(i);
-			if (c->extra.room.pending_ack && roomMillisPassed(c->extra.room.ack_timeout)) {
+			if (c->extra.room.pending_ack && millisHasNowPassed(c->extra.room.ack_timeout)) {
 				c->extra.room.push_failures++;
 				c->extra.room.pending_ack = 0;
 			}
@@ -852,19 +871,19 @@ void RepeaterMesh::roomLoop()
 			}
 		}
 		_room_next_client_idx = (_room_next_client_idx + 1) % _room_acl.getNumClients();
-		_room_next_push = did_push ? roomFutureMillis(SYNC_PUSH_INTERVAL)
-					   : roomFutureMillis(SYNC_PUSH_INTERVAL / 8);
+		_room_next_push = did_push ? futureMillis(SYNC_PUSH_INTERVAL)
+					   : futureMillis(SYNC_PUSH_INTERVAL / 8);
 	}
 
-	if (_room_next_flood_advert && roomMillisPassed(_room_next_flood_advert)) {
+	if (_room_next_flood_advert && millisHasNowPassed(_room_next_flood_advert)) {
 		_room_next_flood_advert = 0;
 		roomSendSelfAdvert(0, true);
-	} else if (_room_next_local_advert && roomMillisPassed(_room_next_local_advert)) {
+	} else if (_room_next_local_advert && millisHasNowPassed(_room_next_local_advert)) {
 		_room_next_local_advert = 0;
 		roomSendSelfAdvert(0, false);
 	}
 
-	if (_room_dirty_acl_expiry && roomMillisPassed(_room_dirty_acl_expiry)) {
+	if (_room_dirty_acl_expiry && millisHasNowPassed(_room_dirty_acl_expiry)) {
 		roomSaveAcl();
 	}
 }
@@ -874,7 +893,7 @@ uint32_t RepeaterMesh::roomMsUntilNextMaintenance()
 	if (!_prefs.vroom.enabled || !_room_id_loaded) {
 		return mesh::MAINTENANCE_IDLE;
 	}
-	uint32_t now = (uint32_t)k_uptime_get();
+	uint32_t now = (uint32_t)_ms->getMillis();
 	uint32_t rtc_now = getRTCClock()->getCurrentTime();
 	uint32_t next = mesh::MAINTENANCE_IDLE;
 
@@ -1054,6 +1073,9 @@ bool RepeaterMesh::roomHandleCommand(uint32_t sender_timestamp, const char *comm
 		} else if (strlen(val) >= sizeof(_prefs.vroom.password)) {
 			snprintf(reply, cap, "Error: password max %u chars",
 				 (unsigned)(sizeof(_prefs.vroom.password) - 1));
+			return true;
+		} else if (strcmp(val, _prefs.password) == 0) {
+			snprintf(reply, cap, "Error: must differ from the admin password");
 			return true;
 		} else {
 			StrHelper::strncpy(_prefs.vroom.password, val, sizeof(_prefs.vroom.password));

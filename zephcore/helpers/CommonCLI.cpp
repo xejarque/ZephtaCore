@@ -643,6 +643,9 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, const char* command, ch
 			if (strcmp(pw, _prefs->guest_password) == 0 ||
 			    (_prefs->ro_password[0] && strcmp(pw, _prefs->ro_password) == 0)) {
 				strcpy(reply, "Error, must differ from guest and ro passwords");
+			} else if (IS_ENABLED(CONFIG_ZEPHCORE_REPEATER_ROOM) &&  /* ZTC: virtual room */
+				   strcmp(pw, _prefs->vroom.password) == 0) {
+				strcpy(reply, "Error, must differ from room password");
 			} else {
 				strcpy(_prefs->password, pw);
 				savePrefs();

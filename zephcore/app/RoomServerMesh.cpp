@@ -400,7 +400,9 @@ void RoomServerMesh::onAnonDataRecv(mesh::Packet* packet, const uint8_t* secret,
   if (client == nullptr) {
     /* No password is compared, the right one included, while the failed-login
      * limit is spent: otherwise guessing is limited by airtime only. */
-    if (login_fail_limiter.blocked(getRTCClock()->getCurrentTime())) {
+    // ZTC: with allow_read_only the login still gets guest access, no password compared.
+    const bool blocked = login_fail_limiter.blocked(getRTCClock()->getCurrentTime());
+    if (blocked && !_prefs.allow_read_only) {
       LOG_WRN("Room login rate-limited");
       return;
     }
@@ -423,9 +425,9 @@ void RoomServerMesh::onAnonDataRecv(mesh::Packet* packet, const uint8_t* secret,
      * empty submitted password and granting read+write to anyone. Both
      * compares above still run unconditionally, so timing is unchanged.
      * allow_read_only below remains the intended way to run an open room. */
-    if (_prefs.guest_password[0] == 0) guest_match = false;
+    if (blocked || _prefs.guest_password[0] == 0) guest_match = false;  // ZTC: blocked
     /* Likewise an empty stored admin password: admin only through the ACL. */
-    if (_prefs.password[0] == 0) admin_match = false;
+    if (blocked || _prefs.password[0] == 0) admin_match = false;  // ZTC: blocked
 
     uint8_t perms;
     if (admin_match) {
@@ -434,6 +436,8 @@ void RoomServerMesh::onAnonDataRecv(mesh::Packet* packet, const uint8_t* secret,
       perms = PERM_ACL_READ_WRITE;
     } else if (_prefs.allow_read_only) {
       perms = PERM_ACL_GUEST;
+      // ZTC: a wrong password is a failed attempt here too; a blank one is not.
+      if (!blocked && received[0] != 0) login_fail_limiter.allow(getRTCClock()->getCurrentTime());
     } else {
       if (!login_fail_limiter.allow(getRTCClock()->getCurrentTime())) {
         LOG_WRN("Room login rate-limited");
@@ -595,7 +599,11 @@ void RoomServerMesh::onPeerDataRecv(mesh::Packet* packet, uint8_t type, int send
           if (is_retry) {
             temp[5] = 0;
           } else {
+            const mesh::Identity sender = client->id;
             handleCommand(sender_timestamp, (char*)&data[5], (char*)&temp[5]);
+            // ZTC: setperm can remove a client, which shifts the table.
+            client = acl.getClient(sender.pub_key, PUB_KEY_SIZE);
+            if (client == NULL) return;  // it removed itself
             temp[4] = (TXT_TYPE_CLI_DATA << 2);
           }
         } else {
