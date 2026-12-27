@@ -12,6 +12,7 @@
 #include "bbs/BbsFeeds.h"
 #include "bbs/BbsMedia.h"
 #include "bbs/BbsModemFraming.h"
+#include "bbs/BbsModemResend.h"
 #include "bbs/BbsPeers.h"
 #include "bbs/BbsLocation.h"
 #include "bbs/BbsText.h"
@@ -3279,6 +3280,75 @@ TEST(bbs_board_catalog_pages, "ZTC-BBS-SYNC-005", "Each registered board can be 
 	CHECK(strstr(reply, "1/2"));
 	engine.handleMessage(user, "alice", 1000, "n", sampleNode(), false, reply, sizeof(reply), notify);
 	CHECK(strstr(reply, "2/2") && strstr(reply, "131.Long Board Name3*"));
+}
+
+TEST(bbs_modem_resend, "ZTC-BBS-098", "The modem keeps a request until its ACK or its reply, sends it three times in all and drops an older one to the same BBS")
+{
+	bbs::ModemResend r;
+	uint8_t a[32], b[32];
+	makePub(0xA1, a);
+	makePub(0xB2, b);
+
+	// Never before the sender's own timeout.
+	CHECK(bbs::ModemResend::wait(0) == 4000 && bbs::ModemResend::wait(6000) == 6500 &&
+	      bbs::ModemResend::wait(24700) == 25200 && bbs::ModemResend::wait(0xFFFFFFFFu) == 60000);
+	CHECK(r.due(0) == nullptr);
+
+	// Sent three times in all, with the same text and timestamp; then given up.
+	r.add(a, 7, 100, 11, "@B1:POST:M1:board:1:x", 1000);
+	CHECK(r.due(999) == nullptr);
+	bbs::ModemResend::Entry* e = r.due(1000);
+	CHECK(e && e->tries == 1 && e->timestamp == 100 && std::string(e->text) == "@B1:POST:M1:board:1:x");
+	r.resent(*e, 12, 2000);
+	e = r.due(2000);
+	CHECK(e && e->tries == 2);
+	r.resent(*e, 13, 3000);
+	CHECK(r.due(3000) == nullptr);
+
+	// The ACK of any try clears it, and so does the reply. An ACK of 0 is nobody's.
+	r.add(a, 8, 101, 0, "x", 1000);
+	r.delivered(0);
+	e = r.due(1000);
+	CHECK(e);
+	r.resent(*e, 22, 2000);
+	r.delivered(22);
+	CHECK(r.due(5000) == nullptr);
+	r.add(a, 9, 102, 31, "x", 1000);
+	r.answered(9);
+	CHECK(r.due(5000) == nullptr);
+
+	// A newer request to the same BBS replaces the older one; another BBS keeps its own.
+	r.add(a, 10, 103, 41, "old", 1000);
+	r.add(b, 11, 104, 42, "other", 1000);
+	r.add(a, 12, 105, 43, "new", 1000);
+	e = r.due(1000);
+	CHECK(e && std::string(e->text) != "old");
+	r.answered(12);
+	e = r.due(1000);
+	CHECK(e && std::string(e->text) == "other");
+	r.drop(*e);
+	CHECK(r.due(1000) == nullptr);
+
+	// An id the node could not open is forgotten; a long text is kept whole.
+	const std::string long_text(175, 'x');
+	r.add(a, 13, 106, 51, long_text.c_str(), 1000);
+	r.unopened(51);
+	e = r.due(1000);
+	CHECK(e && e->ack[0] == 0 && std::string(e->text) == long_text);
+	r.drop(*e);
+
+	// Full: one makes room.
+	for (int i = 0; i <= bbs::ModemResend::SLOTS; i++) {
+		uint8_t k[32];
+		makePub((uint8_t)(i + 1), k);
+		r.add(k, 100 + (uint32_t)i, 200, 0, "x", 1000);
+	}
+	int kept = 0;
+	while ((e = r.due(1000)) != nullptr) {
+		kept++;
+		r.drop(*e);
+	}
+	CHECK(kept == bbs::ModemResend::SLOTS);
 }
 
 TEST(bbs_modem_reply_tag, "ZTC-BBS-MODEM-001", "A modem sequence survives the repeater echo and restores the caller's original sequence")

@@ -29,6 +29,7 @@ bool CompanionMesh::bbsModemTakeMessage(const ContactInfo &contact, mesh::Packet
 		char wire[10];
 		snprintf(wire, sizeof(wire), "M%08x", (unsigned)request.wire_seq);
 		if (memcmp(field.start, wire, 9) != 0) continue;
+		_bbs_resend.answered(request.wire_seq);
 		char reply[MAX_FRAME_SIZE];
 		if (!bbs::replaceB1Sequence(reply, sizeof(reply), text, field, request.client_seq)) return true;
 		uint8_t frame[MAX_FRAME_SIZE];
@@ -40,6 +41,58 @@ bool CompanionMesh::bbsModemTakeMessage(const ContactInfo &contact, mesh::Packet
 	}
 	// Modem responses belong only to the session that sent the request.
 	return true;
+}
+
+/* One try of a modem request, on whichever network the contact is, with its ACK tracked. */
+int CompanionMesh::bbsModemTransmit(ContactInfo &contact, uint32_t timestamp, uint8_t attempt,
+				    const char *text, uint32_t &ack, uint32_t &timeout)
+{
+#if IS_ENABLED(CONFIG_ZEPHTACORE_MESHTASTIC)
+	bool sent = false;
+
+	if (mtSendDirectText(contact, timestamp, attempt, text, strlen(text), sent, ack)) {
+		timeout = MT_ACK_TIMEOUT_MS;
+		return sent ? MSG_SEND_SENT_FLOOD : MSG_SEND_FAILED;
+	}
+#endif
+	const int result = sendCompanionText(contact, timestamp, attempt, text, ack, timeout);
+
+	if (result != MSG_SEND_FAILED && ack) {
+		addPendingAck(ack, contact, result == MSG_SEND_SENT_DIRECT, timeout);
+	}
+	return result;
+}
+
+/* Sends again the request whose ACK did not come. */
+void CompanionMesh::bbsModemResendStep()
+{
+	const uint32_t now = (uint32_t)_ms->getMillis();
+	bbs::ModemResend::Entry *e = _bbs_resend.due(now);
+
+	if (e == nullptr) {
+		return;
+	}
+	ContactInfo *contact = lookupContactByPubKey(e->peer, PUB_KEY_SIZE);
+
+	/* A client that has left would not see the answer, and asks again when it is back. */
+	if (contact == nullptr || e->session != zephcore_ble_bbs_session()) {
+		_bbs_resend.drop(*e);
+		return;
+	}
+	uint32_t ack = 0, timeout = 0;
+#if IS_ENABLED(CONFIG_ZEPHTACORE_MESHTASTIC)
+	uint32_t node;
+
+	/* A node drops a repeat only by its packet id, and MtDirect keeps the last four texts. */
+	if (e->ack[0] != 0 && mtNodeOf(*contact, node) &&
+	    _mt_direct.find(node, e->timestamp) != e->ack[0]) {
+		_mt_direct.note(node, e->timestamp, e->ack[0]);
+	}
+#endif
+
+	LOG_DBG("bbs_modem: no ACK, sent again (%u of %u)", e->tries + 1, bbs::ModemResend::TRIES);
+	bbsModemTransmit(*contact, e->timestamp, e->tries, e->text, ack, timeout);
+	_bbs_resend.resent(*e, ack, now + bbs::ModemResend::wait(timeout));
 }
 
 bool CompanionMesh::bbsModemSend(uint32_t session, const uint8_t *data, size_t len)
@@ -334,7 +387,7 @@ void CompanionMesh::handleBbsModemFrame(uint32_t session, const uint8_t *data, s
 		uint32_t expected_ack = 0, est_timeout = 0;
 		int result = MSG_SEND_FAILED;
 		if (bbs::replaceB1Sequence(outbound, sizeof(outbound), text, field, wire)) {
-			result = sendCompanionText(*contact, ts, 0, outbound, expected_ack, est_timeout);
+			result = bbsModemTransmit(*contact, ts, 0, outbound, expected_ack, est_timeout);
 		}
 		if (result != MSG_SEND_FAILED) {
 			auto& request = _bbs_requests[_bbs_request_next];
@@ -345,8 +398,9 @@ void CompanionMesh::handleBbsModemFrame(uint32_t session, const uint8_t *data, s
 			size_t seq_len = field.end - field.start;
 			memcpy(request.client_seq, field.start, seq_len);
 			request.client_seq[seq_len] = '\0';
-			if (expected_ack) addPendingAck(expected_ack, *contact,
-							 result == MSG_SEND_SENT_DIRECT, est_timeout);
+			_bbs_resend.add(contact->id.pub_key, wire_seq, ts, expected_ack, outbound,
+					(uint32_t)_ms->getMillis() + bbs::ModemResend::wait(est_timeout))
+				.session = session;
 		}
 		uint8_t st = (result != MSG_SEND_FAILED) ? 0 : 2;
 		size_t n = bbs::encodeSendAck(ack_rsp, sizeof(ack_rsp), st, expected_ack, est_timeout);
