@@ -175,3 +175,20 @@ Fallos del primer intento, sin tocar las pruebas:
 - `remote_admin`: la respuesta de estado del repetidor (71000 ms) y un paquete corto de `Alice` (70990 ms) salieron con 10 ms de diferencia; la petición de estado no se reintenta.
 
 Sin probar en placa: el arreglo de Bluetooth sobre un nodo que tuviera el fallo, y los cambios de Meshtastic y BBS. Las imágenes publicadas no se han grabado en ninguna placa.
+
+## 1.19.1-ztc.4 (publicada el 2026-12-27)
+
+Pre-release desde `master` 927d984a, idéntica a `dev` 505b934b. La validación se hizo sobre 0b6c6da5; después solo hubo merges, sin cambios de contenido.
+
+| Comprobación | Resultado |
+|---|---|
+| [Suite completa](https://github.com/xejarque/ZephtaCore/actions/runs/52142913787) | Verde salvo `test_relay[channel_echo]`, que pasó al [repetir solo ese caso](https://github.com/xejarque/ZephtaCore/actions/runs/52146728730) con el mismo commit |
+| Heltec V4.3, repetidor con BBS | Grabada con una compilación del tag sobre la rama de #190: conserva nombre, canal y radio; la BBS sigue en modo `open` |
+| Heltec V4.3 y SenseCAP T1000-E, por radio | Con la rama de #190 (7177e467), no con la versión publicada: reintentos de respuestas en MeshCore y Meshtastic, perdiendo respuestas a propósito |
+| [Publicación](https://github.com/xejarque/ZephtaCore/actions/runs/52151674027) | 150 ficheros; catálogo estable sin cambios |
+
+Fallo del primer intento, sin tocar las pruebas:
+
+- `channel_echo`: `Alice` no llegó a recibir `ztc-pong`. Causa sin averiguar.
+
+Sin probar en placa: el modo módem BBS, el reenvío de avisos y jugadas, varios saltos, el PIN aleatorio y los arreglos de radio y de placas. Las imágenes publicadas no se han grabado en ninguna placa.
