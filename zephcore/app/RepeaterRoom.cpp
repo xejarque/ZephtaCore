@@ -359,6 +359,12 @@ bool RepeaterMesh::roomProcessAck(const uint8_t *data)
 
 void RepeaterMesh::onAckRecv(mesh::Packet *packet, uint32_t ack_crc)
 {
+#if IS_ENABLED(CONFIG_ZEPHCORE_REPEATER_BBS)  /* ZTC */
+	if (_bbs_retry.ack(ack_crc)) {
+		packet->markDoNotRetransmit();
+		return;
+	}
+#endif
 	if (!_prefs.vroom.enabled || !_room_id_loaded) {
 		return;
 	}

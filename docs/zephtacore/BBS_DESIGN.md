@@ -208,8 +208,8 @@ with explicit sequence numbers and pagination cursors so the client can render r
   - `@B1:READ:<SEQ>:board|mail|bulletin:<ID>:<PAGE>:full` — whole texts; a board page holds four posts (without
     `full`: two, cut to 39 B). The answer is `@B1:PART:<SEQ>:<I>/<N>:<CHUNK>` messages, sent two airtimes apart;
     the chunks joined in order are `<PAGE>/<TOTAL>:<PAYLOAD>`. Each part after the first takes a token of the shared
-    reply bucket, and the answer is `ERR` `RATE_LIMIT` when there are too few. A lost part is not resent: the client
-    asks again. Firmware without it ignores `full` and sends one short reply.
+    reply bucket, and the answer is `ERR` `RATE_LIMIT` when there are too few. A part that is not acknowledged is sent
+    again (ztc ADR 0055). Firmware without it ignores `full` and sends one short reply.
   - `@B1:MAIL_SEND:<SEQ>:<PUBKEY_PREFIX|HANDLE>:<TEXT>`
   - `@B1:GAME_NEW:<SEQ>:chess|checkers:<OPPONENT|BOT>:<SIDE>`
   - `@B1:GAME_STATE:<SEQ>:<GAME_ID>` — returns compact FEN / packed Checkers board + legal/last move + turn + clocks.

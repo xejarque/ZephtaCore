@@ -25,7 +25,8 @@ contact name at 31 bytes after adding ` (MT)`.
   top of the receive path had already overflowed the main stack (#181).
 - With the slot taken or the reply budget spent the text is not acknowledged, so the sender's next copy is offered
   again.
-- A reply is a direct message without `want_ack` and without retransmission, with the hop limit of the request's ACK.
+- A reply is a direct message with the hop limit of the request's ACK; it asks for an ACK and is sent again without
+  one (ADR 0055).
 - Replies, notifications and bot moves leave through one queue (`BbsMtOutbox`), a frame at a time from the main loop:
   the radio draws the turn of every queued Meshtastic frame again after each one heard or sent (ADR 0019), so a queue
   delay would not space them.
@@ -37,8 +38,7 @@ contact name at 31 bytes after adding ` (MT)`.
 
 - A node whose key the repeater does not have yet is refused its first direct message (PKI unknown) and then sends its
   NodeInfo: the user sends the command again.
-- A reply that is lost is not sent again: the user repeats the command. A frame the send queue refuses is offered
-  twice more.
+- A frame the send queue refuses is offered twice more.
 - While a reply is going out one more request waits; others are not acknowledged until then. Up to four
   notifications wait; more are dropped.
 - A direct text captured and replayed after 64 other frames, or after a reboot, is processed again, as a write command
