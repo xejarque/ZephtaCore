@@ -76,6 +76,16 @@ const char *RepeaterMesh::mtNodeName(char *buf, size_t cap) const
 	return _prefs.node_name;
 }
 
+/* Only the BBS answers a direct message to a repeater. */
+bool RepeaterMesh::mtTakesMessages() const
+{
+#if IS_ENABLED(CONFIG_ZEPHCORE_REPEATER_BBS)
+	return _bbs_running;
+#else
+	return false;
+#endif
+}
+
 /* The name changed: our NodeInfo says so as soon as its gate lets it. */
 void RepeaterMesh::mtRefreshName()
 {
@@ -85,6 +95,7 @@ void RepeaterMesh::mtRefreshName()
 		return;
 	}
 	MtRelayPort::renameSelf(_mt, mtNodeName(name, sizeof(name)));
+	_mt.setTakesMessages(mtTakesMessages());
 	_mtport.arm((uint32_t)_ms->getMillis(), _prefs.mt);
 }
 
@@ -104,6 +115,7 @@ void RepeaterMesh::mtApplyPrefs()
 	} else {
 		MtRelayPort::renameSelf(_mt, mtNodeName(name, sizeof(name)));
 	}
+	_mt.setTakesMessages(mtTakesMessages());
 	_mtport.apply(p);
 	mtSetChannels();
 	_mtport.arm((uint32_t)_ms->getMillis(), p);

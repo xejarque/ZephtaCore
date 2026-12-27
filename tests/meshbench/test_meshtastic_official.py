@@ -60,6 +60,15 @@ def check_bbs(interface, port, texts, peer, console):
 	wait("the ZBBS NodeInfo at MtA", bbs_node, 600)
 	bbs = bbs_node()["num"]
 
+	# An official app takes no message for a router unless its NodeInfo says it does.
+	console_command(peer, console, "Relay", "mt.role router", b"OK")
+
+	def router():
+		user = next((n["user"] for n in list(interface.nodes.values()) if n["num"] == bbs), {})
+		return user.get("role") == "ROUTER" and user.get("isUnmessagable") is False
+
+	wait("the router NodeInfo saying it takes messages at MtA", router, 600)
+
 	def replies():
 		return [t["text"] for t in texts if t["port"] == port and t["from"] == bbs and t["text"]]
 

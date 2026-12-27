@@ -2591,6 +2591,19 @@ bool mtkeys_rewrite(const char *, MtKeyKeep keep, void *ctx, uint32_t *kept)
     return true;
 }
 
+TEST(mt_nodeinfo_takes_messages, "ZTC-MT-008", "A node that answers direct messages says is_unmessagable false; another says nothing") {
+    User u = {};
+    std::strcpy(u.id, "!00000001");
+    u.role = 2;
+    uint8_t plain[128], says[128];
+    const size_t n = encodeUser(u, plain, sizeof(plain));
+    u.takes_messages = true;
+    CHECK(encodeUser(u, says, sizeof(says)) == n + 2);
+    CHECK(std::memcmp(plain, says, n) == 0);
+    // Field 9, varint, 0: present, so an app does not fall back on the role.
+    CHECK(says[n] == 0x48 && says[n + 1] == 0x00);
+}
+
 TEST(mt_key_file_find_node, "ZTC-MT-007", "A key file gives the node of a key, read a block at a time, and none for a key it lacks or a torn last record") {
     std::vector<uint8_t> file;
     for (uint32_t n = 1; n <= 9; n++) {                             // past the first block of 7

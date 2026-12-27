@@ -231,6 +231,7 @@ class RepeaterMesh : public mesh::Mesh, public CommonCLICallbacks {
   void mtApplyPrefs();
   // The name our NodeInfo carries: with the BBS on, its "ZBBS" name. buf is used only then.
   const char* mtNodeName(char* buf, size_t cap) const;
+  bool mtTakesMessages() const;
   void mtRefreshName();
   void mtSetChannels();
   void mtStoreKey(uint32_t node, const uint8_t key[32]);
