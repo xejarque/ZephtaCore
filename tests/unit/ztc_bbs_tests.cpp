@@ -318,16 +318,20 @@ TEST(bbs_config_and_names, "ZTC-BBS-001", "BbsConfig defaults, sanitization, 31-
 
 	char out[32];
 	bbs::formatBbsName("Hilltop", bbs::ACCESS_OPEN, out, sizeof(out));
-	CHECK(std::string(out) == "Hilltop BBS");
+	CHECK(std::string(out) == "Hilltop ZBBS");
 	bbs::formatBbsName("Hilltop", bbs::ACCESS_READ_ONLY, out, sizeof(out));
-	CHECK(std::string(out) == "Hilltop BBS [RO]");
+	CHECK(std::string(out) == "Hilltop ZBBS [RO]");
 	bbs::formatBbsName("Hilltop", bbs::ACCESS_PRIVATE, out, sizeof(out));
-	CHECK(std::string(out) == "Hilltop BBS [Priv]");
+	CHECK(std::string(out) == "Hilltop ZBBS [Priv]");
 
-	// 31-byte cap: " BBS [Priv]" is 11 bytes -> 20 bytes budget for node name.
+	// 31-byte cap: " ZBBS [Priv]" is 12 bytes -> 19 bytes budget for node name.
 	bbs::formatBbsName("1234567890123456789\xC3\xA9", bbs::ACCESS_PRIVATE, out, sizeof(out));
 	CHECK(strlen(out) <= 31);
-	CHECK(std::string(out) == "1234567890123456789 BBS [Priv]");
+	CHECK(std::string(out) == "1234567890123456789 ZBBS [Priv]");
+
+	// The Meshtastic name is 26 bytes, so a companion's " (MT)" fits in its 31 and the suffix stays.
+	bbs::formatBbsName("A very long repeater name", bbs::ACCESS_PRIVATE, out, 27);
+	CHECK(std::string(out) == "A very long re ZBBS [Priv]");
 
 	uint8_t p[32] = {0x10}, r[32] = {0x20}, b[32] = {0x10};
 	CHECK(!bbs::isValidBbsHash(p, r, b));

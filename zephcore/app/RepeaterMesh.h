@@ -228,6 +228,9 @@ class RepeaterMesh : public mesh::Mesh, public CommonCLICallbacks {
   MtSource _mt_source{*this};
   bool _mt_ready = false;
   void mtApplyPrefs();
+  // The name our NodeInfo carries: with the BBS on, its "ZBBS" name. buf is used only then.
+  const char* mtNodeName(char* buf, size_t cap) const;
+  void mtRefreshName();
   void mtSetChannels();
   void mtStoreKey(uint32_t node, const uint8_t key[32]);
   void mtSendAck(uint32_t to, uint32_t request_id, uint8_t hop_limit);
@@ -673,6 +676,9 @@ public:
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_REPEATER_BBS)
     if (_bbs_running) {
+#if IS_ENABLED(CONFIG_ZEPHTACORE_MESHTASTIC)
+      mtRefreshName();
+#endif
       bbsSendSelfAdvert(4000, true);
     }
 #endif

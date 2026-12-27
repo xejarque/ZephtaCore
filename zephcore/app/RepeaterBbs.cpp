@@ -638,6 +638,9 @@ void RepeaterMesh::bbsStop(bool unmount)
 	if (_bbs_running) _bbs_store.flush();
 	_bbs_running = false;
 	_bbs_state = "off";
+#if IS_ENABLED(CONFIG_ZEPHTACORE_MESHTASTIC)
+	mtRefreshName();
+#endif
 	_bbs_announcements = {};
 	_bbs_dirty_expiry = 0;
 	_bbs_next_local_advert = 0;
@@ -742,6 +745,9 @@ bool RepeaterMesh::bbsBegin()
 	bbsSyncPeersFromStore();
 	_bbs_running = true;
 	_bbs_state = "online";
+#if IS_ENABLED(CONFIG_ZEPHTACORE_MESHTASTIC)
+	mtRefreshName();
+#endif
 	uint8_t origin[sizeof(_bbs_id.pub_key)];
 	memcpy(origin, _bbs_id.pub_key, sizeof(origin));
 	if (_prefs.bbs.publication[0]) {
@@ -1374,7 +1380,7 @@ void RepeaterMesh::bbsLoop()
 			memcpy(data, &timestamp, 4);
 			data[4] = TXT_TYPE_PLAIN << 2;
 			const char *fmt = _prefs.bbs.default_lang == bbs::LANG_ES
-				? "%s BBS: publicaciones nuevas: %u" : "%s BBS: new posts: %u";
+				? "%s ZBBS: publicaciones nuevas: %u" : "%s ZBBS: new posts: %u";
 			int n = snprintf((char *)&data[5], sizeof(data) - 5, fmt, _prefs.node_name, (unsigned)posts);
 			if (n > 0 && n < (int)sizeof(data) - 5) {
 				auto *pkt = createGroupDatagram(PAYLOAD_TYPE_GRP_TXT, channel, data, 5 + n);
@@ -1656,6 +1662,9 @@ bool RepeaterMesh::bbsHandleCommand(uint32_t sender_timestamp, const char *comma
 			_bbs_engine.revokeSessions();
 		}
 		if (_bbs_running) {
+#if IS_ENABLED(CONFIG_ZEPHTACORE_MESHTASTIC)
+			mtRefreshName();
+#endif
 			bbsSendSelfAdvert(2000, true);
 		}
 		snprintf(reply, cap, "OK - bbs access=%s", bbs::accessName(_prefs.bbs.access));
