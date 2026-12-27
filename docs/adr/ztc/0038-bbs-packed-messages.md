@@ -24,7 +24,9 @@ them. Shared replication keeps its independent 32-entry window.
 
 Only one board is scanned at a time. Overlay the 6400-byte shared scratch
 array and local post index in one backend workspace. Invalidate the local
-index before selecting shared entries, including on an unsuccessful scan.
+index before selecting shared entries, including on an unsuccessful scan. The
+list of a mailbox uses the same workspace (2026-12-26): 256 keys are 2 KiB, and
+on the main stack they overflowed it (#177).
 With external BSS, use internal buffers for flash transfers. The full index
 takes 16384 bytes and Lite takes 1280. Each profile pays for the larger of
 its index and the shared scratch array. A shared file with 32 posts, each

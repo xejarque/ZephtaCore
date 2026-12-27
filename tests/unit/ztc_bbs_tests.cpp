@@ -4767,3 +4767,33 @@ TEST(bbs_peer_slot, "ZTC-BBS-084", "With the peer table full a newcomer outlives
 	for (int i = 0; i < 4; i++) peers[i].last_activity = (uint32_t)(50 - i);
 	CHECK(bbs::peerSlot(peers, 4) == 3);
 }
+
+TEST(bbs_inbox_pages, "ZTC-BBS-094", "A full mailbox is listed newest first page by page, and listing it between two pages of a board spoils neither")
+{
+	MemBackend backend;
+	bbs::BbsStore store;
+	CHECK(store.begin(&backend, bbs::LANG_EN));
+	const uint8_t from[32] = {0x50}, box[32] = {0x77}, other[32] = {0x78};
+	bbs::MailError err;
+	for (uint32_t i = 1; i <= 6; i++) CHECK(store.addPost(1, from, "f", "post", 100 + i) == i);
+	for (int i = 0; i < bbs::MAX_MAIL; i++)
+		CHECK(store.sendMail(from, "f", i % 2 ? other : box, "x", 100, &err, true) == (uint32_t)(i + 1));
+
+	bbs::BoardPost posts[2];
+	bbs::MailRecord mail[2];
+	int total = 0, pages = 0;
+	const int mine = bbs::MAX_MAIL / 2;
+	uint32_t id = bbs::MAX_MAIL - 1, seq = 6;
+	for (int page = 1; page <= mine / 2; page++) {
+		if (page <= 3) {
+			CHECK(store.listPostsPage(1, page, 2, posts, total, pages) == 2 && total == 6);
+			CHECK(posts[0].seq == seq && posts[1].seq == seq - 1);
+			seq -= 2;
+		}
+		CHECK(store.listInboxPage(box, page, 2, mail, total, pages) == 2 && total == mine && pages == mine / 2);
+		CHECK(mail[0].id == id && mail[1].id == id - 2 && !strcmp(mail[1].text, "x"));
+		id -= 4;
+	}
+	const uint8_t nobody[32] = {0x79};
+	CHECK(store.listInboxPage(nobody, 1, 2, mail, total, pages) == 0 && total == 0 && pages == 1);
+}
