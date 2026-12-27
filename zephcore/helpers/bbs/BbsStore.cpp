@@ -2549,6 +2549,24 @@ static bool findMatchFile(Backend* b, const char* path, uint32_t id, MatchT& out
 	return false;
 }
 
+/* Waiting on the player's move, then the other active ones, then the finished. */
+template <typename MatchT>
+static int matchRank(const MatchT& m, const uint8_t* pubkey)
+{
+	if (m.status != GAME_ACTIVE) {
+		return 0;
+	}
+	return pubkey && matchSideOf(m, pubkey) == m.turn ? 2 : 1;
+}
+
+template <typename MatchT>
+static bool listedBefore(const MatchT& a, const MatchT& b, const uint8_t* pubkey)
+{
+	const int ra = matchRank(a, pubkey), rb = matchRank(b, pubkey);
+
+	return ra != rb ? ra > rb : a.updated_at > b.updated_at;
+}
+
 template <typename MatchT, int MaxSlots>
 static int listMatchesFile(Backend* b, const char* path, const uint8_t* pubkey, MatchT* out, int max_out)
 {
@@ -2559,28 +2577,25 @@ static int listMatchesFile(Backend* b, const char* path, const uint8_t* pubkey, 
 	int slots = (hdr.count < MaxSlots) ? (int)hdr.count : MaxSlots;
 	int count = 0;
 	MatchT tmp;
-	for (int i = 0; i < slots && count < max_out; i++) {
+	/* Every slot: out keeps the best so far, by matchRank and then the newest. */
+	for (int i = 0; i < slots; i++) {
 		uint32_t ofs = (uint32_t)(sizeof(hdr) + (size_t)i * sizeof(MatchT));
 		size_t got = 0;
 		if (!b->readFile(path, ofs, &tmp, sizeof(tmp), &got) || got != sizeof(tmp) || !tmp.valid) {
 			continue;
 		}
-		if (!pubkey || matchSideOf(tmp, pubkey) >= 0) {
-			out[count++] = tmp;
+		if (pubkey && matchSideOf(tmp, pubkey) < 0) {
+			continue;
 		}
-	}
-	/* Active matches first, then most recently updated. */
-	for (int i = 1; i < count; i++) {
-		MatchT k = out[i];
-		int j = i - 1;
-		while (j >= 0 &&
-		       ((out[j].status != GAME_ACTIVE && k.status == GAME_ACTIVE) ||
-			((out[j].status == GAME_ACTIVE) == (k.status == GAME_ACTIVE) &&
-			 out[j].updated_at < k.updated_at))) {
-			out[j + 1] = out[j];
+		if (count == max_out && !listedBefore(tmp, out[count - 1], pubkey)) {
+			continue;
+		}
+		int j = count < max_out ? count++ : count - 1;
+		while (j > 0 && listedBefore(tmp, out[j - 1], pubkey)) {
+			out[j] = out[j - 1];
 			j--;
 		}
-		out[j + 1] = k;
+		out[j] = tmp;
 	}
 	return count;
 }

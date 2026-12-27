@@ -5044,6 +5044,44 @@ TEST(bbs_match_limits, "ZTC-BBS-090", "A challenge counts for the challenged pla
 					     &Store::saveCheckersMatch, bbs::MAX_CHECKERS_MATCHES);
 }
 
+TEST(bbs_match_list_newest, "ZTC-BBS-099", "The match list gives the best ones of all the slots, not the first that fit: the player's turn first, then active, then newest")
+{
+	MemBackend backend;
+	bbs::BbsStore store;
+	CHECK(store.begin(&backend, bbs::LANG_EN));
+	uint8_t player[32], other[32];
+	makePub(0x42, player);
+	uint32_t ids[6];
+
+	// Challenges not yet answered count against nobody, so one player can have more than four.
+	for (int i = 0; i < 6; i++) {
+		makePub((uint8_t)(0x60 + i), other);
+		ids[i] = store.createChessMatch(other, "c", player, "p", false, false, 1700000000u + (uint32_t)i);
+		CHECK(ids[i] != 0);
+	}
+	bbs::ChessMatch got[4];
+	CHECK(store.listChessMatches(player, got, 4) == 4);
+	for (int i = 0; i < 4; i++) CHECK(got[i].id == ids[5 - i]);
+
+	// The oldest comes first once it waits on the player's move.
+	bbs::ChessMatch mine;
+	CHECK(store.getChessMatch(ids[0], mine));
+	mine.turn = 1;
+	CHECK(store.saveChessMatch(mine));
+	CHECK(store.listChessMatches(player, got, 4) == 4);
+	CHECK(got[0].id == ids[0] && got[1].id == ids[5] && got[3].id == ids[3]);
+	mine.turn = 0;
+	CHECK(store.saveChessMatch(mine));
+
+	// A finished one gives way to every active one, newer or not.
+	bbs::ChessMatch over;
+	CHECK(store.getChessMatch(ids[5], over));
+	over.status = static_cast<decltype(over.status)>(bbs::GAME_ACTIVE + 1);
+	CHECK(store.saveChessMatch(over));
+	CHECK(store.listChessMatches(player, got, 4) == 4);
+	for (int i = 0; i < 4; i++) CHECK(got[i].id == ids[4 - i]);
+}
+
 TEST(bbs_mailbox_quota, "ZTC-BBS-089", "One mailbox holds at most a quarter of the store in recent unread mail, so filling it leaves room for the others")
 {
 	MemBackend backend;
