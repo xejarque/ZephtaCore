@@ -171,12 +171,14 @@ public:
 
 	bool replaceRecord(const char *rel_path, const void *head, size_t head_len,
 			   uint32_t offset, const void *record, size_t record_len,
-			   uint32_t end, size_t removed) override
+			   uint32_t end, size_t removed, const bbs::RecordCut *cuts, unsigned cut_count) override
 	{
 		char full[96];
 		snprintf(full, sizeof(full), "%s/%s", BBS_ROOT, rel_path);
-		if (!canWrite(removed ? end - removed + record_len : end)) return false;
-		RecordUpdate update{full, head, head_len, offset, record, record_len, end, removed};
+		size_t size = removed ? end - removed + record_len : end;
+		for (unsigned i = 0; i < cut_count; i++) size -= cuts[i].len;
+		if (!canWrite(size)) return false;
+		RecordUpdate update{full, head, head_len, offset, record, record_len, end, removed, cuts, cut_count};
 		return zephcore_fs_atomic_write(full, writeRecord, &update, "bbs");
 	}
 
@@ -276,6 +278,8 @@ private:
 		size_t record_len;
 		uint32_t end;
 		size_t removed;
+		const bbs::RecordCut *cuts;
+		unsigned cut_count;
 	};
 
 	static bool copyRange(struct fs_file_t *from, struct fs_file_t *to, uint32_t off, size_t length)
@@ -315,14 +319,18 @@ private:
 	static bool writeRecord(struct fs_file_t *file, void *ctx)
 	{
 		const auto &u = *static_cast<const RecordUpdate *>(ctx);
-		const uint32_t tail = u.offset + (u.removed ? u.removed : u.record_len);
+		uint32_t tail = u.offset + (u.removed ? u.removed : u.record_len);
 		struct fs_file_t source;
 		fs_file_t_init(&source);
 		if (fs_open(&source, u.path, FS_O_READ) < 0) return false;
-		const bool ok = writeChunked(file, u.head, u.head_len) &&
-				copyRange(&source, file, u.head_len, u.offset - u.head_len) &&
-				writeChunked(file, u.record, u.record_len) &&
-				copyRange(&source, file, tail, u.end - tail);
+		bool ok = writeChunked(file, u.head, u.head_len) &&
+			  copyRange(&source, file, u.head_len, u.offset - u.head_len) &&
+			  writeChunked(file, u.record, u.record_len);
+		for (unsigned i = 0; ok && i < u.cut_count; i++) {
+			ok = copyRange(&source, file, tail, u.cuts[i].offset - tail);
+			tail = u.cuts[i].offset + u.cuts[i].len;
+		}
+		ok = ok && copyRange(&source, file, tail, u.end - tail);
 		return fs_close(&source) == 0 && ok;
 	}
 

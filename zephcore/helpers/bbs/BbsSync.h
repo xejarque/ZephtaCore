@@ -6,6 +6,7 @@
 
 #include "BbsConfig.h"
 #include "BbsTypes.h"
+#include <mesh/Packet.h>
 #include "../AdvertJitter.h"
 #include "../UTF8Helpers.h"
 
@@ -173,6 +174,56 @@ struct Pull {
 		*this = {};
 		link = link_index;
 		op = Summary;
+	}
+};
+
+// The way back over a heard hop list. Returns its path_len.
+inline uint8_t reversePath(uint8_t* out, const uint8_t* path, uint8_t path_len)
+{
+	const unsigned count = path_len & 63, hash = (path_len >> 6) + 1;
+	for (unsigned i = 0; i < count; ++i) memcpy(out + i * hash, path + (count - i - 1) * hash, hash);
+	return path_len;
+}
+
+// The route to a peer. A Discover can be a recording and its hop list is not authenticated, so it never replaces
+// a known route: it is kept to try when that one fails.
+struct PeerRoute {
+	static constexpr uint8_t NONE = 0xFF;
+	uint8_t path[MAX_PATH_SIZE] = {};
+	uint8_t len = NONE;
+	uint8_t spare[MAX_PATH_SIZE] = {};
+	uint8_t spare_len = NONE;
+
+	bool known() const { return len != NONE; }
+
+	// The hop list of a Discover from the peer. True when it became the route, for lack of one.
+	bool offer(const uint8_t* heard, uint8_t heard_len)
+	{
+		if (known()) {
+			spare_len = reversePath(spare, heard, heard_len);
+			return false;
+		}
+		len = reversePath(path, heard, heard_len);
+		return true;
+	}
+
+	// The peer's answer to our own Discover.
+	void set(const uint8_t* hops, uint8_t hops_len)
+	{
+		len = mesh::Packet::copyPath(path, hops, hops_len);
+		spare_len = NONE;
+	}
+
+	// The peer answered a nonce of ours over the route.
+	void proven() { spare_len = NONE; }
+
+	// It did not. True when there is another route to try.
+	bool lost()
+	{
+		len = spare_len;
+		memcpy(path, spare, sizeof(path));
+		spare_len = NONE;
+		return known();
 	}
 };
 

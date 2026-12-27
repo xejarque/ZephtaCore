@@ -367,41 +367,48 @@ void BbsEngine::handleMessage(const uint8_t* sender_pub, const char* sender_name
 	_burst.clear();
 	if (!_store || !_cfg || !sender_pub) return;
 
-	int user_idx = _store->upsertUser(sender_pub, sender_name_hint, _cfg->default_lang, now_secs);
-	if (user_idx < 0) return;
-	UserRecord* u = _store->getUserMut(user_idx);
-	if (!u) return;
-
-	bool is_sysop = is_admin_override || u->isSysOp();
 	Session* s = getOrCreateSession(sender_pub, now_secs);
 	if (!s) return;
 
 	const char* trimmed = skipSpaces(input);
 	bool is_b1 = (strncmp(trimmed, "@B1:", 4) == 0);
 
-	if (u->isBanned()) {
-		if (is_b1) {
-			char seq[12] = "0";
-			const char* p = trimmed + 4;
-			char cmd[16];
-			p = nextColonField(p, cmd, sizeof(cmd));
-			nextColonField(p, seq, sizeof(seq));
-			formatB1Reply(reply_out, cap, "ERR", seq, 0, 0, "BANNED");
-		} else {
-			safeFormat(reply_out, cap, tr(u->lang, STR_BANNED));
-		}
-		return;
-	}
+	/* A key without the password of a private BBS can only send it, and takes no user place. */
+	UserRecord guest;
+	guest.clear();
+	guest.lang = _cfg->default_lang;
+	UserRecord* u = &guest;
+	int user_idx = _store->findUserByPubKey(sender_pub);
+	const bool is_guest = user_idx < 0 && _cfg->access == ACCESS_PRIVATE && !s->authed_private &&
+			      !is_admin_override;
 
-	if (!is_sysop && !checkRateLimit(*s, now_secs)) {
+	auto refuse = [&](const char* code, StrId text) {
 		if (is_b1) {
 			char cmd[20], seq[12];
 			const char* fields = nextColonField(trimmed + 4, cmd, sizeof(cmd));
 			nextColonField(fields, seq, sizeof(seq));
-			formatB1Reply(reply_out, cap, "ERR", seq, 0, 0, "RATE_LIMIT");
+			formatB1Reply(reply_out, cap, "ERR", seq, 0, 0, code);
 		} else {
-			safeFormat(reply_out, cap, tr(u->lang, STR_RATE_LIMIT));
+			safeFormat(reply_out, cap, tr(u->lang, text));
 		}
+	};
+
+	if (!is_guest) {
+		user_idx = _store->upsertUser(sender_pub, sender_name_hint, _cfg->default_lang, now_secs);
+		if (user_idx >= 0) u = _store->getUserMut(user_idx);
+	}
+	if (u->isBanned()) {
+		refuse("BANNED", STR_BANNED);
+		return;
+	}
+
+	bool is_sysop = is_admin_override || u->isSysOp();
+	if (!is_sysop && !checkRateLimit(*s, now_secs)) {
+		refuse("RATE_LIMIT", STR_RATE_LIMIT);
+		return;
+	}
+	if (!is_guest && user_idx < 0) {
+		refuse("USERS_FULL", STR_USERS_FULL);
 		return;
 	}
 
@@ -411,6 +418,10 @@ void BbsEngine::handleMessage(const uint8_t* sender_pub, const char* sender_name
 	} else {
 		handleText(*s, *u, user_idx, now_secs, trimmed, node, is_sysop,
 			   reply_out, cap, notify_out);
+	}
+	if (is_guest && s->authed_private &&
+	    _store->upsertUser(sender_pub, sender_name_hint, _cfg->default_lang, now_secs) < 0) {
+		refuse("USERS_FULL", STR_USERS_FULL);
 	}
 }
 
@@ -1803,9 +1814,8 @@ void BbsEngine::handleClientB1(Session& s, UserRecord& u, int user_idx, uint32_t
 	p = nextColonField(p, seq, sizeof(seq));
 
 	if (strcmp(cmd, "PASS") == 0) {
-		char pw[20];
-		nextColonField(p, pw, sizeof(pw));
-		switch (tryPassword(s, pw, now_secs)) {
+		/* The rest of the frame: a password may hold ':'. */
+		switch (tryPassword(s, p, now_secs)) {
 		case Pass::Ok:
 			formatB1Reply(reply, cap, "OK", seq, 1, 1, "authed=1");
 			break;
@@ -2827,9 +2837,7 @@ void BbsEngine::handleClientB1(Session& s, UserRecord& u, int user_idx, uint32_t
 			formatB1Reply(reply, cap, "ERR", seq, 0, 0, "ROOM_OFF");
 			return;
 		}
-		char pw[20];
-		nextColonField(p, pw, sizeof(pw));
-		const RoomPostResult res = _room_bridge->authenticate(u.pubkey, pw, now_secs);
+		const RoomPostResult res = _room_bridge->authenticate(u.pubkey, p, now_secs);
 		if (res == RoomPostResult::Ok) {
 			s.room_authed = 1;
 			formatB1Reply(reply, cap, "OK", seq, 1, 1, "authed=1");

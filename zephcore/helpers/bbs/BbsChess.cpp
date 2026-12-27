@@ -259,13 +259,14 @@ int evalBoard(const ChessMatch& m)
 
 struct BotSearchCtx {
 	uint32_t nodes;
+	uint32_t limit;  // where the root move being searched stops
 	static constexpr uint32_t MAX_NODES = 3500;
 	ChessMove lists[4][224];
 };
 
 int alphabeta(ChessMatch& m, int depth, int alpha, int beta, BotSearchCtx& ctx)
 {
-	if (ctx.nodes >= BotSearchCtx::MAX_NODES || depth <= 0) {
+	if (ctx.nodes >= ctx.limit || depth <= 0) {
 		ctx.nodes++;
 		return evalBoard(m);
 	}
@@ -294,7 +295,7 @@ int alphabeta(ChessMatch& m, int depth, int alpha, int beta, BotSearchCtx& ctx)
 		if (sc > best) best = sc;
 		if (best > alpha) alpha = best;
 		if (alpha >= beta) break;
-		if (ctx.nodes >= BotSearchCtx::MAX_NODES) break;
+		if (ctx.nodes >= ctx.limit) break;
 	}
 	return best;
 }
@@ -572,12 +573,13 @@ bool chessComputeBotMove(const ChessMatch& m, char* uci_out, size_t cap)
 	for (int i = 0; i < n; i++) {
 		ChessMatch next = m;
 		applyMoveUnchecked(next, moves[i]);
+		/* An equal share of what is left, so the last moves are searched too. */
+		ctx.limit = ctx.nodes + (BotSearchCtx::MAX_NODES - ctx.nodes) / (uint32_t)(n - i);
 		int sc = -alphabeta(next, 2, -30000, 30000, ctx);
 		if (sc > best_score) {
 			best_score = sc;
 			best_idx = i;
 		}
-		if (ctx.nodes >= BotSearchCtx::MAX_NODES) break;
 	}
 	moveToUci(moves[best_idx], uci_out, cap);
 	return true;

@@ -337,8 +337,7 @@ class RepeaterMesh : public mesh::Mesh, public CommonCLICallbacks {
     mesh::Identity id;
     uint8_t secret[PUB_KEY_SIZE];
     uint8_t board;
-    uint8_t path[MAX_PATH_SIZE];
-    uint8_t path_len;
+    bbs::sync::PeerRoute route;
     bbs::sync::Timing timing;
     uint64_t last_ok;
   };
@@ -374,6 +373,7 @@ class RepeaterMesh : public mesh::Mesh, public CommonCLICallbacks {
   void bbsSyncRequest(int link, mesh::Packet* packet, bbs::sync::Op op, uint64_t nonce,
                       const uint8_t* data, size_t length);
   void bbsSyncResponse(int link, bbs::sync::Op op, const uint8_t* data, size_t size);
+  void bbsSyncShareRoute(int link);
   void bbsSyncFinish(const char* error);
   void bbsSyncNextPost();
 #else

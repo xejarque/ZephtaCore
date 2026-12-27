@@ -118,7 +118,7 @@ void RepeaterMesh::bbsSyncReset(bool load)
 		auto& link = _bbs_sync.links[i];
 		_bbs_sync.replies.links[i].pending = false;
 		link.board = 0;
-		link.path_len = OUT_PATH_UNKNOWN;
+		link.route = {};
 		link.timing = {};
 		link.last_ok = 0;
 		_bbs_sync.last_rx_nonce[i] = 0;
@@ -144,7 +144,7 @@ bool RepeaterMesh::bbsSyncSend(int index, Op op, bool response, uint64_t nonce,
 	if (!board || size > MAX_BODY) return false;
 	const uint8_t type = response ? PAYLOAD_TYPE_RESPONSE : PAYLOAD_TYPE_REQ;
 	const bool flood = op == Discover;
-	if (!flood && link.path_len == OUT_PATH_UNKNOWN) return false;
+	if (!flood && op != Route && !link.route.known()) return false;
 	uint8_t frame[FRAME];
 	header(frame, op, size, nonce, board);
 	if (size) memcpy(frame + HEADER, body, size);
@@ -161,7 +161,9 @@ bool RepeaterMesh::bbsSyncSend(int index, Op op, bool response, uint64_t nonce,
 		}
 	} else {
 		packet->header |= ROUTE_TYPE_DIRECT;
-		packet->path_len = mesh::Packet::copyPath(packet->path, link.path, link.path_len);
+		// Route goes back the way its Discover came: body holds that hop list.
+		packet->path_len = op == Route ? reversePath(packet->path, body + 1, body[0])
+					       : mesh::Packet::copyPath(packet->path, link.route.path, link.route.len);
 	}
 	const int length = packet->getRawLength();
 	if (length <= 0 || length > MAX_TRANS_UNIT) {
@@ -175,6 +177,15 @@ bool RepeaterMesh::bbsSyncSend(int index, Op op, bool response, uint64_t nonce,
 	_bbs_sync.queued = packet;
 	sendPacket(packet, 5, flood ? originFloodDelay(packet) : response ? _bbs_sync.replies.links[index].delay_ms : 0);
 	return true;
+}
+
+/* Every link to the same peer uses the same route. */
+void RepeaterMesh::bbsSyncShareRoute(int index)
+{
+	const auto& link = _bbs_sync.links[index];
+	for (auto& other : _bbs_sync.links) {
+		if (other.board && &other != &link && other.id.matches(link.id)) other.route = link.route;
+	}
 }
 
 void RepeaterMesh::bbsSyncFinish(const char* error)
@@ -211,11 +222,15 @@ void RepeaterMesh::bbsSyncLoop()
 	const uint64_t now = k_uptime_get();
 	_bbs_sync.util.note(now, getTotalAirTime() + getReceiveAirTime());
 	if (_bbs_sync.active >= 0 && now >= _bbs_sync.pulls[_bbs_sync.active].deadline) {
-		const auto& peer = _bbs_sync.links[_bbs_sync.active].id;
-		for (auto& link : _bbs_sync.links) {
-			if (link.board && link.id.matches(peer)) link.path_len = OUT_PATH_UNKNOWN;
+		const int active = _bbs_sync.active;
+		const bool retry = _bbs_sync.links[active].route.lost();
+		bbsSyncShareRoute(active);
+		if (retry) {
+			_bbs_sync.pulls[active].restart(active);
+			_bbs_sync.active = -1;
+		} else {
+			bbsSyncFinish("peer timeout");
 		}
-		bbsSyncFinish("peer timeout");
 	}
 	if (now < _bbs_sync.radio_due || _mgr->getOutboundTotal() || _radio->isTxActive()) return;
 	const int due = _bbs_sync.replies.due();
@@ -224,7 +239,7 @@ void RepeaterMesh::bbsSyncLoop()
 		for (unsigned i = 0; i < bbs::SYNC_LINKS; ++i) {
 			const auto& link = _bbs_sync.links[i];
 			const auto& pull = _bbs_sync.pulls[i];
-			if (link.board && pull.link >= 0 && link.path_len != OUT_PATH_UNKNOWN &&
+			if (link.board && pull.link >= 0 && link.route.known() &&
 			    link.timing.turn(now, true, true, false) == Turn::Go) {
 				has_active_round = true;
 				break;
@@ -235,7 +250,7 @@ void RepeaterMesh::bbsSyncLoop()
 		const auto& reply = _bbs_sync.replies.links[due];
 		const auto& target = _bbs_sync.links[due];
 		_bbs_sync.replies.done(due);
-		if (!target.board || (reply.op != Discover && target.path_len == OUT_PATH_UNKNOWN)) return;
+		if (!target.board || (reply.op != Route && !target.route.known())) return;
 		if (!bbsSyncSend(due, reply.op, true, reply.nonce, reply.data, reply.size)) {
 			_bbs_sync.error = "send";
 		} else {
@@ -251,7 +266,7 @@ void RepeaterMesh::bbsSyncLoop()
 		auto& link = _bbs_sync.links[index];
 		auto& pull = _bbs_sync.pulls[index];
 		if (!link.board) continue;
-		const bool routed = link.path_len != OUT_PATH_UNKNOWN;
+		const bool routed = link.route.known();
 		const bool in_round = pull.link >= 0 && routed;
 		const auto turn = link.timing.turn(now, routed, in_round,
 						   !_bbs_sync.util.below(now, BUSY_PERCENT));
@@ -319,7 +334,7 @@ uint32_t RepeaterMesh::bbsSyncDeadline() const
 	} else if (_bbs_sync.active < 0) {
 		for (const auto& link : _bbs_sync.links) {
 			if (!link.board) continue;
-			uint64_t ready = link.timing.ready(link.path_len != OUT_PATH_UNKNOWN);
+			uint64_t ready = link.timing.ready(link.route.known());
 			if (ready < _bbs_sync.radio_due) ready = _bbs_sync.radio_due;
 			if (ready < due) due = ready;
 		}
@@ -359,7 +374,9 @@ void RepeaterMesh::bbsSyncReceive(const mesh::Identity& id, const uint8_t* secre
 		const auto& pull = _bbs_sync.pulls[link];
 		if (link != pull.link || nonce != pull.nonce ||
 		    op != (pull.op == Discover ? Route : pull.op)) return;
+		_bbs_sync.links[link].route.proven();
 		bbsSyncResponse(link, op, data + HEADER, size);
+		bbsSyncShareRoute(link);
 		_bbs_sync.active = -1;
 	}
 }
@@ -370,7 +387,7 @@ void RepeaterMesh::bbsSyncRequest(int index, mesh::Packet* packet, Op op, uint64
 	auto& reply = _bbs_sync.replies.links[index];
 	auto& link = _bbs_sync.links[index];
 	if (reply.pending || _bbs_sync.last_rx_nonce[index] == nonce) return;
-	if (op != Discover && link.path_len == OUT_PATH_UNKNOWN) return;
+	if (op != Discover && !link.route.known()) return;
 
 	size_t bytes = 0;
 	uint16_t delay_ms = 0;
@@ -382,17 +399,9 @@ void RepeaterMesh::bbsSyncRequest(int index, mesh::Packet* packet, Op op, uint64
 		memcpy(reply.data + 1, packet->path, count * hash);
 		reply.data[0] = packet->path_len;
 		bytes = 1 + count * hash;
-		// Use the just-traversed hop list in reverse for the directed reply.
-		for (unsigned i = 0; i < count; ++i) {
-			memcpy(link.path + i * hash, packet->path + (count - i - 1) * hash, hash);
-		}
-		link.path_len = packet->path_len;
-		for (auto& other : _bbs_sync.links) {
-			if (other.board && &other != &link && other.id.matches(link.id)) {
-				other.path_len = mesh::Packet::copyPath(other.path, link.path, link.path_len);
-			}
-		}
-		if (_bbs_sync.active >= 0) {
+		const bool adopted = link.route.offer(packet->path, packet->path_len);
+		bbsSyncShareRoute(index);
+		if (adopted && _bbs_sync.active >= 0) {
 			const int active = _bbs_sync.active;
 			if (_bbs_sync.links[active].id.matches(link.id)) {
 				_bbs_sync.pulls[active].restart(active);
@@ -460,12 +469,7 @@ void RepeaterMesh::bbsSyncResponse(int index, Op op, const uint8_t* data, size_t
 			bbsSyncFinish("path");
 			return;
 		}
-		link.path_len = mesh::Packet::copyPath(link.path, data + 1, data[0]);
-		for (auto& other : _bbs_sync.links) {
-			if (other.board && &other != &link && other.id.matches(link.id)) {
-				other.path_len = mesh::Packet::copyPath(other.path, link.path, link.path_len);
-			}
-		}
+		link.route.set(data + 1, data[0]);
 		pull.op = Summary;
 		break;
 	case Summary: {
