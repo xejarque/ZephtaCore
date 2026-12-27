@@ -17,6 +17,7 @@
 #include "bbs/BbsText.h"
 #include "bbs/BbsSync.h"
 #include "bbs/BbsMtOutbox.h"
+#include "bbs/BbsReplyRetry.h"
 #include "meshtastic/MtNodeInfo.h"
 #include "PrefsJson.h"
 #include "ZCommand.h"
@@ -5301,4 +5302,57 @@ TEST(bbs_mt_outbox, "ZTC-BBS-095", "The Meshtastic outbox remembers who wrote, p
 	snprintf(out.text(), out.textCap(), "wrap");
 	out.start(0x22, a, 3, 0xFFF00000u);
 	CHECK(out.due(0xFFEFFF00u) == nullptr && out.due(0x00000010u) != nullptr);
+}
+
+TEST(bbs_reply_retry, "ZTC-BBS-097", "A reply is kept until its ACK and sent three times in all; a new message from the user drops the answers, not the notifications")
+{
+	bbs::ReplyRetry r;
+	uint8_t a[32], b[32];
+	makePub(0xA1, a);
+	makePub(0xB2, b);
+	uint32_t due = 0;
+
+	CHECK(!r.nextDue(0, due) && r.due(0) == nullptr);
+
+	// MeshCore: the ACK of any try clears it.
+	r.add(a, 0, 100, 1, false, "uno", 1000).ack[0] = 11;
+	CHECK(r.nextDue(0, due) && due == 1000 && r.due(999) == nullptr);
+	bbs::ReplyRetry::Entry* e = r.due(1000);
+	CHECK(e && e->tries == 1 && e->id == 100 && std::string(e->text) == "uno");
+	e->ack[e->tries] = 12;
+	r.resent(*e, 2000);
+	CHECK(!r.ack(99) && r.ack(11) && !r.ack(12) && r.due(5000) == nullptr);
+
+	// Sent TRIES times, then given up.
+	r.add(a, 0, 101, 1, false, "dos", 1000);
+	for (int i = 1; i < bbs::ReplyRetry::TRIES; i++) {
+		e = r.due(1000);
+		CHECK(e && e->tries == i);
+		r.resent(*e, 1000);
+	}
+	CHECK(r.due(1000) == nullptr && !r.nextDue(1000, due));
+
+	// Meshtastic: node and packet id. An entry of a node is not cleared by a MeshCore ACK.
+	r.add(a, 0x11, 500, 3, false, "tres", 1000);
+	CHECK(!r.ack(0) && !r.ackMt(0x12, 500) && !r.ackMt(0x11, 501) && r.ackMt(0x11, 500));
+
+	// Answers of the user go when the user writes again; notifications and others stay.
+	r.add(a, 0, 1, 1, false, "respuesta", 1000);
+	r.add(a, 0, 2, 1, true, "aviso", 1000);
+	r.add(b, 0, 3, 1, false, "otra", 1000);
+	r.answered(a);
+	e = r.due(1000);
+	CHECK(e && e->notice);
+	r.drop(*e);
+	e = r.due(1000);
+	CHECK(e && memcmp(e->key, b, 32) == 0);
+	r.clear();
+	CHECK(r.due(1000) == nullptr);
+
+	// Full: the oldest one makes room. The clock wraps.
+	for (int i = 0; i <= bbs::ReplyRetry::SLOTS; i++) {
+		r.add(a, 0x11, 600 + (uint32_t)i, 3, false, "x", 0xFFFFFF00u);
+	}
+	CHECK(!r.ackMt(0x11, 600) && r.ackMt(0x11, 601));
+	CHECK(r.due(0x10) != nullptr && r.due(0xFFFFFE00u) == nullptr);
 }

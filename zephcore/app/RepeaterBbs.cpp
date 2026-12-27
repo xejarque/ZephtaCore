@@ -38,6 +38,11 @@ LOG_MODULE_REGISTER(zephcore_bbs, CONFIG_ZEPHCORE_MAIN_LOG_LEVEL);
 #define BBS_SEEN_FLUSH_MS        (10 * 60 * 1000)
 #define BBS_RESPONSE_DELAY_MS    300
 #define BBS_TXT_ACK_DELAY_MS     200
+/* How long an ACK is waited for before a reply is sent again, as the room server waits. */
+#define BBS_ACK_WAIT_FLOOD_MS    12000
+#define BBS_ACK_WAIT_DIRECT_MS   4000
+#define BBS_ACK_WAIT_HOP_MS      2000
+#define BBS_MT_ACK_WAIT_MS       8000
 #define BBS_ADVERT_STAGGER_MS    (IS_ENABLED(CONFIG_ZEPHCORE_REPEATER_ROOM) ? 60000 : 30000)
 
 #if IS_ENABLED(CONFIG_SOC_FAMILY_ESPRESSIF_SPIRAM) && \
@@ -459,6 +464,14 @@ static uint32_t bbsFutureMillis(uint32_t delta_ms)
 	return due ? due : 1;
 }
 
+static uint32_t bbsAckWait(uint8_t out_path_len)
+{
+	if (out_path_len == OUT_PATH_UNKNOWN) {
+		return BBS_ACK_WAIT_FLOOD_MS;
+	}
+	return BBS_ACK_WAIT_DIRECT_MS + BBS_ACK_WAIT_HOP_MS * ((out_path_len & 63) + 1);
+}
+
 static bool bbsMillisPassed(uint32_t target)
 {
 	return mesh::maintenanceUntil((uint32_t)k_uptime_get(), target) == 0;
@@ -646,6 +659,7 @@ void RepeaterMesh::bbsStop(bool unmount)
 	_bbs_mt.clear();
 	mtRefreshName();
 #endif
+	_bbs_retry.clear();
 	_bbs_announcements = {};
 	_bbs_dirty_expiry = 0;
 	_bbs_next_local_advert = 0;
@@ -1113,17 +1127,88 @@ void RepeaterMesh::bbsSendDirectNotify(const bbs::NotifyEvent &ev)
 		return;
 	}
 	BbsPeer &peer = _bbs_peers[pidx];
-	uint8_t buf[5 + 128];
 	uint32_t ts = getRTCClock()->getCurrentTimeUnique();
-	memcpy(buf, &ts, 4);
-	buf[4] = (TXT_TYPE_PLAIN << 2);
-	size_t n = strnlen(ev.text, sizeof(buf) - 6);
-	memcpy(&buf[5], ev.text, n);
-	mesh::Packet *pkt = createDatagramFrom(_bbs_id, PAYLOAD_TYPE_TXT_MSG,
-					       peer.id, peer.shared_secret, buf, 5 + n);
+	uint32_t ack;
+	mesh::Packet *pkt = bbsTextPacket(peer, ts, 0, ev.text, ack);
 	if (pkt) {
-		sendDirect(pkt, peer.out_path, peer.out_path_len, BBS_RESPONSE_DELAY_MS + 400);
+		const uint32_t delay = BBS_RESPONSE_DELAY_MS + 400;
+
+		sendDirect(pkt, peer.out_path, peer.out_path_len, delay);
+		_bbs_retry.add(ev.to_pub, 0, ts, 1, true, ev.text,
+			       bbsFutureMillis(delay + bbsAckWait(peer.out_path_len))).ack[0] = ack;
 	}
+}
+
+mesh::Packet *RepeaterMesh::bbsTextPacket(const BbsPeer &peer, uint32_t timestamp, uint8_t attempt,
+					  const char *text, uint32_t &ack)
+{
+	uint8_t buf[5 + bbs::MAX_REPLY_BYTES];
+	const size_t n = strnlen(text, bbs::MAX_REPLY_BYTES);
+
+	memcpy(buf, &timestamp, 4);
+	buf[4] = (TXT_TYPE_PLAIN << 2) | (attempt & 3);
+	memcpy(&buf[5], text, n);
+	mesh::Utils::sha256((uint8_t *)&ack, 4, buf, 5 + n, _bbs_id.pub_key, PUB_KEY_SIZE);
+	return createDatagramFrom(_bbs_id, PAYLOAD_TYPE_TXT_MSG, peer.id, peer.shared_secret, buf,
+				  5 + n);
+}
+
+#if !IS_ENABLED(CONFIG_ZEPHCORE_REPEATER_ROOM) /* else app/RepeaterRoom.cpp has it */
+void RepeaterMesh::onAckRecv(mesh::Packet *packet, uint32_t ack_crc)
+{
+	if (_bbs_retry.ack(ack_crc)) {
+		packet->markDoNotRetransmit();
+	}
+}
+#endif
+
+/* Sends again the text whose ACK did not come. */
+void RepeaterMesh::bbsRetryStep()
+{
+	bbs::ReplyRetry::Entry *e = _bbs_retry.due((uint32_t)k_uptime_get());
+
+	if (e == nullptr) {
+		return;
+	}
+	LOG_INF("BBS: no ACK, sent again (%u of %u)", e->tries + 1, bbs::ReplyRetry::TRIES);
+#if IS_ENABLED(CONFIG_ZEPHTACORE_MESHTASTIC)
+	if (e->node != 0) {
+		/* With the packet id of the first try: a node that has it drops this one. */
+		uint8_t frame[mt::kMaxTxFrame];
+		const size_t n = _prefs.mt.enable ? _mt.buildDirectText(e->node, e->key, e->text,
+									strlen(e->text), frame,
+									sizeof(frame), 0, true,
+									e->id, e->hop)
+						  : 0;
+
+		if (n != 0) {
+			_mtport.send(frame, n);
+		}
+		_bbs_retry.resent(*e, bbsFutureMillis(BBS_MT_ACK_WAIT_MS +
+						      4 * _radio->getEstForeignAirtimeFor(n)));
+		return;
+	}
+#endif
+	const int pidx = bbsFindPeer(e->key);
+	const bool routed = pidx >= 0 && _bbs_peers[pidx].out_path_len != OUT_PATH_UNKNOWN;
+	/* The last try floods, in case the route kept is dead. A notification never does. */
+	const bool flood = !e->notice && (!routed || e->tries == bbs::ReplyRetry::TRIES - 1);
+
+	if (pidx < 0 || (!routed && !flood)) {
+		_bbs_retry.drop(*e);
+		return;
+	}
+	const BbsPeer &peer = _bbs_peers[pidx];
+	uint32_t ack;
+	mesh::Packet *pkt = bbsTextPacket(peer, e->id, e->tries, e->text, ack);
+
+	if (pkt && flood) {
+		sendFloodScoped(default_scope, pkt, 0, e->hop);
+	} else if (pkt) {
+		sendDirect(pkt, peer.out_path, peer.out_path_len);
+	}
+	e->ack[e->tries] = ack;
+	_bbs_retry.resent(*e, bbsFutureMillis(bbsAckWait(flood ? OUT_PATH_UNKNOWN : peer.out_path_len)));
 }
 
 #if IS_ENABLED(CONFIG_ZEPHTACORE_MESHTASTIC)
@@ -1158,6 +1243,7 @@ void RepeaterMesh::bbsMtProcess()
 		return;
 	}
 	_bbs_mt.wrote(key, from, _bbs_mt_in.reply_hops);
+	_bbs_retry.answered(key);
 	char name[8];
 
 	snprintf(name, sizeof(name), "mt-%04x", (unsigned)(from & 0xFFFF));
@@ -1203,7 +1289,7 @@ void RepeaterMesh::bbsMtSendStep()
 			}
 			hops = mt::kOwnHopLimit;
 		}
-		_bbs_mt.start(node, key, hops, bbsFutureMillis(BBS_RESPONSE_DELAY_MS));
+		_bbs_mt.start(node, key, hops, bbsFutureMillis(BBS_RESPONSE_DELAY_MS), true);
 		break;
 	}
 	const bbs::MtOutbox::Frame *f = _bbs_mt.due((uint32_t)k_uptime_get());
@@ -1213,13 +1299,20 @@ void RepeaterMesh::bbsMtSendStep()
 	}
 	uint8_t frame[mt::kMaxTxFrame];
 	const size_t n = _prefs.mt.enable ? _mt.buildDirectText(f->node, f->key, f->text, strlen(f->text), frame,
-								 sizeof(frame), 0, false, 0, f->hop_limit)
+								 sizeof(frame), 0, true, 0, f->hop_limit)
 					  : 0;
 
 	/* The send queue, or its slots for frames over 184 bytes, can be full of relayed traffic. */
 	if (n == 0 || !_mtport.send(frame, n)) {
 		_bbs_mt.refused((uint32_t)k_uptime_get());
 		return;
+	}
+	mt::Header h;
+
+	if (mt::parseHeader(frame, n, h)) {
+		_bbs_retry.add(f->key, f->node, h.id, f->hop_limit, f->notice, f->text,
+			       bbsFutureMillis(BBS_MT_ACK_WAIT_MS +
+					       4 * _radio->getEstForeignAirtimeFor(n)));
 	}
 	_bbs_mt.sent((uint32_t)k_uptime_get(), 2 * _radio->getEstForeignAirtimeFor(n) + BBS_RESPONSE_DELAY_MS);
 }
@@ -1314,6 +1407,7 @@ void RepeaterMesh::bbsOnPeerDataRecv(mesh::Packet *packet, uint8_t type, int sen
 	if (is_retry) {
 		return;
 	}
+	_bbs_retry.answered(peer.id.pub_key);
 
 	bbs::NodeSnapshot snap;
 	bbsFillSnapshot(snap);
@@ -1321,8 +1415,7 @@ void RepeaterMesh::bbsOnPeerDataRecv(mesh::Packet *packet, uint8_t type, int sen
 	snap.caller_rssi = (int16_t)_radio->getLastRSSI();
 	snap.caller_hops = packet->getPathHashCount();
 
-	uint8_t temp[5 + bbs::MAX_REPLY_BYTES + 1];
-	char *reply_text = (char *)&temp[5];
+	char reply_text[bbs::MAX_REPLY_BYTES + 1];
 	bbs::NotifyEvent notify_ev;
 	bbs::PendingBotTask bot_task;
 	_bbs_engine.handleMessage(peer.id.pub_key, peer.name, rtc_now,
@@ -1335,10 +1428,8 @@ void RepeaterMesh::bbsOnPeerDataRecv(mesh::Packet *packet, uint8_t type, int sen
 	for (uint32_t delay = reply_delay; reply_text[0] != '\0';) {
 		uint32_t ts = getRTCClock()->getCurrentTimeUnique();
 		if (ts == sender_timestamp) ts++;
-		memcpy(temp, &ts, 4);
-		temp[4] = (TXT_TYPE_PLAIN << 2);
-		mesh::Packet *reply = createDatagramFrom(_bbs_id, PAYLOAD_TYPE_TXT_MSG,
-							 peer.id, secret, temp, 5 + strlen(reply_text));
+		uint32_t ack;
+		mesh::Packet *reply = bbsTextPacket(peer, ts, 0, reply_text, ack);
 		if (!reply) {
 			break;
 		}
@@ -1348,6 +1439,8 @@ void RepeaterMesh::bbsOnPeerDataRecv(mesh::Packet *packet, uint8_t type, int sen
 		} else {
 			sendDirect(reply, peer.out_path, peer.out_path_len, delay);
 		}
+		_bbs_retry.add(peer.id.pub_key, 0, ts, packet->getPathHashSize(), false, reply_text,
+			       bbsFutureMillis(delay + bbsAckWait(peer.out_path_len))).ack[0] = ack;
 		delay += 2 * airtime + BBS_RESPONSE_DELAY_MS;
 		if (!_bbs_engine.nextPart(reply_text, bbs::MAX_REPLY_BYTES + 1)) {
 			break;
@@ -1408,9 +1501,13 @@ bool RepeaterMesh::bbsOnPeerPathRecv(mesh::Packet *packet, int sender_idx, const
 				     uint8_t *extra, uint8_t extra_len)
 {
 	(void)secret;
-	(void)extra_type;
-	(void)extra;
-	(void)extra_len;
+	/* A reply that flooded is acknowledged inside the path return. */
+	if (extra_type == PAYLOAD_TYPE_ACK && extra_len >= 4) {
+		uint32_t ack;
+
+		memcpy(&ack, extra, 4);
+		_bbs_retry.ack(ack);
+	}
 	int i = _bbs_matching_peers[sender_idx];
 	if (i >= 0 && i < bbs::MAX_USERS && _bbs_peers[i].valid) {
 		_bbs_peers[i].out_path_len = mesh::Packet::copyPath(_bbs_peers[i].out_path, path, path_len);
@@ -1443,12 +1540,12 @@ void RepeaterMesh::bbsLoop()
 	bbsMtProcess();
 	bbsMtSendStep();
 #endif
+	bbsRetryStep();
 #ifndef CONFIG_ZEPHCORE_BBS_LITE
 	if (atomic_cas(&s_bot_result_ready, 1, 0)) {
 		bool moved = false;
 		if (s_bot_result_ok && !s_ignore_bot_result) {
-			uint8_t temp[5 + bbs::MAX_REPLY_BYTES + 1];
-			char *reply_text = (char *)&temp[5];
+			char reply_text[bbs::MAX_REPLY_BYTES + 1];
 			uint32_t rtc_now = getRTCClock()->getCurrentTime();
 			moved = _bbs_engine.applyBotMove(s_bot_job.task, s_bot_result_move, rtc_now,
 							 reply_text, bbs::MAX_REPLY_BYTES + 1);
@@ -1469,12 +1566,15 @@ void RepeaterMesh::bbsLoop()
 				if (pidx >= 0 && tlen > 0) {
 					BbsPeer &peer = _bbs_peers[pidx];
 					uint32_t ts = getRTCClock()->getCurrentTimeUnique();
-					memcpy(temp, &ts, 4);
-					temp[4] = (TXT_TYPE_PLAIN << 2);
-					mesh::Packet *pkt = createDatagramFrom(
-						_bbs_id, PAYLOAD_TYPE_TXT_MSG, peer.id,
-						peer.shared_secret, temp, 5 + tlen);
+					uint32_t ack;
+					mesh::Packet *pkt = bbsTextPacket(peer, ts, 0, reply_text, ack);
 					if (pkt) {
+						_bbs_retry.add(peer.id.pub_key, 0, ts,
+							       s_bot_job.reply_path_hash_size, true,
+							       reply_text,
+							       bbsFutureMillis(BBS_RESPONSE_DELAY_MS + 300 +
+									       bbsAckWait(peer.out_path_len)))
+							.ack[0] = ack;
 						if (peer.out_path_len != OUT_PATH_UNKNOWN) {
 							sendDirect(pkt, peer.out_path, peer.out_path_len,
 								   BBS_RESPONSE_DELAY_MS + 300);
@@ -1555,6 +1655,10 @@ uint32_t RepeaterMesh::bbsMsUntilNextMaintenance()
 		next = mesh::maintenanceSooner(next, mesh::maintenanceUntil(now, _bbs_mt.dueAt()));
 	}
 #endif
+	uint32_t retry_due;
+	if (_bbs_retry.nextDue(now, retry_due)) {
+		next = mesh::maintenanceSooner(next, mesh::maintenanceUntil(now, retry_due));
+	}
 	if (_bbs_announcements.due) {
 		next = mesh::maintenanceSooner(next, mesh::maintenanceUntil(now, _bbs_announcements.due));
 	}

@@ -26,6 +26,7 @@ public:
 	struct Frame {
 		uint32_t node;
 		uint8_t hop_limit;
+		bool notice; /* a notification or bot move, not an answer */
 		uint8_t key[PUBKEY_LEN];
 		char text[MAX_REPLY_BYTES + 1];
 	};
@@ -98,8 +99,10 @@ public:
 	ReplyBurst& burst() { return _burst; }
 
 	/* Due at due_ms, or later if the frame before still has the air. */
-	void start(uint32_t node, const uint8_t key[PUBKEY_LEN], uint8_t hop_limit, uint32_t due_ms)
+	void start(uint32_t node, const uint8_t key[PUBKEY_LEN], uint8_t hop_limit, uint32_t due_ms,
+		   bool notice = false)
 	{
+		_frame.notice = notice;
 		_frame.node = node;
 		_frame.hop_limit = hop_limit;
 		memcpy(_frame.key, key, PUBKEY_LEN);

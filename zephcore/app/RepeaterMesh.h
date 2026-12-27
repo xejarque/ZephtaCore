@@ -42,6 +42,7 @@
 #include <helpers/bbs/BbsAnnouncements.h>  // ZTC
 #include <helpers/bbs/BbsPeers.h>  // ZTC
 #include <helpers/bbs/BbsMtOutbox.h>  // ZTC
+#include <helpers/bbs/BbsReplyRetry.h>  // ZTC
 #include "../helpers/bbs/BbsSync.h"
 #include <helpers/meshtastic/MtNodeInfo.h>  // mt::ChannelUtil
 #endif
@@ -463,6 +464,9 @@ private:
   bool bbsOnPeerPathRecv(mesh::Packet* packet, int sender_idx, const uint8_t* secret, uint8_t* path, uint8_t path_len, uint8_t extra_type, uint8_t* extra, uint8_t extra_len);
   bool bbsHandleCommand(uint32_t sender_timestamp, const char* command, char* reply);
   void bbsSendDirectNotify(const bbs::NotifyEvent& ev);
+  bbs::ReplyRetry _bbs_retry;  // what was sent and is not yet acknowledged
+  mesh::Packet* bbsTextPacket(const BbsPeer& peer, uint32_t timestamp, uint8_t attempt, const char* text, uint32_t& ack);
+  void bbsRetryStep();
   void bbsFillSnapshot(bbs::NodeSnapshot& snap);
 #if IS_ENABLED(CONFIG_ZEPHTACORE_MESHTASTIC)
   // A Meshtastic direct message, until bbsLoop() runs the BBS with it.
@@ -618,7 +622,9 @@ protected:
   void onSecondaryPeerDataRecv(mesh::Packet* packet, uint8_t type, int sender_idx, const uint8_t* secret, uint8_t* data, size_t len) override;
   bool onSecondaryPeerPathRecv(mesh::Packet* packet, int sender_idx, const uint8_t* secret, uint8_t* path, uint8_t path_len, uint8_t extra_type, uint8_t* extra, uint8_t extra_len) override;
   void onSecondaryAnonDataRecv(mesh::Packet* packet, const uint8_t* secret, const mesh::Identity& sender, uint8_t* data, size_t len) override;
-  void onAckRecv(mesh::Packet* packet, uint32_t ack_crc) override;
+#endif
+#if IS_ENABLED(CONFIG_ZEPHCORE_REPEATER_ROOM) || IS_ENABLED(CONFIG_ZEPHCORE_REPEATER_BBS)
+  void onAckRecv(mesh::Packet* packet, uint32_t ack_crc) override;  // ZTC
 #endif
 // ZTC: secondary identity slots (virtual room in slot 0 when built, BBS after it; app/RepeaterBbs.cpp)
 #if IS_ENABLED(CONFIG_ZEPHCORE_REPEATER_BBS)
