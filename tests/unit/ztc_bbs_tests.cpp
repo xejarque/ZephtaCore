@@ -3288,8 +3288,9 @@ TEST(bbs_modem_resend, "ZTC-BBS-098", "The modem keeps a request until its ACK o
 	makePub(0xA1, a);
 	makePub(0xB2, b);
 
-	CHECK(bbs::ModemResend::wait(0) == 4000 && bbs::ModemResend::wait(6000) == 6000 &&
-	      bbs::ModemResend::wait(20000) == 12000);
+	// Never before the sender's own timeout.
+	CHECK(bbs::ModemResend::wait(0) == 4000 && bbs::ModemResend::wait(6000) == 6500 &&
+	      bbs::ModemResend::wait(24700) == 25200 && bbs::ModemResend::wait(0xFFFFFFFFu) == 60000);
 	CHECK(r.due(0) == nullptr);
 
 	// Sent three times in all, with the same text and timestamp; then given up.
@@ -3326,6 +3327,14 @@ TEST(bbs_modem_resend, "ZTC-BBS-098", "The modem keeps a request until its ACK o
 	CHECK(e && std::string(e->text) == "other");
 	r.drop(*e);
 	CHECK(r.due(1000) == nullptr);
+
+	// An id the node could not open is forgotten; a long text is kept whole.
+	const std::string long_text(175, 'x');
+	r.add(a, 13, 106, 51, long_text.c_str(), 1000);
+	r.unopened(51);
+	e = r.due(1000);
+	CHECK(e && e->ack[0] == 0 && std::string(e->text) == long_text);
+	r.drop(*e);
 
 	// Full: one makes room.
 	for (int i = 0; i <= bbs::ModemResend::SLOTS; i++) {

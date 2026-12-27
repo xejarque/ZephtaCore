@@ -74,11 +74,21 @@ void CompanionMesh::bbsModemResendStep()
 	}
 	ContactInfo *contact = lookupContactByPubKey(e->peer, PUB_KEY_SIZE);
 
-	if (contact == nullptr) {
+	/* A client that has left would not see the answer, and asks again when it is back. */
+	if (contact == nullptr || e->session != zephcore_ble_bbs_session()) {
 		_bbs_resend.drop(*e);
 		return;
 	}
 	uint32_t ack = 0, timeout = 0;
+#if IS_ENABLED(CONFIG_ZEPHTACORE_MESHTASTIC)
+	uint32_t node;
+
+	/* A node drops a repeat only by its packet id, and MtDirect keeps the last four texts. */
+	if (e->ack[0] != 0 && mtNodeOf(*contact, node) &&
+	    _mt_direct.find(node, e->timestamp) != e->ack[0]) {
+		_mt_direct.note(node, e->timestamp, e->ack[0]);
+	}
+#endif
 
 	LOG_DBG("bbs_modem: no ACK, sent again (%u of %u)", e->tries + 1, bbs::ModemResend::TRIES);
 	bbsModemTransmit(*contact, e->timestamp, e->tries, e->text, ack, timeout);
@@ -389,7 +399,8 @@ void CompanionMesh::handleBbsModemFrame(uint32_t session, const uint8_t *data, s
 			memcpy(request.client_seq, field.start, seq_len);
 			request.client_seq[seq_len] = '\0';
 			_bbs_resend.add(contact->id.pub_key, wire_seq, ts, expected_ack, outbound,
-					(uint32_t)_ms->getMillis() + bbs::ModemResend::wait(est_timeout));
+					(uint32_t)_ms->getMillis() + bbs::ModemResend::wait(est_timeout))
+				.session = session;
 		}
 		uint8_t st = (result != MSG_SEND_FAILED) ? 0 : 2;
 		size_t n = bbs::encodeSendAck(ack_rsp, sizeof(ack_rsp), st, expected_ack, est_timeout);

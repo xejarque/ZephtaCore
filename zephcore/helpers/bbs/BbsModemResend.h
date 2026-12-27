@@ -18,11 +18,14 @@ class ModemResend {
 public:
 	static constexpr int SLOTS = 4;
 	static constexpr uint8_t TRIES = 3;
-	static constexpr size_t TEXT_MAX = 160; /* MAX_TEXT_LEN */
+	static constexpr size_t TEXT_MAX = 175; /* a companion frame, so no try is cut shorter */
 	static constexpr uint32_t MIN_WAIT_MS = 4000;
-	static constexpr uint32_t MAX_WAIT_MS = 12000;
+	static constexpr uint32_t MAX_WAIT_MS = 60000;
+	/* Past the sender's own timeout, so a dead route has been given up by then. */
+	static constexpr uint32_t MARGIN_MS = 500;
 
 	struct Entry {
+		uint32_t session;  /* of the client that asked */
 		uint32_t wire_seq; /* of the request, which its reply carries */
 		uint32_t timestamp;
 		uint32_t ack[TRIES];
@@ -35,15 +38,15 @@ public:
 	/* How long to wait for the ACK, from the sender's own estimate. */
 	static uint32_t wait(uint32_t estimate_ms)
 	{
-		return estimate_ms < MIN_WAIT_MS   ? MIN_WAIT_MS
-		       : estimate_ms > MAX_WAIT_MS ? MAX_WAIT_MS
-						   : estimate_ms;
+		const uint32_t ms = estimate_ms > MAX_WAIT_MS ? MAX_WAIT_MS : estimate_ms + MARGIN_MS;
+
+		return ms < MIN_WAIT_MS ? MIN_WAIT_MS : ms > MAX_WAIT_MS ? MAX_WAIT_MS : ms;
 	}
 
-	/* A request just sent. An older one to the same BBS goes: it would now be refused as a
-	 * replay. With no free slot the next one in turn makes room. */
-	void add(const uint8_t peer[PUBKEY_LEN], uint32_t wire_seq, uint32_t timestamp, uint32_t ack,
-		 const char* text, uint32_t due_ms)
+	/* A request just sent. An older one to the same BBS goes, its client having moved on. With
+	 * no free slot the next one in turn makes room. */
+	Entry& add(const uint8_t peer[PUBKEY_LEN], uint32_t wire_seq, uint32_t timestamp, uint32_t ack,
+		   const char* text, uint32_t due_ms)
 	{
 		Entry* e = nullptr;
 
@@ -67,6 +70,17 @@ public:
 		e->due = due_ms;
 		e->tries = 1;
 		snprintf(e->text, sizeof(e->text), "%s", text);
+		return *e;
+	}
+
+	/* The node could not open id: the next try takes a new one (MtDirect::unopened). */
+	void unopened(uint32_t id)
+	{
+		for (Entry& e : _entries) {
+			if (e.ack[0] == id) {
+				e.ack[0] = 0;
+			}
+		}
 	}
 
 	/* The ACK of any of the tries. */

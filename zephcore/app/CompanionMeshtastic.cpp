@@ -677,6 +677,9 @@ void CompanionMesh::MtSink::onAck(uint32_t from, uint32_t request_id, uint32_t e
 		const int ch = m.mtFirstChannel();
 
 		m._mt_direct.unopened(from, request_id);
+#if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)
+		m._bbs_resend.unopened(request_id);
+#endif
 		if (AckEntry *e = m.mtPendingAck(from, request_id)) {
 			e->active = false;
 		}
