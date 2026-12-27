@@ -154,7 +154,9 @@ last sent.
 
 A Meshtastic node's contact key is the Ed25519 public key of a keypair seeded from
 `SHA256("zt-mtnode" || secret || node)`, where `secret` is `SHA256("zt-mtnode-secret" || our private key)`: no other
-node can derive the private half and sign MeshCore traffic as that contact. The keys change with the node's identity.
+node can derive the private half and sign MeshCore traffic as that contact. The keys change with the node's identity: a
+new private key, from the app or with `set prv.key`, moves the contacts to their new keys, and the app gets them with
+its next contact sync (the old ones may stay in its list until it reads the whole list again).
 The node number is kept in the contact's `sync_since` field, and a contact counts as Meshtastic only if the key
 derived from it matches.
 

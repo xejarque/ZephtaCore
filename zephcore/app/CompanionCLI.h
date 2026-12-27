@@ -107,7 +107,11 @@ public:
 
 	void saveIdentity(const mesh::LocalIdentity& new_id) override {
 		_mesh.self_id = new_id;
-		_store.saveMainIdentity(new_id);
+		if (_store.saveMainIdentity(new_id)) {
+#if IS_ENABLED(CONFIG_ZEPHTACORE_MESHTASTIC)
+			_mesh.mtRekeyContacts();  /* ZTC: before the reboot that applies it */
+#endif
+		}
 	}
 
 	void clearStats() override {

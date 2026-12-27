@@ -17,6 +17,7 @@ endif()
 if(CONFIG_ZEPHCORE_ROLE_COMPANION)
   target_sources(app PRIVATE
     helpers/SharedSecretCache.cpp
+    adapters/datastore/ChannelFile.c
     adapters/datastore/ContactChunks.c
   )
 endif()

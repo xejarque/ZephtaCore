@@ -24,6 +24,7 @@ LOG_MODULE_REGISTER(zephcore_usb, CONFIG_ZEPHCORE_USB_LOG_LEVEL);
 #include "ZephyrUSBCDC.h"
 #include <helpers/pm_sleep_guard.h>
 #include "companion_framing.h"
+#include "cli_text_line.h"  /* ZTC */
 
 #define USB_RING_BUF_SIZE     512     /* USB RX ring buffer size */
 #define USB_TX_RING_BUF_SIZE  2048    /* USB TX ring buffer (~13 contact frames of headroom) */
@@ -46,8 +47,6 @@ enum usb_rx_state {
 	USB_RX_TEXT,      /* text CLI line mode — accumulate until CR/LF */
 };
 
-#define USB_TEXT_LINE_MAX 128
-
 /* ---- Backend selection ----
  * The chosen `zephcore,companion-uart` node, else the sole cdc-acm-uart. Only
  * the CDC backend has DTR; a plain-UART session lasts until reboot. */
@@ -69,7 +68,11 @@ enum usb_rx_state {
 static const struct device *usb_dev;
 static uint8_t usb_ring_buf_data[USB_RING_BUF_SIZE];
 static struct ring_buf usb_ring_buf;
-static uint8_t usb_rx_buf[MAX_FRAME_SIZE];
+/* ZTC: one buffer for a frame or a text line: the parser is in one or the other */
+static union {
+	uint8_t frame[MAX_FRAME_SIZE];
+	char text[CLI_LINE_BUF_SIZE];
+} usb_rx;
 static enum usb_rx_state usb_rx_st;
 static uint16_t usb_rx_idx;     /* payload bytes received so far */
 static uint16_t usb_frame_len;  /* Expected payload length (0 = none in progress) */
@@ -104,8 +107,7 @@ static bool usb_link_up;
 
 /* CLI text line callback — fired when a complete line arrives in text mode. */
 static void (*s_cli_line_cb)(const char *line);
-static char usb_text_line[USB_TEXT_LINE_MAX];
-static uint8_t usb_text_len;
+static struct cli_text_line usb_text;  /* ZTC: over usb_rx.text */
 
 /* Banner shown once per text-CLI session, matching the repeater's serial CLI so
  * the flasher.meshcore.io console renders identically. Emitted only after text
@@ -250,7 +252,7 @@ static void usb_rx_work_fn(struct k_work *work)
 		usb_rx_st = USB_RX_IDLE;
 		usb_frame_len = 0;
 		usb_rx_idx = 0;
-		usb_text_len = 0;
+		cli_text_line_reset(&usb_text);
 	}
 
 	while (ring_buf_get(&usb_ring_buf, &byte, 1) == 1) {
@@ -269,8 +271,8 @@ static void usb_rx_work_fn(struct k_work *work)
 				if (!usb_session_active || usb_session_is_text) {
 					/* Arm the inactivity watchdog so a stray byte resyncs
 					 * to IDLE on its own. */
-					usb_text_len = 0;
-					usb_text_line[usb_text_len++] = (char)byte;
+					cli_text_line_reset(&usb_text);
+					cli_text_line_add(&usb_text, usb_rx.text, sizeof(usb_rx.text), (char)byte);
 					usb_frame_start_time = k_uptime_get_32();
 					usb_rx_st = USB_RX_TEXT;
 					/* Banner once per session, then echo. */
@@ -294,24 +296,27 @@ static void usb_rx_work_fn(struct k_work *work)
 				 * is safe beside a live BLE or WiFi app. The reply emits its
 				 * own leading CRLF, so the Enter keystroke itself is not
 				 * echoed — matching the repeater. */
-				if (usb_text_len > 0) {
-					usb_text_line[usb_text_len] = '\0';
-					usb_session_begin((uint8_t)usb_text_line[0], true);
-					if (s_cli_line_cb) {
-						s_cli_line_cb(usb_text_line);
+				if (usb_text.len > 0) {
+					usb_rx.text[usb_text.len] = '\0';
+					usb_session_begin((uint8_t)usb_rx.text[0], true);
+					if (usb_text.too_long) {  /* ZTC */
+						static const char err[] = "\r\n  -> Error: line too long\r\n";
+
+						usb_cli_echo(err, sizeof(err) - 1);
+					} else if (s_cli_line_cb) {
+						s_cli_line_cb(usb_rx.text);
 					}
 				}
-				usb_text_len = 0;
+				cli_text_line_reset(&usb_text);
 				usb_rx_st = USB_RX_IDLE;
 			} else if (byte == 0x7F || byte == '\b') {
 				/* Backspace — erase one char on the terminal too. */
-				if (usb_text_len > 0) {
-					usb_text_len--;
+				if (usb_text.len > 0 && !usb_text.too_long) {
+					usb_text.len--;
 					usb_cli_echo("\b \b", 3);
 				}
 			} else if (byte >= 0x20 && byte <= 0x7E) {
-				if (usb_text_len < USB_TEXT_LINE_MAX - 1) {
-					usb_text_line[usb_text_len++] = (char)byte;
+				if (cli_text_line_add(&usb_text, usb_rx.text, sizeof(usb_rx.text), (char)byte)) {
 					usb_cli_echo((const char *)&byte, 1);
 				}
 			}
@@ -332,11 +337,11 @@ static void usb_rx_work_fn(struct k_work *work)
 			}
 			break;
 		default: /* USB_RX_PAYLOAD */
-			usb_rx_buf[usb_rx_idx++] = byte;
+			usb_rx.frame[usb_rx_idx++] = byte;
 
 			if (usb_rx_idx >= usb_frame_len) {
 				/* Frame complete - queue it */
-				uint8_t *payload = usb_rx_buf;
+				uint8_t *payload = usb_rx.frame;
 				uint16_t payload_len = usb_frame_len;
 
 				LOG_DBG("usb_rx: frame complete len=%u hdr=0x%02x", payload_len, payload[0]);
@@ -383,7 +388,7 @@ static void on_dtr_change(bool dtr_active)
 	usb_rx_st = USB_RX_IDLE;
 	usb_frame_len = 0;
 	usb_rx_idx = 0;
-	usb_text_len = 0;
+	cli_text_line_reset(&usb_text);
 	usb_text_banner_sent = false;  /* re-banner the next text session */
 	usb_session_is_text = false;
 	k_msgq_purge(&usb_recv_queue);

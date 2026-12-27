@@ -7,6 +7,7 @@
 
 /* ZTC: Companion extensions (OfflineQueue, NeighbourList, PingBot, UI dashboard, Meshtastic) */
 #include <helpers/ContactChange.h>
+#include <helpers/CliReplay.h>
 #include <helpers/RateLimiter.h>
 #include <helpers/BaseChatMesh.h>
 #include <helpers/BaseSerialInterface.h>
@@ -30,6 +31,7 @@
 #include "MtRelayPort.h"
 #include <helpers/meshtastic/MtPolicy.h>
 #include <helpers/meshtastic/MtContactKey.h>
+#include <helpers/meshtastic/MtContactRekey.h>
 #include <helpers/meshtastic/MtKeyCache.h>
 #endif
 
@@ -470,6 +472,8 @@ public:
 	static constexpr uint8_t MT_DEFAULTS_REV = 2;
 	/* How long the app waits for the ACK of a message to a Meshtastic node. */
 	static constexpr uint32_t MT_ACK_TIMEOUT_MS = 20000;
+	/* After self_id changed: moves the Meshtastic contacts to its keys. */
+	void mtRekeyContacts();
 	/* Adds the channels of CONFIG_ZEPHTACORE_DEFAULT_CHANNELS that are not in the list. */
 	void mtAddDefaultChannels();
 	/* mt.* settings changed through the CLI, and its stats. */
@@ -579,6 +583,7 @@ private:
 			      uint32_t &ack, uint32_t &timeout);
 	RouteHold _route_hold;      /* routes that delivered (LLD 06) */
 	TextRepeats _text_repeats;  /* received texts, for a lost ACK (LLD 06) */
+	CliReplay _cli_replay;      /* ZTC: remote CLI commands already run */
 
 	AdvertPath _advert_paths[ADVERT_PATH_TABLE_SIZE];
 
@@ -610,7 +615,7 @@ private:
 
 	void markContactsDirty(bool substantive = true);
 	void markChannelsDirty();
-	void flushDirtyContacts();
+	bool flushDirtyContacts();  /* ZTC: false when changes are still not saved */
 	void flushDirtyChannels();
 
 	/* What the contact record held before the advert being processed, so

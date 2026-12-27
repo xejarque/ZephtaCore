@@ -173,7 +173,6 @@ static void joystick_signal_tx(void)
 
 #if ZEPHCORE_USB_STACK
 /* Completed USB text-CLI lines, drained on MESH_EVENT_BLE_RX. */
-#define CLI_LINE_BUF_SIZE 256
 struct companion_cli_line { char buf[CLI_LINE_BUF_SIZE]; };
 K_MSGQ_DEFINE(companion_cli_queue, sizeof(struct companion_cli_line), 4, 4);
 #endif
@@ -1163,11 +1162,12 @@ int main(void)
 		}
 		if (companion_mesh.prefs.mt.defaults_rev != CompanionMesh::MT_DEFAULTS_REV) {
 			companion_mesh.mtAddDefaultChannels();
-			companion_mesh.prefs.mt.defaults_rev = CompanionMesh::MT_DEFAULTS_REV;
-			data_store.savePrefs(companion_mesh.prefs);
-			data_store.saveChannels(&companion_mesh);
-			LOG_INF("Added missing default channels (revision %u)",
-				CompanionMesh::MT_DEFAULTS_REV);
+			if (data_store.saveChannels(&companion_mesh)) {  /* else the next boot tries again */
+				companion_mesh.prefs.mt.defaults_rev = CompanionMesh::MT_DEFAULTS_REV;
+				data_store.savePrefs(companion_mesh.prefs);
+				LOG_INF("Added missing default channels (revision %u)",
+					CompanionMesh::MT_DEFAULTS_REV);
+			}
 		}
 	}
 #endif

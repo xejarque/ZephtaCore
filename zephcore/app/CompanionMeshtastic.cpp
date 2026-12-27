@@ -401,6 +401,25 @@ void CompanionMesh::mtDeriveNodeSecret()
 	mesh::Utils::secureZeroize(prv, sizeof(prv));
 }
 
+/* Our identity changed: the Meshtastic contacts take the keys that go with it. */
+void CompanionMesh::mtRekeyContacts()
+{
+	int moved = mt::rekeyContacts(
+		*this, (uint32_t)getRTCClock()->getCurrentTime(),
+		[this](const ContactInfo &c) {
+			uint32_t node;
+
+			return mtNodeOf(c, node);
+		},
+		[this]() { mtDeriveNodeSecret(); },
+		[this](uint32_t node, uint8_t *key) { return mtKeyFor(node, key); });
+
+	if (moved > 0) {
+		LOG_INF("mt: %d contacts moved to the keys of the new identity", moved);
+		markContactsDirty();
+	}
+}
+
 /* The contact key of a Meshtastic node: the public key of a keypair seeded by mt::contactSeed()
  * with our secret. A real Ed25519 point (strict clients reject anything else) whose private half
  * only this node can derive, and never keeps. Cached: a derivation is a scalar multiplication. */

@@ -56,6 +56,8 @@ target_sources(zephcore_unit PRIVATE
   unit/ztc_ble_link_tests.cpp
   unit/ztc_ble_passkey_tests.cpp
   unit/ztc_chat_tests.cpp
+  unit/ztc_cli_line_tests.cpp
+  unit/ztc_cli_replay_tests.cpp
   unit/ztc_dispatcher_tests.cpp
   unit/ztc_esp32_usb_tests.cpp
   unit/ztc_lora_timing_tests.cpp
@@ -66,6 +68,7 @@ target_sources(zephcore_unit PRIVATE
   unit/ztc_prefs_json_tests.cpp
   unit/ztc_radio_tests.cpp
   unit/ztc_timesync_tests.cpp
+  unit/ztc_ui_text_tests.cpp
   unit/ztc_bbs_tests.cpp
   unit/ztc_advert_default_tests.cpp
   unit/ztc_vsx_tests.cpp
@@ -106,7 +109,9 @@ target_include_directories(zephcore_unit PRIVATE
 # Contact chunk conversion on the pinned LittleFS.
 if(TARGET zephcore_fs_unit)
   target_sources(zephcore_fs_unit PRIVATE
+    unit/ztc_channel_file_tests.cpp
     unit/ztc_contact_chunks_tests.cpp
+    ${PRODUCTION}/adapters/datastore/ChannelFile.c
     ${PRODUCTION}/adapters/datastore/ContactChunks.c
   )
 endif()

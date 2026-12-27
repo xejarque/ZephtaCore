@@ -105,6 +105,7 @@ CompanionMesh::CompanionMesh(mesh::Radio &radio, mesh::MillisecondClock &ms, mes
 void CompanionMesh::begin()
 {
 	BaseChatMesh::begin();
+	_cli_replay.begin(getRTCClock()->getCurrentTime());  /* ZTC */
 
 	/* Derive the v-contact pubkey from our identity: stable per node, unique
 	 * per device. A real Ed25519 point (strict clients reject anything else),
@@ -326,13 +327,17 @@ void CompanionMesh::markChannelsDirty()
 #endif
 }
 
-void CompanionMesh::flushDirtyContacts()
+bool CompanionMesh::flushDirtyContacts()
 {
 	if (_dirty_contacts_expiry) {
 		LOG_INF("flushDirtyContacts: saving contacts (lazy write)");
-		_store->saveContacts(this);
+		if (!_store->saveContacts(this)) {  /* ZTC: still dirty */
+			_dirty_contacts_expiry = _ms->getMillis() + LAZY_WRITE_LIVENESS_MS;
+			return false;
+		}
 		_dirty_contacts_expiry = 0;
 	}
+	return true;
 }
 
 void CompanionMesh::flushDirtyChannels()
@@ -342,8 +347,8 @@ void CompanionMesh::flushDirtyChannels()
 		mtDropOrphanChannels();  /* ZTC */
 #endif
 		LOG_INF("flushDirtyChannels: saving channels (lazy write)");
-		_store->saveChannels(this);
-		_dirty_channels_expiry = 0;
+		/* ZTC: still dirty after a failed save */
+		_dirty_channels_expiry = _store->saveChannels(this) ? 0 : _ms->getMillis() + LAZY_WRITE_LIVENESS_MS;
 	}
 }
 
@@ -1118,6 +1123,11 @@ void CompanionMesh::onCLICommandRecv(const ContactInfo &contact, mesh::Packet *p
 		 * local console (privileged commands) with replyCap(0) sizing the
 		 * reply past onPeerDataRecv's temp[166]. Drop it unexecuted. */
 		if (sender_timestamp == 0) {
+			return;
+		}
+		/* ZTC: a recorded command heard again does not run again */
+		if (!_cli_replay.accept(contact.id.pub_key, sender_timestamp)) {
+			LOG_WRN("remote CLI: possible replay from '%s'", contact.name);
 			return;
 		}
 		if (!handleCommand(text, sender_timestamp, reply)) {
@@ -2971,7 +2981,7 @@ bool CompanionMesh::handleCmdImportPrivateKey(const uint8_t *data, size_t len)
 				self_id = new_identity;
 				deriveVContactKey();
 #if IS_ENABLED(CONFIG_ZEPHTACORE_MESHTASTIC)
-				mtDeriveNodeSecret();  /* ZTC */
+				mtRekeyContacts();  /* ZTC */
 				_mt_ready = false;  /* set up again as the new node */
 #endif
 				/* New identity → old advert timestamp is meaningless. Clear
@@ -2989,8 +2999,10 @@ bool CompanionMesh::handleCmdImportPrivateKey(const uint8_t *data, size_t len)
 				}
 				if (vc_was_enabled) vcontactPushAdvert();
 				/* Reload contacts to invalidate ECDH shared secrets */
-				resetContacts();
-				_store->loadContacts(this);
+				if (flushDirtyContacts()) {  /* ZTC: else the reload would drop what is only in RAM */
+					resetContacts();
+					_store->loadContacts(this);
+				}
 				writeOKFrame();
 			} else {
 				writeErrFrame(ERR_BAD_STATE);
