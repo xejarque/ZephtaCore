@@ -257,7 +257,7 @@ public:
 	 * ACK answers and which a node that already has the frame drops as a duplicate. */
 	size_t buildDirectText(uint32_t to, const uint8_t peer_pub[32], const char *text, size_t len,
 			       uint8_t *out, size_t cap, uint32_t reply_id = 0, bool want_ack = false,
-			       uint32_t packet_id = 0);
+			       uint32_t packet_id = 0, uint8_t hop_limit = kOwnHopLimit);
 	size_t buildAck(uint32_t to, uint32_t request_id, const uint8_t peer_pub[32], uint8_t *out,
 			size_t cap, uint8_t hop_limit = kOwnHopLimit);
 	/* The traceroute answering ask (TraceRouteModule::allocReply, setReplyTo). */

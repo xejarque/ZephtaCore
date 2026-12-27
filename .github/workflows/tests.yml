@@ -226,7 +226,7 @@ jobs:
 
   # Official Meshtastic firmware, alone and through the candidate repeater.
   meshbench-mt-official:
-    needs: meshbench-build
+    needs: [meshbench-build, meshbench-build-bbs]
     if: github.event_name == 'workflow_dispatch' && ((inputs.suite == 'full' && inputs.cases == '') || inputs.suite == 'mt-official')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -244,6 +244,10 @@ jobs:
         with:
           name: meshbench-rak4631
           path: firmware
+      - uses: actions/download-artifact@v7
+        with:
+          name: meshbench-rak4631-bbs
+          path: firmware
       - name: Install Linux runtime libraries
         run: |
           sudo apt-get update
@@ -254,6 +258,7 @@ jobs:
           ZTC_LAB: ${{ runner.temp }}/meshbench
           ZTC_UF2: ${{ github.workspace }}/firmware/repeater.uf2
           ZTC_MT_OFFICIAL_UF2: ${{ runner.temp }}/meshbench/mt-official.uf2
+          ZTC_BBS_LITE_UF2: ${{ github.workspace }}/firmware/bbs-lite.uf2
         run: |
           python -m pip install -r tests/meshbench/requirements.txt meshtastic==2.7.11
           mkdir -p "$ZTC_LAB"
@@ -330,7 +335,7 @@ jobs:
 
   # Full BBS (bbs_lite reservation, sync included) and BBS Lite on the RAK4631 repeater.
   meshbench-build-bbs:
-    if: github.event_name == 'workflow_dispatch' && ((inputs.suite == 'full' && inputs.cases == '') || inputs.suite == 'bbs' || inputs.suite == 'bbs-multi' || inputs.suite == 'bbs-window')
+    if: github.event_name == 'workflow_dispatch' && ((inputs.suite == 'full' && inputs.cases == '') || inputs.suite == 'bbs' || inputs.suite == 'bbs-multi' || inputs.suite == 'bbs-window' || inputs.suite == 'mt-official')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:

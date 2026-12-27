@@ -29,6 +29,24 @@ bool mtkeys_scan(const char *path, uint32_t node, uint8_t key[32], uint32_t *cou
 	return found;
 }
 
+bool mtkeys_scan_key(const char *path, const uint8_t key[32], uint32_t *node)
+{
+	struct fs_file_t file;
+
+	if (!zephcore_fs_exists(path)) {
+		return false;
+	}
+	fs_file_t_init(&file);
+	if (fs_open(&file, path, FS_O_READ) < 0) {
+		return false;
+	}
+	const bool found = mtkeys_find_node(
+		[&file](uint8_t *buf, size_t cap) { return fs_read(&file, buf, cap); }, key, node);
+
+	fs_close(&file);
+	return found;
+}
+
 bool mtkeys_append(const char *path, uint32_t node, const uint8_t key[32])
 {
 	uint8_t rec[MTKEY_REC_SZ];

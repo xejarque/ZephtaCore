@@ -42,3 +42,4 @@ Fork-specific ADRs for ZephtaCore. Upstream ZephCore ADRs live in [../README.md]
 | [0051](0051-full-contact-table.md) | Make room for MeshCore contacts on a full bridge |
 | [0052](0052-meshtastic-position-interval.md) | Meshtastic position on its own interval, every 24 h |
 | [0053](0053-random-ble-pin-with-a-screen.md) | Random Bluetooth PIN on a node with a screen |
+| [0054](0054-bbs-over-meshtastic.md) | The repeater BBS answers Meshtastic direct messages; its name ends in `ZBBS` |

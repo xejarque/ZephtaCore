@@ -201,12 +201,19 @@ bool RepeaterMesh::MtSink::peerKey(uint32_t node, uint8_t key[32])
 	return m._store->getMtKey(node, key);
 }
 
-/* A repeater shows no message, but acknowledges it as a router does. */
+/* With the BBS on, a direct message is a request to it. Else a repeater shows no message, but
+ * acknowledges it as a router does. */
 bool RepeaterMesh::MtSink::onDirectText(uint32_t from, uint32_t id, uint32_t reply_id, bool want_ack,
 					const char *text, size_t len, int8_t snr_x4, uint8_t hops,
 					uint8_t ack_hops)
 {
 	(void)reply_id; (void)text; (void)len; (void)snr_x4; (void)hops;
+#if IS_ENABLED(CONFIG_ZEPHCORE_REPEATER_BBS)
+	/* Not taken: no ACK, and the sender's next copy is offered again. */
+	if (m._bbs_running && !m.bbsMtAccept(from, text, len, snr_x4, hops, ack_hops)) {
+		return false;
+	}
+#endif
 	if (want_ack) {
 		m.mtSendAck(from, id, ack_hops);
 	}
