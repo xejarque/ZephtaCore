@@ -27,7 +27,8 @@ As in the study, §4 (`zephcore/helpers/HiddenPeers.h`, fork file):
    "Forged paths").
 3. **Defer**: when forwarding a flood, if a hidden peer of the node it came from ranks above this one, add one airtime of
    the packet, the LBT window and two slots to the usual delay (`RepeaterMesh::getRetransmitDelay()`). The rank is
-   NADD's hash over the one-byte identity and `Packet::calculatePacketHash()`, so both ends compute the same.
+   NADD's hash over the one-byte identity and `Packet::calculatePacketHash()`, so both ends compute the same. A peer that
+   already sent the packet does not count (open question 1).
 
 Equal bytes, a flood heard from its origin, directs, retries after a busy channel and every role but the repeater are
 unchanged. Nothing is cancelled and nothing is sent.
@@ -37,11 +38,13 @@ three slots after the other's copy ends (`ZTC-HIDDEN-001`, `-007`). If only one 
 
 ## Open questions
 
-Found while implementing. The rule above is the one approved; none of these is worked around in the code.
+Found while implementing. The rule above is the one approved; only the first is partly solved in the code.
 
-**1. A peer that will not forward the packet still makes others yield.** The rule asks whether a hidden peer ranks higher,
-not whether it has the packet to send. It has not if it is already in the path, if it is the origin, or if it does not repeat.
-X usually got the packet from a repeater Z that R1 and R2 do not hear either, so this is the common case, not a corner:
+**1. A peer that will not forward the packet still makes others yield.** Partly solved on 2026-12-28 (maintainer decision): a
+peer whose byte is already in the packet's path, or that owns the repeater advert, does not count (`ZTC-HIDDEN-009`). Another
+repeater with the same first byte is then not waited for either, as without HPD. Still open: a peer that does not repeat, or
+that did not get the packet or refuses it. Before that change every such peer counted. X usually got the packet from a
+repeater Z that R1 and R2 do not hear either, so it was the common case:
 
 - When Z ranks above both, R1 and R2 both yield and collide as before, one airtime later.
 - With no hidden pair at all, a plain chain Z → X → R1, R1 yields to Z half of the time, at every hop.
@@ -57,8 +60,8 @@ not send the packet:
 | 3 | 60 % | 516 / 1053 | 75 % | 543 / 1143 |
 | 5 | 71 % | 596 / 1221 | 84 % | 604 / 1270 |
 
-SF7 is 62.5 kHz CR 4/6 (508 ms), SF8 62.5 kHz CR 4/8 (1164 ms). Candidate: skip peers whose byte is already in the
-packet's path, and an advert's own owner. That gives the k = 0 row for those two cases and leaves peers that do not repeat.
+SF7 is 62.5 kHz CR 4/6 (508 ms), SF8 62.5 kHz CR 4/8 (1164 ms). Peers in the path and an
+advert's owner no longer add to k.
 
 **2. There is one deferral level.** Of three or more mutually hidden repeaters around X, all but the top one wait the same
 time and overlap each other. A node that hears only two of the others loses the packet with the same probabilities as
@@ -90,8 +93,9 @@ its third sighting.
 
 ## MeshBench
 
-These runs predate the three sightings. A run is limited to about 500 s simulated, so no pair can be learnt in one now, and
-`test_hidden.py` shows the behaviour without HPD until a longer run is possible.
+These runs predate the three sightings and the peers left out on 2026-12-28 (open question 1). A run is limited
+to about 500 s simulated, so no pair can be learnt in one now, and `test_hidden.py` shows the behaviour without HPD until a
+longer run is possible.
 
 `tests/meshbench/test_hidden.py`, RAK4631 images of this change on `dev` 752bfb6a plus NADD, lockstep, 2026-12-19, one run per
 row (a lockstep run repeats the same draws). Alice (official 1.14.1, itself a repeater) → Hub → Relay / Relay2 → Bob, the two
@@ -115,4 +119,4 @@ of the other (open question 3). Both cases fail and stay in the suite as they ar
 - Cost on the RAK4631 repeater: +768 B flash, +512 B RAM. No heap. One more SHA-256 of the payload per flood forward.
 - Anyone who keeps forging paths can make a repeater yield: it delays a forward by one airtime, it never drops it.
 - Seams: `RepeaterMesh.{h,cpp}` (`logRx()`, `getRetransmitDelay()`), listed in `docs/zephtacore/UPSTREAM_SYNC.md`.
-  Host tests `ZTC-HIDDEN-001`..`-008` (`tests/unit/ztc_hidden_peers_tests.cpp`).
+  Host tests `ZTC-HIDDEN-001`..`-009` (`tests/unit/ztc_hidden_peers_tests.cpp`).

@@ -184,6 +184,48 @@ TEST(hidden_peers_burst, "ZTC-HIDDEN-008", "A burst of forged paths teaches no p
     CHECK(yields(slow, R1, X, late) == 0);
 }
 
+TEST(hidden_peers_sent, "ZTC-HIDDEN-009", "A hidden peer that already sent the packet, as a hop or as the advert's owner, is not yielded to") {
+    constexpr uint8_t Z = 0x5A;                                          // brings X the packet; hidden from R1 and R2
+    mesh::HiddenPeers t1, t2, chain;
+    learn(t1, R1, R2);
+    learn(t1, R1, Z);
+    learn(t2, R2, R1);
+    learn(t2, R2, Z);
+    learn(chain, R1, Z);
+    unsigned wrong = 0, chain_hop = 0, chain_owner = 0, chain_other = 0, chain_chat = 0;
+    for (uint32_t b = 0; b < 200; b++) {
+        uint8_t h[MAX_HASH_SIZE];                                        // the host sha256 is a stub: the hash is given
+        pktHash(b, h);
+        auto yield = [&h](const mesh::HiddenPeers &t, const mesh::Packet &p, uint8_t self) {
+            return t.shouldYield(X, h, self, NOW, &p);
+        };
+        for (uint8_t size : {uint8_t(1), uint8_t(3)}) {
+            wrong += yield(t1, flood({Z, X, R1}, size), R1) == yield(t2, flood({Z, X, R2}, size), R2);
+            chain_hop += yield(chain, flood({Z, 0x44, X, R1}, size), R1);
+        }
+        wrong += yield(t1, advert(Z, ADV_TYPE_REPEATER, {X, R1}), R1) == yield(t2, advert(Z, ADV_TYPE_REPEATER, {X, R2}), R2);
+        chain_owner += yield(chain, advert(Z, ADV_TYPE_REPEATER, {X, R1}), R1);
+        chain_other += yield(chain, flood({0x44, X, R1}), R1);
+        chain_chat += yield(chain, advert(Z, ADV_TYPE_CHAT, {X, R1}), R1);  // same byte, not the repeater
+    }
+    // The packet overload passes the packet on: whatever the hash, some peer id ranks above R1.
+    unsigned plain = 0, sent = 0;
+    for (int peer = 1; peer < 255; peer++) {
+        if (peer == R1 || peer == X || peer == 0x44) continue;
+        mesh::HiddenPeers t;
+        learn(t, R1, uint8_t(peer));
+        plain += t.shouldYield(flood({0x44, X, R1}), R1, NOW);
+        sent += t.shouldYield(flood({uint8_t(peer), X, R1}), R1, NOW);
+    }
+    CHECK(plain > 0);
+    CHECK(sent == 0);
+    CHECK(wrong == 0);                                                   // exactly one of the pair yields
+    CHECK(chain_hop == 0);
+    CHECK(chain_owner == 0);
+    CHECK(chain_other > 50);
+    CHECK(chain_chat > 50);
+}
+
 TEST(hidden_peers_delay, "ZTC-HIDDEN-007", "With equal windows the one that yields starts after the other's copy whatever slots they draw") {
     const struct { uint32_t airtime, slot; } presets[] = {{508, 12}, {1164, 20}, {1133, 36}};  // SF7/62.5, SF8/62.5 CR 4/8, SF11/250
     for (auto p : presets) {

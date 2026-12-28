@@ -58,17 +58,19 @@ public:
 		uint8_t hash[MAX_HASH_SIZE];
 
 		fwd.calculatePacketHash(hash);
-		return shouldYield(fwd.path[(hops - 2) * fwd.getPathHashSize()], hash, self, now_s);
+		return shouldYield(fwd.path[(hops - 2) * fwd.getPathHashSize()], hash, self, now_s, &fwd);
 	}
 
-	/* True if a hidden peer that also hears last_hop ranks above self for this packet. */
-	bool shouldYield(uint8_t last_hop, const uint8_t *pkt_hash, uint8_t self, uint32_t now_s) const
+	/* True if a hidden peer that also hears last_hop ranks above self for this
+	 * packet. With fwd, a peer that already sent it does not count. */
+	bool shouldYield(uint8_t last_hop, const uint8_t *pkt_hash, uint8_t self, uint32_t now_s,
+			 const Packet *fwd = nullptr) const
 	{
 		const uint32_t self_rank = rank(self, pkt_hash);
 
 		for (const Entry &e : _pairs) {
 			if (e.sightings >= SIGHTINGS && isFresh(e, now_s) && e.via == last_hop && rank(e.peer, pkt_hash) > self_rank &&
-			    !isDirect(e.peer, now_s)) {
+			    !isDirect(e.peer, now_s) && !(fwd && hasSent(*fwd, e.peer))) {
 				return true;
 			}
 		}
@@ -109,6 +111,19 @@ private:
 			return false;
 		}
 		return (pkt.payload[data] & 0x0F) == ADV_TYPE_REPEATER;
+	}
+
+	/* The peer is in the packet's path or is the repeater the advert is about. */
+	static bool hasSent(const Packet &pkt, uint8_t peer)
+	{
+		const uint8_t size = pkt.getPathHashSize();
+
+		for (int i = 0; i < pkt.getPathHashCount(); i++) {
+			if (pkt.path[i * size] == peer) {
+				return true;
+			}
+		}
+		return isRepeaterAdvert(pkt) && pkt.payload[0] == peer;
 	}
 
 	static bool isFresh(const Entry &e, uint32_t now_s) { return e.sightings && now_s - e.heard_s <= EXPIRY_S; }

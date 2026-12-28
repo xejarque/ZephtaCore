@@ -26,8 +26,9 @@ tested). `RepeaterMesh::logRx()` feeds every received packet, duplicates include
 of a flood, or the owner of a repeater advert at 0 hops) and which peers not heard directly sit next to a last hop (the
 hop before it, or the owner of a repeater advert at 1 hop). A pair is used once heard in three different 15 min periods, so
 that one burst of forged paths teaches nothing. `RepeaterMesh::getRetransmitDelay()` adds one airtime plus the
-LBT window plus two slots when a hidden peer of the node the flood came from ranks above this one for the packet. One
-level only, and it does not check whether that peer will forward the packet: see the ADR for what that costs.
+LBT window plus two slots when a hidden peer of the node the flood came from ranks above this one for the packet. A
+peer already in the packet's path, or the owner of the repeater advert, does not count. One level only, and a peer that
+does not repeat still counts: see the ADR for what that costs.
 
 A bot's flood reply (`Mesh::_flood_is_reply`) waits `computeForwardDelay()` through `Mesh::originFloodDelay()`, like a forward,
 because several bots answer the same message at once.
