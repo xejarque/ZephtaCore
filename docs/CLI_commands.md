@@ -540,6 +540,15 @@ Companion builds. Upstream's commands and replies (#3754); reachable over USB, f
 
 Applies at the next boot, as upstream. Renaming the node (`set name`, the app) changes the default name at once; a saved `ble.name` stays.
 
+A ZephtaCore companion built with the BBS modem (`boards/common/bbs_modem.conf`) also takes a second app over Bluetooth
+and remembers the primary one, which keeps the offline messages (ztc ADR 0056). These two are local only: USB and the
+app's CLI, not over the air.
+
+| Command | Description |
+|---------|-------------|
+| `get ble.primary` | The primary client's Bluetooth address, `> <address>`, or `> none` |
+| `set ble.primary clear` | Forget it; the next first client becomes the primary. `OK` |
+
 ---
 
 ## Companion WiFi (`CONFIG_ZEPHCORE_COMPANION_WIFI`)

@@ -99,6 +99,7 @@ endif()
 if(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)
   target_sources(app PRIVATE
     app/CompanionBbsModem.cpp
+    adapters/ble/ZephyrBLESecond.cpp
   )
 endif()
 

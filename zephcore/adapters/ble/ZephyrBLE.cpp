@@ -35,6 +35,9 @@ LOG_MODULE_REGISTER(zephcore_ble, CONFIG_ZEPHCORE_BLE_LOG_LEVEL);
 #include "ble_internal.h"
 #include "frame_txq.h"
 #include <helpers/pm_sleep_guard.h>
+#if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)  /* ZTC: second NUS client */
+#include <helpers/BleClientRole.h>
+#endif
 
 /* ========== Constants ========== */
 
@@ -128,8 +131,8 @@ K_MSGQ_DEFINE(ble_bbs_send_queue, sizeof(BbsFrame), 16, 4);
 static struct k_spinlock bbs_lock;
 static uint32_t bbs_session;
 
-/* Every link, each holding a reference. current_conn is the app's: the one
- * that subscribed to the NUS, never the BBS client's link. */
+/* Every link, each holding a reference. current_conn is the app's: the primary
+ * NUS client's, else the first one (ztc ADR 0056), never a BBS client's link. */
 static struct bt_conn *active_conns[CONFIG_BT_MAX_CONN];
 static struct bt_conn *bbs_conn;
 static const struct bt_gatt_attr *bbs_tx_attr;
@@ -511,10 +514,13 @@ static void modem_link_connected(struct bt_conn *conn)
 	}
 }
 
+static void modem_adopt_link(struct bt_conn *c);
+
 /* True when conn was not the app's link and nothing else is to be done. */
 static bool modem_link_disconnected(struct bt_conn *conn)
 {
 	bbs_release_owner(conn);
+	ble_second_disconnected(conn);
 	remove_active_conn(conn);
 	if (conn == current_conn) {
 		return false;
@@ -532,6 +538,12 @@ static bool modem_link_disconnected(struct bt_conn *conn)
 /* True when conn is not the app's link; it gets no TX or parameter state. */
 static bool modem_link_secured(struct bt_conn *conn, bt_security_t level)
 {
+	if (level >= BT_SECURITY_L2) {
+		/* A CCC restored from the bond raises no callback while another
+		 * link is already subscribed. */
+		modem_adopt_link(conn);
+		ble_second_secured(conn);
+	}
 	if (conn == current_conn) {
 		return false;
 	}
@@ -547,31 +559,50 @@ static bool modem_link_secured(struct bt_conn *conn, bt_security_t level)
 	return true;
 }
 
-/* The first link to subscribe to the NUS becomes the app's: it gets what
- * connected() and security_changed() give the only link without the modem. */
-static void modem_adopt_app_link(void)
+/* A link subscribed to the NUS takes its role. The app's gets what connected()
+ * and security_changed() give the only link without the modem. */
+static void modem_adopt_link(struct bt_conn *c)
 {
-	if (current_conn || !nus_tx_attr) {
+	if (!nus_tx_attr || c == current_conn || ble_second_is(c) ||
+	    !bt_gatt_is_subscribed(c, nus_tx_attr, BT_GATT_CCC_NOTIFY)) {
 		return;
 	}
-	for (size_t i = 0; i < ARRAY_SIZE(active_conns); i++) {
-		struct bt_conn *c = active_conns[i];
-		if (!c || !bt_gatt_is_subscribed(c, nus_tx_attr, BT_GATT_CCC_NOTIFY)) {
-			continue;
-		}
-		current_conn = bt_conn_ref(c);
-		dle_requested = false;
-		if (bt_conn_get_security(c) >= BT_SECURITY_L2) {
-			ble_tx_ready = true;
-#if defined(CONFIG_BT_USER_DATA_LEN_UPDATE)
-			request_dle(c);
-#endif
-			conn_params_pending = true;
-		}
-		if (ble_cbs && ble_cbs->link.on_connected) {
-			ble_cbs->link.on_connected();
-		}
+
+	const BleNusPick pick = ble_second_pick(c, current_conn == NULL);
+
+	if (pick.role == BleNusRole::SECOND) {
+		ble_second_adopt(c);
 		return;
+	}
+	if (pick.role != BleNusRole::APP) {
+		return;
+	}
+	if (pick.remember) {
+		ble_primary_remember(bt_conn_get_dst(c));
+	}
+	current_conn = bt_conn_ref(c);
+	dle_requested = false;
+	if (bt_conn_get_security(c) >= BT_SECURITY_L2) {
+		ble_tx_ready = true;
+#if defined(CONFIG_BT_USER_DATA_LEN_UPDATE)
+		request_dle(c);
+#endif
+		conn_params_pending = true;
+	}
+	/* The CCC callback reports all links at once, so it may not come. */
+	nus_notif_enabled = true;
+	kick_tx_drain();
+	if (ble_cbs && ble_cbs->link.on_connected) {
+		ble_cbs->link.on_connected();
+	}
+}
+
+static void modem_adopt_links(void)
+{
+	for (size_t i = 0; i < ARRAY_SIZE(active_conns); i++) {
+		if (active_conns[i]) {
+			modem_adopt_link(active_conns[i]);
+		}
 	}
 }
 #endif
@@ -868,21 +899,26 @@ static void pairing_failed(struct bt_conn *conn, enum bt_security_err reason)
 	bt_conn_disconnect(conn, BT_HCI_ERR_AUTH_FAIL);
 }
 
-#if IS_ENABLED(CONFIG_BT_GATT_SERVICE_CHANGED)
+#if IS_ENABLED(CONFIG_BT_GATT_SERVICE_CHANGED) || IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)  /* ZTC */
 /* Fires on explicit unpair and on BT_MAX_PAIRED overwrite-oldest eviction (both
  * route through bt_unpair). Drop the per-peer layout key so /lfs/settings does
  * not accumulate orphaned ble/gatt_peer entries over the device lifetime. */
 static void bond_deleted(uint8_t id, const bt_addr_le_t *peer)
 {
 	ARG_UNUSED(id);
+#if IS_ENABLED(CONFIG_BT_GATT_SERVICE_CHANGED)
 	ble_gatt_layout_bond_deleted(peer);
+#endif
+#if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)  /* ZTC */
+	ble_primary_bond_deleted(peer);
+#endif
 }
 #endif
 
 static struct bt_conn_auth_info_cb auth_info_cb = {
 	.pairing_complete = pairing_complete,
 	.pairing_failed = pairing_failed,
-#if IS_ENABLED(CONFIG_BT_GATT_SERVICE_CHANGED)
+#if IS_ENABLED(CONFIG_BT_GATT_SERVICE_CHANGED) || IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)  /* ZTC */
 	.bond_deleted = bond_deleted,
 #endif
 };
@@ -1016,7 +1052,7 @@ static void secure_nus_ccc_changed(const struct bt_gatt_attr *attr, uint16_t val
 	LOG_INF("CCCD notif %s (value=0x%04x)", enabled ? "enabled" : "disabled", value);
 #if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)  /* ZTC: BBS modem */
 	if (enabled) {
-		modem_adopt_app_link();
+		modem_adopt_links();
 	}
 #endif
 	nus_notif_enabled = enabled;
@@ -1035,7 +1071,13 @@ static ssize_t secure_nus_rx_write(struct bt_conn *conn, const struct bt_gatt_at
 	ARG_UNUSED(conn);
 #if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)  /* ZTC: BBS modem */
 	if (conn != current_conn) {
-		return BT_GATT_ERR(BT_ATT_ERR_WRITE_NOT_PERMITTED);
+		modem_adopt_link(conn);  /* subscribed with no CCC callback */
+		if (ble_second_is(conn)) {
+			return ble_second_rx(buf, len);
+		}
+		if (conn != current_conn) {
+			return BT_GATT_ERR(BT_ATT_ERR_WRITE_NOT_PERMITTED);
+		}
 	}
 #endif
 	ARG_UNUSED(attr);
@@ -1249,6 +1291,7 @@ void zephcore_ble_init(const struct ble_callbacks *cbs)
 	nus_tx_attr = &secure_nus_svc.attrs[2];
 #if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)  /* ZTC: BBS modem */
 	bbs_tx_attr = &secure_nus_svc_zbbs.attrs[2];
+	ble_second_init(nus_tx_attr, cbs ? &cbs->second : NULL);
 #endif
 
 	bt_conn_auth_cb_register(&auth_cb);
@@ -1262,6 +1305,9 @@ void zephcore_ble_start(const char *name)
 		settings_load();
 #if IS_ENABLED(CONFIG_BT_GATT_SERVICE_CHANGED)
 		ble_gatt_layout_check_after_settings_load();
+#endif
+#if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)  /* ZTC */
+		ble_primary_load();
 #endif
 	}
 
@@ -1369,6 +1415,11 @@ bool zephcore_ble_tx_idle(void)
 
 bool zephcore_ble_is_advertising(void)
 {
+#if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)  /* ZTC: no free link, nothing to restart */
+	if (active_conn_count() >= CONFIG_BT_MAX_CONN) {
+		return true;
+	}
+#endif
 	return adv_running;
 }
 

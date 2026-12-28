@@ -297,9 +297,12 @@ Anti-spam: 12 requests per 30 s per key, 4 failed passwords per 180 s per key an
 Opt-in: a companion built with `boards/common/bbs_modem.conf` gets `CONFIG_ZEPHCORE_COMPANION_BBS_BLE=y` and
 `CONFIG_BT_MAX_CONN=2`; every other build keeps one link and none of this code. Built, not yet run on hardware.
 
-1. A second central may connect while the app stays connected. The app link (`current_conn`) is the link that
-   subscribes to the NUS TX characteristic; NUS writes from any other link are refused. The BBS link gets no DLE or
-   connection-parameter request, and pairing, `sec_timeout` and the unencrypted hold apply to every link.
+1. A second central may connect while the app stays connected. The app link (`current_conn`) is the primary NUS
+   client's: the node saves the first one that subscribes to the NUS TX characteristic. The other link may be a BBS
+   client on the service below or a second NUS client with its own offline queue and replies (ztc ADR 0056), for
+   example [RemoteTerm](https://github.com/xejarque/Remote-Terminal-for-MeshCore) with `MESHCORE_BLE_ADDRESS` and
+   `MESHCORE_BLE_PIN`. The BBS link gets no DLE or connection-parameter request, and pairing, `sec_timeout` and the
+   unencrypted hold apply to every link.
 2. **BBS Modem GATT service** `7a657068-6262-5300-8000-00805f9b34fb` (RX write `...5301`, TX notify `...5302`,
    `BT_GATT_PERM_*_AUTHEN`). Static GATT services register in symbol-name order; the service is named
    `secure_nus_svc_zbbs` so it comes after the NUS and DFU services and their handles stay where version 2 of the

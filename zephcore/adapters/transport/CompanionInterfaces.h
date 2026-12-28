@@ -37,6 +37,23 @@ public:
 	size_t checkRecvFrame(uint8_t dest[]) override { return zephcore_ble_recv(dest); }
 	bool txIdle() const { return zephcore_ble_tx_idle(); }
 };
+
+#if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)  /* ZTC: the second NUS client */
+/* The radio is the app interface's to enable and disable. */
+class ZephyrBLESecondInterface : public BaseSerialInterface {
+public:
+	void enable() override {}
+	void disable() override {}
+	bool isEnabled() const override { return zephcore_ble_is_enabled(); }
+	bool isConnected() const override { return zephcore_ble_second_is_active(); }
+	bool isWriteBusy() const override { return zephcore_ble_second_is_write_busy(); }
+	size_t writeFrame(const uint8_t src[], size_t len) override {
+		return zephcore_ble_second_send(src, (uint16_t)len);
+	}
+	size_t checkRecvFrame(uint8_t dest[]) override { return zephcore_ble_second_recv(dest); }
+	bool txIdle() const { return zephcore_ble_second_tx_idle(); }
+};
+#endif
 #endif
 
 #if ZEPHCORE_USB_STACK

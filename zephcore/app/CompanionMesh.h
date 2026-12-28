@@ -124,6 +124,15 @@ public:
 	void loop();
 
 	int getOfflineQueueCount() const { return _offline_queue.count(); }  /* ZTC */
+#if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)  /* ZTC: second NUS client, ztc ADR 0056 */
+	void setSecondClient(BaseSerialInterface *client) { _second = client; }
+	/* Before handleCmdFrame(): whether the command is the second client's. */
+	void setAskedBySecond(bool second) { _asked_by_second = second; }
+	/* The running (or last) contact dump is the second client's. */
+	bool isContactIterSecond() const { return _contact_iter_second; }
+	/* Its link dropped: its queue and contact dump end with it. */
+	void secondClientGone();
+#endif
 
 	/* The one self-advert path (app command and UI buttons alike), so every
 	 * advert honours the location policy, path-hash mode and default scope.
@@ -570,6 +579,19 @@ private:
 	/* ZTC: Byte-sized offline message queue */
 	OfflineQueue<OFFLINE_QUEUE_BYTES, MAX_FRAME_SIZE> _offline_queue;
 	bool _sync_pending;  /* the last peeked message is not yet ACKed by the app */
+
+#if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)  /* ZTC: second NUS client */
+	static constexpr size_t SECOND_QUEUE_BYTES = 1536;
+	BaseSerialInterface *_second = nullptr;
+	bool _asked_by_second = false;
+	bool _contact_iter_second = false;
+	bool _second_sync_pending = false;
+	/* What arrived while it was connected; the app's queue is untouched. */
+	OfflineQueue<SECOND_QUEUE_BYTES, MAX_FRAME_SIZE> _second_queue;
+	void syncNextForSecond();
+#else
+	static constexpr bool _asked_by_second = false;  /* ZTC */
+#endif
 
 	struct AckEntry {
 		uint32_t expected_ack;

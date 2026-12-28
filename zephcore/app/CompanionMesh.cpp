@@ -485,6 +485,16 @@ void CompanionMesh::addToOfflineQueue(const uint8_t *data, size_t len)
 
 	LOG_DBG("addToOfflineQueue: len=%u type=0x%02x count_before=%d", (unsigned)len, data[0],
 		_offline_queue.count());
+#if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)  /* ZTC: the second client's copy */
+	if (_second != nullptr && _second->isConnected()) {
+		bool second_dropped;
+
+		_second_queue.push(data, len, isChannelMessage, &second_dropped);
+		if (second_dropped) {
+			_second_sync_pending = false;
+		}
+	}
+#endif
 	/* Full: the oldest channel messages make room, as upstream. When they cannot,
 	 * the new frame is dropped, never one the app has not been sent yet. */
 	switch (_offline_queue.push(data, len, isChannelMessage, &head_dropped)) {
@@ -2038,7 +2048,10 @@ bool CompanionMesh::handleCmdDeviceQuery(const uint8_t *data, size_t len)
 		return true;
 	}
 	{
-		_app_target_ver = data[1];  // Which version of protocol does app understand
+		/* ZTC: the second client does not change the app's frame format */
+		if (!_asked_by_second || _app_target_ver == 0) {
+			_app_target_ver = data[1];  // Which version of protocol does app understand
+		}
 		#ifndef FIRMWARE_BUILD_DATE
 		#define FIRMWARE_BUILD_DATE __DATE__
 		#endif
@@ -2079,9 +2092,21 @@ bool CompanionMesh::handleCmdAppStart(const uint8_t *data, size_t len)
 		return true;
 	}
 	LOG_INF("CMD_APP_START: session reset, %d queued", _offline_queue.count());  /* ZTC */
+#if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)  /* ZTC: it resets its own session only */
+	if (_asked_by_second) {
+		_second_sync_pending = false;
+		if (_contact_iter_second) {
+			_contact_iter_active = false;
+		}
+		goto self_info;
+	}
+#endif
 	// Reset per-session state: APP_START is the session reset for a transport
 	// with no disconnect event. Drops a stale contact iteration, a half-finished
 	// message sync and an abandoned sign buffer. Idempotent.
+#if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)  /* ZTC: the second client's dump goes on */
+	if (!_contact_iter_second)
+#endif
 	_contact_iter_active = false;
 	cancelSyncPending();
 	cleanupSignState();
@@ -2111,6 +2136,9 @@ bool CompanionMesh::handleCmdAppStart(const uint8_t *data, size_t len)
 		_vcontact_lastmod = (uint32_t)getRTCClock()->getCurrentTime();
 	}
 
+#if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)  /* ZTC */
+self_info:
+#endif
 	// Return SELF_INFO
 	uint8_t rsp[90];  // 58 fixed + up to 32 bytes name
 	size_t i = 0;
@@ -2377,6 +2405,17 @@ bool CompanionMesh::handleCmdSendChannelData(const uint8_t *data, size_t len)
 
 bool CompanionMesh::handleCmdGetContacts(const uint8_t *data, size_t len)
 {
+#if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)  /* ZTC: the app does not wait for the second client */
+	if (_contact_iter_active && _contact_iter_second && !_asked_by_second) {
+		/* An error, not an end frame: the list it has is cut short */
+		const uint8_t err[] = { PACKET_ERROR, ERR_BAD_STATE };
+
+		if (_second != nullptr) {
+			_second->writeFrame(err, sizeof(err));
+		}
+		_contact_iter_active = false;
+	}
+#endif
 	if (_contact_iter_active) {
 		writeErrFrame(ERR_BAD_STATE);
 	} else {
@@ -2404,6 +2443,9 @@ bool CompanionMesh::handleCmdGetContacts(const uint8_t *data, size_t len)
 		_contact_iter_idx = 0;
 		_contact_iter_lastmod = 0;
 		_contact_iter_active = true;
+#if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)  /* ZTC */
+		_contact_iter_second = _asked_by_second;
+#endif
 	}
 	return true;
 }
@@ -2740,8 +2782,46 @@ bool CompanionMesh::handleCmdImportContact(const uint8_t *data, size_t len)
 	return true;
 }
 
+#if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)  /* ZTC: second NUS client */
+/* The app's sync over its own queue, with none of the app's prompts or UI. */
+void CompanionMesh::syncNextForSecond()
+{
+	if (_second_sync_pending) {
+		_second_queue.pop();
+		_second_sync_pending = false;
+	}
+
+	uint8_t buf[MAX_FRAME_SIZE];
+	size_t msg_len;
+
+	if (_second_queue.peek(buf, msg_len)) {
+		_second_sync_pending = writeFrame(buf, msg_len);
+	} else {
+		uint8_t rsp[] = { PACKET_NO_MORE_MSGS };
+		writeFrame(rsp, sizeof(rsp));
+	}
+}
+
+void CompanionMesh::secondClientGone()
+{
+	while (_second_queue.count() > 0) {
+		_second_queue.pop();
+	}
+	_second_sync_pending = false;
+	if (_contact_iter_second) {
+		_contact_iter_active = false;
+	}
+}
+#endif
+
 bool CompanionMesh::handleCmdSyncNextMessage(const uint8_t *data, size_t len)
 {
+#if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)  /* ZTC */
+	if (_asked_by_second) {
+		syncNextForSecond();
+		return true;
+	}
+#endif
 	LOG_DBG("CMD_SYNC_NEXT_MESSAGE: queue_count=%d pending=%d",
 		_offline_queue.count(), _sync_pending);
 

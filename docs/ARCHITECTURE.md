@@ -1159,7 +1159,7 @@ starts at `CONFIG_ZEPHCORE_LED_DEFAULT_BRIGHTNESS` (100; `sensecap_solar` 10).
 
 Companion transports, as upstream's `companion_radio`: each is a `BaseSerialInterface`
 (`adapters/transport/CompanionInterfaces.h`) registered in one `MultiSerialInterface`, so
-BLE, USB/UART and TCP can all be connected at once. `app/CompanionSerial.h` sends a reply to the client whose
+BLE, USB/UART and TCP can all be connected at once. With the BBS modem built in, a second BLE client is a fourth one, whose replies stay its own (ztc ADR 0056). `app/CompanionSerial.h` sends a reply to the client whose
 command it answers: that client gets it in order and never loses it (held while its transport is full, and no
 command is read meanwhile); every other connected client gets a copy only if it has room, so a client that stops
 reading holds up nobody. Pushes go to every client, lossy. A held reply whose client leaves is dropped and any
