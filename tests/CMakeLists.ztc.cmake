@@ -60,6 +60,8 @@ target_sources(zephcore_unit PRIVATE
   unit/ztc_cli_replay_tests.cpp
   unit/ztc_dispatcher_tests.cpp
   unit/ztc_esp32_usb_tests.cpp
+  unit/ztc_forward_slot_tests.cpp
+  unit/ztc_hidden_peers_tests.cpp
   unit/ztc_lora_timing_tests.cpp
   unit/ztc_lr_sync_tests.cpp
   unit/ztc_lr_gate_tests.cpp
