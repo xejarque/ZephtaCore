@@ -293,7 +293,13 @@ bool CompanionMesh::vcontactHandleFrame(const uint8_t *data, size_t len)
 				char reply[COMPANION_CLI_PREFIX_ROOM + COMPANION_CLI_REPLY_SIZE];
 				handleCommand(line, 0, reply);
 				if (reply[0] != '\0') {
+#if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)  /* ZTC: the reply is for who asked */
+					_queue_for = _asked_by_second ? QueueFor::SECOND : QueueFor::APP;
+#endif
 					vcontactQueueText(reply);
+#if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)  /* ZTC */
+					_queue_for = QueueFor::ALL;
+#endif
 				}
 			} else {
 				LOG_DBG("vcontact CLI: dup ts=%u, re-ack only", msg_timestamp);

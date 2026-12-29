@@ -48,6 +48,7 @@ LOG_MODULE_REGISTER(zephcore_main, CONFIG_ZEPHCORE_MAIN_LOG_LEVEL);
 #include <helpers/MultiSerialInterface.h>
 #include <helpers/BlePasskey.h>  /* ZTC */
 #include <app/CompanionSerial.h>
+#include <app/PrivateClientSerial.h>  /* ZTC */
 #if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_WIFI)
 #include <app/CompanionWifi.h>
 #endif
@@ -233,6 +234,11 @@ static BaseSerialInterface *contact_dump_client;  /* who asked for the running d
 #if IS_ENABLED(CONFIG_BT)
 static ZephyrBLEInterface ble_interface;
 #endif
+#if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)  /* ZTC: second NUS client */
+static ZephyrBLESecondInterface ble_second_link;
+static PrivateClientSerial ble_second_interface(ble_second_link);
+static atomic_t second_downs;
+#endif
 #if ZEPHCORE_USB_STACK
 static ZephyrSerialInterface usb_interface;
 #endif
@@ -293,6 +299,14 @@ static void ble_on_bbs_event(void)
 }
 #endif
 
+#if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)  /* ZTC: not the app's link */
+static void ble_on_second_disconnected(void)
+{
+	atomic_inc(&second_downs);
+	k_event_post(&mesh_events, MESH_EVENT_LINK);
+}
+#endif
+
 static void ble_on_pairing_change(void)  /* ZTC */
 {
 	k_event_post(&mesh_events, MESH_EVENT_LINK);
@@ -309,6 +323,12 @@ static const struct ble_callbacks ble_cbs = {
 	.on_pairing_change = ble_on_pairing_change,  /* ZTC */
 #if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)  /* ZTC: BBS modem */
 	.on_bbs_event = ble_on_bbs_event,
+	.second = {
+		.on_rx = link_on_rx,
+		.on_tx_idle = link_on_tx_idle,
+		.on_connected = NULL,  /* no app-connected notice for it */
+		.on_disconnected = ble_on_second_disconnected,
+	},
 #endif
 };
 #endif
@@ -322,6 +342,9 @@ static void companion_session_cleanup(void)
 {
 	companion_serial.drop();
 #ifdef ZEPHCORE_LORA
+#if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)  /* ZTC: the second client's dump goes on */
+	if (!companion_mesh_ptr->isContactIterSecond())
+#endif
 	companion_mesh_ptr->cancelContactIterator();
 	companion_mesh_ptr->cancelSyncPending();
 	companion_mesh_ptr->cleanupSignState();
@@ -364,7 +387,7 @@ static void process_link_change(void)
 	if (atomic_set(&link_ups, 0) > 0) {
 		ui_notify(UI_EVENT_APP_CONNECTED);
 	}
-	if (atomic_set(&link_downs, 0) > 0 && !companion_serial.isConnected()) {
+	if (atomic_set(&link_downs, 0) > 0 && !companion_serial.sharedConnected()) {  /* ZTC */
 		companion_session_cleanup();
 		ui_notify(UI_EVENT_APP_DISCONNECTED);
 	}
@@ -374,7 +397,7 @@ static void process_link_change(void)
  * session is not one). */
 static bool companion_transport_up(void)
 {
-	return companion_serial.isConnected();
+	return companion_serial.sharedConnected();  /* ZTC: the second client has its own queue */
 }
 
 /* Inbound binary frames, on MESH_EVENT_BLE_RX. */
@@ -391,6 +414,10 @@ static void process_companion_rx(void)
 		/* A contact dump survives commands in between (the app talks to us
 		 * mid-sync); only CMD_APP_START or a disconnect ends it. */
 		bool was_dumping = companion_mesh_ptr->isContactIterActive();
+#if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)  /* ZTC */
+		const bool was_second = companion_mesh_ptr->isContactIterSecond();
+		companion_mesh_ptr->setAskedBySecond(companion_serial.source() == &ble_second_interface);
+#endif
 
 		if (!companion_mesh_ptr->handleCmdFrame(buf, len)) {
 			LOG_DBG("rx_process: unknown cmd 0x%02x len=%u", buf[0], (unsigned)len);
@@ -400,6 +427,11 @@ static void process_companion_rx(void)
 		if (!was_dumping && companion_mesh_ptr->isContactIterActive()) {
 			contact_dump_client = companion_serial.source();
 		}
+#if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)  /* ZTC: the app's dump took over the second client's */
+		if (was_second && !companion_mesh_ptr->isContactIterSecond()) {
+			contact_dump_client = companion_serial.source();
+		}
+#endif
 #endif
 	}
 
@@ -455,6 +487,20 @@ static void mesh_event_loop(void)
 			companion_mesh_ptr->cancelSyncPending();
 #endif
 		}
+
+#if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)  /* ZTC */
+		if (atomic_set(&second_downs, 0) > 0) {
+			ble_second_interface.sessionEnded();
+#ifdef ZEPHCORE_LORA
+			companion_mesh_ptr->secondClientGone();
+#endif
+		}
+		if (ble_second_interface.retry()) {  /* dropped unsent: it had unsubscribed */
+#ifdef ZEPHCORE_LORA
+			companion_mesh_ptr->cancelSecondSyncPending();
+#endif
+		}
+#endif
 
 		if (events & MESH_EVENT_LINK) {
 			process_link_change();
@@ -548,6 +594,11 @@ static void mesh_event_loop(void)
 			if (companion_mesh_ptr && companion_transport_up()) {
 				companion_mesh_ptr->msgWaitingWatchdog();
 			}
+#if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)  /* ZTC: its own queue */
+			if (companion_mesh_ptr && ble_second_interface.isConnected()) {
+				companion_mesh_ptr->secondMsgWaitingWatchdog();
+			}
+#endif
 
 #if IS_ENABLED(CONFIG_BT)
 			/* Advertising watchdog: a transient bt_le_adv_start failure
@@ -689,6 +740,11 @@ static bool companion_transport_tx_idle(void)
 	}
 #if IS_ENABLED(CONFIG_BT)
 	if (!ble_interface.txIdle()) {
+		return false;
+	}
+#endif
+#if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)  /* ZTC */
+	if (ble_second_interface.holding() || !ble_second_link.txIdle()) {
 		return false;
 	}
 #endif
@@ -873,6 +929,26 @@ static bool handle_vcontact_cli(const char *line, char *reply)
 static_assert(COMPANION_CLI_REPLY_SIZE == CLI_REPLY_SIZE,
 	      "companion CLI reply buffer must match CommonCLI reply size");
 
+#if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)
+/* ZTC: `get ble.primary` and `set ble.primary clear` (ztc ADR 0056). */
+static bool ble_primary_cli(const char *line, char *reply)
+{
+	if (strcmp(line, "get ble.primary") == 0) {
+		char addr[BT_ADDR_LE_STR_LEN];
+
+		snprintf(reply, CLI_REPLY_SIZE, "> %s",
+			 zephcore_ble_primary(addr, sizeof(addr)) ? addr : "none");
+		return true;
+	}
+	if (strcmp(line, "set ble.primary clear") == 0) {
+		zephcore_ble_forget_primary();
+		strcpy(reply, "OK");
+		return true;
+	}
+	return false;
+}
+#endif
+
 static void companion_cli_exec(const char *line, uint32_t sender_timestamp,
 			       uint8_t reply_hdr_used, char *reply)
 {
@@ -880,6 +956,11 @@ static void companion_cli_exec(const char *line, uint32_t sender_timestamp,
 	if (handle_vcontact_cli(line, reply)) {
 		return;
 	}
+#if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)  /* ZTC: local only, never over the air */
+	if (ble_primary_cli(line, reply)) {
+		return;
+	}
+#endif
 	if (power_policy.handleCommand(line, reply, CLI_REPLY_SIZE)) {
 		return;
 	}
@@ -1335,6 +1416,13 @@ int main(void)
 #if IS_ENABLED(CONFIG_ZEPHCORE_TRANSPORT_TCP)
 	tcp_companion_init(&link_cbs);
 	interface_manager.addInterface(InterfaceType::WiFi, &tcp_interface);
+#endif
+#if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)  /* ZTC: last, its replies stay its own */
+	interface_manager.addInterface(InterfaceType::Bluetooth, &ble_second_interface);
+	companion_serial.setPrivate(&ble_second_interface);
+#ifdef ZEPHCORE_LORA
+	companion_mesh.setSecondClient(&ble_second_interface);
+#endif
 #endif
 
 	/* Enables every interface; the ble_disabled pref then turns BLE back off

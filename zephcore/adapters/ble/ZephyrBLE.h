@@ -34,6 +34,8 @@ struct ble_callbacks {
 #if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)  /* ZTC: BBS modem */
 	/* BBS modem: a frame waits in zephcore_ble_bbs_recv() or a sent one left room. */
 	void (*on_bbs_event)(void);
+	/* ZTC: The second NUS client, as link is for the app's (ztc ADR 0056). */
+	struct companion_link_cbs second;
 #endif
 };
 
@@ -119,6 +121,18 @@ bool zephcore_ble_bbs_send(uint32_t session, const uint8_t *data, size_t len);
 
 /** Take the next inbound BBS modem command frame into dest (MAX_FRAME_SIZE). */
 size_t zephcore_ble_bbs_recv(uint32_t *session, uint8_t *dest);
+
+/* ZTC: The second NUS client (ztc ADR 0056); as the calls above without "second". */
+size_t zephcore_ble_second_send(const uint8_t *data, uint16_t len);
+size_t zephcore_ble_second_recv(uint8_t *dest);
+bool zephcore_ble_second_is_active(void);
+bool zephcore_ble_second_is_write_busy(void);
+bool zephcore_ble_second_tx_idle(void);
+
+/** ZTC: The primary client's address into out (BT_ADDR_LE_STR_LEN); false with none. */
+bool zephcore_ble_primary(char *out, size_t cap);
+/** ZTC: The next first NUS client becomes the primary. */
+void zephcore_ble_forget_primary(void);
 #endif
 
 #ifdef __cplusplus

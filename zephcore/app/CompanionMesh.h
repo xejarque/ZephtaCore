@@ -14,6 +14,8 @@
 #include <helpers/MeshTimeSync.h>
 #include <helpers/NeighbourList.h>
 #include <helpers/OfflineQueue.h>
+#include <helpers/BleClientRole.h>  /* ZTC */
+#include "PrivateClientSerial.h"  /* ZTC */
 #include <helpers/ui/ui_dash.h>
 #include <helpers/TransportKeyStore.h>
 #include <ZephyrDataStore.h>
@@ -124,6 +126,19 @@ public:
 	void loop();
 
 	int getOfflineQueueCount() const { return _offline_queue.count(); }  /* ZTC */
+#if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)  /* ZTC: second NUS client, ztc ADR 0056 */
+	void setSecondClient(PrivateClientSerial *client) { _second = client; }
+	/* Before handleCmdFrame(): whether the command is the second client's. */
+	void setAskedBySecond(bool second) { _asked_by_second = second; }
+	/* The running (or last) contact dump is the second client's. */
+	bool isContactIterSecond() const { return _contact_iter_second; }
+	/* Its link dropped: its queue and contact dump end with it. */
+	void secondClientGone();
+	/* The message it was being sent did not leave: its next sync sends it again. */
+	void cancelSecondSyncPending() { _second_sync_pending = false; }
+	/* msgWaitingWatchdog() for its queue. */
+	void secondMsgWaitingWatchdog();
+#endif
 
 	/* The one self-advert path (app command and UI buttons alike), so every
 	 * advert honours the location policy, path-hash mode and default scope.
@@ -203,12 +218,13 @@ public:
 	void cancelSyncPending() { _sync_pending = false; }
 
 	/* On disconnect: free the 8 KB sign buffer a session may have abandoned
-	 * between CMD_SIGN_START and CMD_SIGN_FINISH. */
-	void cleanupSignState() {
-		if (_sign_data) {
-			delete[] _sign_data;
-			_sign_data = nullptr;
+	 * between CMD_SIGN_START and CMD_SIGN_FINISH. ZTC: only that session's. */
+	void cleanupSignState(bool second = false) {
+		if (!signIsFor(_sign_data != nullptr, _sign_second, second)) {
+			return;
 		}
+		delete[] _sign_data;
+		_sign_data = nullptr;
 		_sign_data_len = 0;
 		_sign_data_capacity = 0;
 	}
@@ -570,6 +586,25 @@ private:
 	/* ZTC: Byte-sized offline message queue */
 	OfflineQueue<OFFLINE_QUEUE_BYTES, MAX_FRAME_SIZE> _offline_queue;
 	bool _sync_pending;  /* the last peeked message is not yet ACKed by the app */
+
+#if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)  /* ZTC: second NUS client */
+	static constexpr size_t SECOND_QUEUE_BYTES = 1536;
+	PrivateClientSerial *_second = nullptr;
+	bool _asked_by_second = false;
+	bool _contact_iter_second = false;
+	bool _second_sync_pending = false;
+	int64_t _second_prompt_ms = 0;  /* its last MSG_WAITING re-prompt or sync request */
+	/* Whose queue addToOfflineQueue() fills: a v-contact CLI reply is the asker's alone. */
+	enum class QueueFor : uint8_t { ALL, APP, SECOND };
+	QueueFor _queue_for = QueueFor::ALL;
+	bool _sign_second = false;  /* _sign_data is the second client's */
+	/* What arrived while it was connected; the app's queue is untouched. */
+	OfflineQueue<SECOND_QUEUE_BYTES, MAX_FRAME_SIZE> _second_queue;
+	void syncNextForSecond();
+#else
+	static constexpr bool _asked_by_second = false;  /* ZTC */
+	static constexpr bool _sign_second = false;  /* ZTC */
+#endif
 
 	struct AckEntry {
 		uint32_t expected_ack;

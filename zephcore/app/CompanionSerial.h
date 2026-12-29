@@ -13,6 +13,10 @@
  * has room, or drops it once that client is gone; drop() discards it when the
  * session ends. The contact dump is paced by the asking client. Pushes
  * (>= 0x80) stay lossy and go to every client. LLD 08. Main thread only.
+ *
+ * ZTC: The private client (the second BLE one, ztc ADR 0056) keeps its replies
+ * to itself, holds them itself (PrivateClientSerial) and gets no copy of
+ * another's.
  */
 
 #pragma once
@@ -24,6 +28,7 @@ class CompanionSerial : public BaseSerialInterface {
 	MultiSerialInterface &_inner;
 	BaseSerialInterface *_held_for = nullptr;  /* the client a held reply belongs to */
 	BaseSerialInterface *_answering = nullptr;  /* overrides the last command's client */
+	BaseSerialInterface *_private = nullptr;  /* ZTC */
 	uint16_t _held_len = 0;  /* 0 = nothing held */
 	uint8_t _held[MAX_FRAME_SIZE];
 
@@ -32,10 +37,16 @@ class CompanionSerial : public BaseSerialInterface {
 		return t != nullptr && t->isEnabled() && t->isConnected();
 	}
 
-	/* The client replies belong to, while it is connected. */
+	/* The client replies belong to. */
+	BaseSerialInterface *owner() const
+	{
+		return _answering != nullptr ? _answering : _inner.lastSource();
+	}
+
+	/* The same, while it is connected. */
 	BaseSerialInterface *asker() const
 	{
-		BaseSerialInterface *t = _answering != nullptr ? _answering : _inner.lastSource();
+		BaseSerialInterface *t = owner();
 
 		return listening(t) ? t : nullptr;
 	}
@@ -48,6 +59,21 @@ public:
 	/* Until answerSource(), write and pace for `client`, whoever asked last. */
 	void answer(BaseSerialInterface *client) { _answering = client; }
 	void answerSource() { _answering = nullptr; }
+
+	/* ZTC */
+	void setPrivate(BaseSerialInterface *client) { _private = client; }
+	/* ZTC: a client other than the private one is connected. */
+	bool sharedConnected() const
+	{
+		for (int i = 0; i < MAX_INTERFACES; i++) {
+			BaseSerialInterface *t = _inner.interfaceAt(i);
+
+			if (t != _private && listening(t)) {
+				return true;
+			}
+		}
+		return false;
+	}
 
 	void enable() override { _inner.enable(); }
 	void disable() override { _inner.disable(); }
@@ -82,10 +108,15 @@ public:
 
 		BaseSerialInterface *a = asker();
 
+		/* ZTC: the private client's reply reaches it or nobody, and is not held here */
+		if (_private != nullptr && owner() == _private) {
+			return a != nullptr ? a->writeFrame(src, len) : len;
+		}
+
 		for (int i = 0; i < MAX_INTERFACES; i++) {
 			BaseSerialInterface *t = _inner.interfaceAt(i);
 
-			if (t != a && listening(t)) {
+			if (t != a && t != _private && listening(t)) {
 				(void)t->writeFrame(src, len);  /* a copy, only where it fits */
 			}
 		}
