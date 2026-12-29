@@ -138,7 +138,9 @@ A user record is written
   place. A key may have `MAX_ACTIVE_MATCHES_PER_KEY` (4) active matches of each game, counting those it started or has
   moved in: challenges it never answered do not use up its places. A new match takes a free or finished slot; with
   none left it replaces the active match longest without a move, if that is 30 days or more
-  (`MATCH_IDLE_SECS`), and is refused otherwise.
+  (`MATCH_IDLE_SECS`), and is refused otherwise. `LIST:games` gives the best four of each game: the active ones the
+  player is in, then the challenges it never answered, then the finished. Of the active ones, those on the player's turn
+  go first; then the newest.
 
 - `/bbs/feeds/cache.dat` (feeds builds only) — header plus one `FeedCache` (weather, solar, up to 6 RSS items), one
   atomic replace per poll. It is derived data: one that cannot be read back is dropped and refetched, and a loaded one

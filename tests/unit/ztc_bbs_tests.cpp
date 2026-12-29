@@ -5082,6 +5082,43 @@ TEST(bbs_match_list_newest, "ZTC-BBS-099", "The match list gives the best ones o
 	for (int i = 0; i < 4; i++) CHECK(got[i].id == ids[4 - i]);
 }
 
+TEST(bbs_match_list_challenges, "ZTC-BBS-102", "Challenges a player never answered are listed after the matches the player is in, whoever has to move")
+{
+	MemBackend backend;
+	bbs::BbsStore store;
+	CHECK(store.begin(&backend, bbs::LANG_EN));
+	uint8_t player[32], friendly[32], foe[32];
+	makePub(0x42, player);
+	makePub(0x43, friendly);
+	makePub(0x66, foe);
+	const uint32_t t0 = 1700000000u;
+
+	// One where it is the player's turn and one where it is not; then four newer challenges, player on White.
+	const uint32_t mine = store.createChessMatch(player, "p", friendly, "f", false, false, t0);
+	const uint32_t theirs = store.createChessMatch(player, "p", friendly, "f", false, false, t0 + 1);
+	bbs::ChessMatch m;
+	CHECK(store.getChessMatch(theirs, m));
+	m.turn = 1;
+	CHECK(store.saveChessMatch(m));
+	uint32_t challenge[4];
+	for (int i = 0; i < 4; i++) {
+		challenge[i] = store.createChessMatch(player, "p", foe, "x", false, true, t0 + 10 + (uint32_t)i);
+		CHECK(challenge[i] != 0);
+	}
+	bbs::ChessMatch got[4];
+	CHECK(store.listChessMatches(player, got, 4) == 4);
+	CHECK(got[0].id == mine && got[1].id == theirs);
+	CHECK(got[2].id == challenge[3] && got[3].id == challenge[2]);
+
+	// They are matches of the one who sent them, and one the player answers is the player's too.
+	CHECK(store.listChessMatches(foe, got, 4) == 4 && got[0].id == challenge[3]);
+	CHECK(store.getChessMatch(challenge[0], m));
+	m.turn = 1;
+	CHECK(store.saveChessMatch(m));
+	CHECK(store.listChessMatches(player, got, 4) == 4);
+	CHECK(got[0].id == mine && got[1].id == challenge[0] && got[2].id == theirs && got[3].id == challenge[3]);
+}
+
 TEST(bbs_mailbox_quota, "ZTC-BBS-089", "One mailbox holds at most a quarter of the store in recent unread mail, so filling it leaves room for the others")
 {
 	MemBackend backend;

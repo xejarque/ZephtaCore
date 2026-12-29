@@ -2549,14 +2549,18 @@ static bool findMatchFile(Backend* b, const char* path, uint32_t id, MatchT& out
 	return false;
 }
 
-/* Waiting on the player's move, then the other active ones, then the finished. */
+/* The active ones the player is in, the challenges the player never answered, then the finished.
+ * In the first two, what waits on the player's move goes first. */
 template <typename MatchT>
 static int matchRank(const MatchT& m, const uint8_t* pubkey)
 {
 	if (m.status != GAME_ACTIVE) {
 		return 0;
 	}
-	return pubkey && matchSideOf(m, pubkey) == m.turn ? 2 : 1;
+	if (!pubkey) {
+		return 1;
+	}
+	return 1 + (matchSideOf(m, pubkey) == m.turn ? 1 : 0) + (matchCountsFor(m, pubkey) ? 2 : 0);
 }
 
 template <typename MatchT>
