@@ -290,7 +290,14 @@ bool zephcore_ble_primary(char *out, size_t cap)
 
 size_t zephcore_ble_second_send(const uint8_t *data, uint16_t len)
 {
-	return second_conn ? frame_txq_put(&second_txq, data, len) : 0;
+	if (!second_conn) {
+		return 0;
+	}
+	const size_t sent = frame_txq_put(&second_txq, data, len);
+
+	/* A full queue kicks nothing, and the drain stops while the client is unsubscribed */
+	second_kick();
+	return sent;
 }
 
 size_t zephcore_ble_second_recv(uint8_t *dest)
@@ -325,6 +332,7 @@ bool zephcore_ble_second_is_write_busy(void)
 
 bool zephcore_ble_second_tx_idle(void)
 {
-	return !second_conn || (frame_txq_empty(&second_txq) && !second_tx_in_progress &&
-				!second_tx_pending);
+	/* Unsubscribed: what is queued waits for it, the node does not */
+	return !zephcore_ble_second_is_active() ||
+	       (frame_txq_empty(&second_txq) && !second_tx_in_progress && !second_tx_pending);
 }

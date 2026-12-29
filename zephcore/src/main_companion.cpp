@@ -495,7 +495,11 @@ static void mesh_event_loop(void)
 			companion_mesh_ptr->secondClientGone();
 #endif
 		}
-		ble_second_interface.retry();
+		if (ble_second_interface.retry()) {  /* dropped unsent: it had unsubscribed */
+#ifdef ZEPHCORE_LORA
+			companion_mesh_ptr->cancelSecondSyncPending();
+#endif
+		}
 #endif
 
 		if (events & MESH_EVENT_LINK) {
@@ -590,6 +594,11 @@ static void mesh_event_loop(void)
 			if (companion_mesh_ptr && companion_transport_up()) {
 				companion_mesh_ptr->msgWaitingWatchdog();
 			}
+#if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)  /* ZTC: its own queue */
+			if (companion_mesh_ptr && ble_second_interface.isConnected()) {
+				companion_mesh_ptr->secondMsgWaitingWatchdog();
+			}
+#endif
 
 #if IS_ENABLED(CONFIG_BT)
 			/* Advertising watchdog: a transient bt_le_adv_start failure

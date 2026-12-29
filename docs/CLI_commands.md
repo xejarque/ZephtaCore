@@ -547,7 +547,7 @@ app's CLI, not over the air.
 | Command | Description |
 |---------|-------------|
 | `get ble.primary` | The primary client's Bluetooth address, `> <address>`, or `> none` |
-| `set ble.primary clear` | Forget it; the next first client becomes the primary. `OK` |
+| `set ble.primary clear` | Forget it; the next first client becomes the primary. A client already connected as the second one keeps that role until it reconnects. `OK` |
 
 ---
 

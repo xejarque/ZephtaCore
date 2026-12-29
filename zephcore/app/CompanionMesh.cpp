@@ -486,13 +486,16 @@ void CompanionMesh::addToOfflineQueue(const uint8_t *data, size_t len)
 	LOG_DBG("addToOfflineQueue: len=%u type=0x%02x count_before=%d", (unsigned)len, data[0],
 		_offline_queue.count());
 #if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)  /* ZTC: the second client's copy */
-	if (_second != nullptr && _second->isConnected()) {
+	if (_queue_for != QueueFor::APP && _second != nullptr && _second->isConnected()) {
 		bool second_dropped;
 
 		_second_queue.push(data, len, isChannelMessage, &second_dropped);
 		if (second_dropped) {
 			_second_sync_pending = false;
 		}
+	}
+	if (_queue_for == QueueFor::SECOND) {
+		return;
 	}
 #endif
 	/* Full: the oldest channel messages make room, as upstream. When they cannot,
@@ -585,6 +588,26 @@ void CompanionMesh::msgWaitingWatchdog()
 		_offline_queue.count(), (int)((now - last) / 1000));
 	pushMsgWaiting();
 }
+
+#if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)  /* ZTC: the second client's queue */
+void CompanionMesh::secondMsgWaitingWatchdog()
+{
+	/* Not mid-dump: the client would sync messages into the contact stream */
+	if (_second == nullptr || _second_queue.count() == 0 ||
+	    (_contact_iter_active && _contact_iter_second)) {
+		return;
+	}
+	const int64_t now = _ms->getMillis();
+
+	if (now - _second_prompt_ms < MSGWAIT_REPROMPT_MS) {
+		return;
+	}
+	const uint8_t push[] = { PUSH_CODE_MSG_WAITING };
+
+	_second_prompt_ms = now;
+	(void)_second->writeFrame(push, sizeof(push));
+}
+#endif
 
 bool CompanionMesh::continueContactIteration()
 {
@@ -2412,7 +2435,7 @@ bool CompanionMesh::handleCmdGetContacts(const uint8_t *data, size_t len)
 		const uint8_t err[] = { PACKET_ERROR, ERR_BAD_STATE };
 
 		if (_second != nullptr) {
-			_second->writeFrame(err, sizeof(err));
+			_second->writeLast(err, sizeof(err));
 		}
 		_contact_iter_active = false;
 	}
@@ -2787,6 +2810,7 @@ bool CompanionMesh::handleCmdImportContact(const uint8_t *data, size_t len)
 /* The app's sync over its own queue, with none of the app's prompts or UI. */
 void CompanionMesh::syncNextForSecond()
 {
+	_second_prompt_ms = _ms->getMillis();
 	if (_second_sync_pending) {
 		_second_queue.pop();
 		_second_sync_pending = false;

@@ -112,8 +112,9 @@ TEST(ble_second_gone_leaks_nothing, "ZTC-BLE-004",
     CHECK(c.second_serial.holding());
     c.second.connected = false;
     CHECK(!c.serial.retry());              // the app's sync state is not concerned
-    c.second_serial.retry();
+    CHECK(c.second_serial.retry());        // dropped unsent: its sync is not acknowledged
     CHECK(!c.second_serial.holding());
+    CHECK(!c.second_serial.retry());
     CHECK(c.write(REPLY) == REPLY.size());
     CHECK(!c.serial.holding());
     CHECK(c.app.got.empty());
@@ -200,4 +201,32 @@ TEST(ble_primary_saved_once_known, "ZTC-BLE-009",
     c.linked(false);
     c.forget();
     CHECK(!c.command(true));
+}
+
+TEST(ble_second_last_reply_follows_held, "ZTC-BLE-010",
+     "An error the second client has no room for follows the reply already held for it, and ends with its session") {
+    const Frame error = {0x01, 0x04};
+    Companion c;
+    CHECK(c.command(c.second));
+    c.second.full = true;
+    CHECK(c.write(REPLY) == REPLY.size());
+    c.second_serial.writeLast(error.data(), error.size());
+    c.second.full = false;
+    c.second_serial.retry();
+    CHECK((c.second.got == std::vector<Frame>{REPLY, error}));
+    CHECK(!c.second_serial.holding());
+
+    c.second.got.clear();
+    c.second_serial.writeLast(error.data(), error.size());  // room: sent at once
+    CHECK((c.second.got == std::vector<Frame>{error}));
+
+    c.second.got.clear();
+    c.second.full = true;
+    c.second_serial.writeLast(error.data(), error.size());  // no room, nothing held: held itself
+    CHECK(c.second_serial.holding());
+    c.second_serial.writeLast(error.data(), error.size());
+    c.second_serial.sessionEnded();
+    c.second.full = false;
+    c.second_serial.retry();
+    CHECK(c.second.got.empty());
 }

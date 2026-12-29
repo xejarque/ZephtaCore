@@ -15,6 +15,8 @@ class PrivateClientSerial : public BaseSerialInterface {
 	BaseSerialInterface &_inner;
 	uint16_t _held_len = 0;  /* 0 = nothing held */
 	uint8_t _held[MAX_FRAME_SIZE];
+	uint8_t _last_len = 0;  /* a short reply waiting behind the held one */
+	uint8_t _last[2];
 
 public:
 	explicit PrivateClientSerial(BaseSerialInterface &inner) : _inner(inner) {}
@@ -43,22 +45,46 @@ public:
 		return len;
 	}
 
+	/* A reply of up to two bytes that must not be lost: it follows the held one. */
+	void writeLast(const uint8_t src[], size_t len)
+	{
+		if (!holding()) {
+			(void)writeFrame(src, len);
+		} else if (len <= sizeof(_last)) {
+			memcpy(_last, src, len);
+			_last_len = (uint8_t)len;
+		}
+	}
+
 	size_t checkRecvFrame(uint8_t dest[]) override
 	{
 		return holding() ? 0 : _inner.checkRecvFrame(dest);
 	}
 
-	/* Send the held reply if there is room now; drop it once the client is gone. */
-	void retry()
+	/* Send what is held if there is room now; drop it once the client is gone.
+	 * True when something was dropped unsent. */
+	bool retry()
 	{
-		if (holding() && (!_inner.isConnected() ||
-				  _inner.writeFrame(_held, _held_len) == _held_len)) {
-			_held_len = 0;
+		if (!_inner.isConnected()) {
+			const bool dropped = holding();
+
+			sessionEnded();
+			return dropped;
 		}
+		while (holding() && _inner.writeFrame(_held, _held_len) == _held_len) {
+			memcpy(_held, _last, _last_len);
+			_held_len = _last_len;
+			_last_len = 0;
+		}
+		return false;
 	}
 
 	/* Its link dropped: a new one, already up or not, is another session. */
-	void sessionEnded() { _held_len = 0; }
+	void sessionEnded()
+	{
+		_held_len = 0;
+		_last_len = 0;
+	}
 
 	bool holding() const { return _held_len != 0; }
 };
