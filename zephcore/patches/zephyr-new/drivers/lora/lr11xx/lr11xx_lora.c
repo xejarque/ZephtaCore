@@ -591,6 +591,11 @@ static int lr11xx_irq_get(const struct device *dev, uint32_t *irq_out)
 #endif
 	if (rc) {
 		*irq_out = 0;
+		/* ZTC: at rest there is no event to lose, and an error here would keep the
+		 * next operation from the wake-up that resets a chip that hangs. */
+		if (data->common.op == LORA_RADIO_OP_NONE) {
+			return 0;
+		}
 		if (data->in_standby || !op_is_rx(data->common.op)) {
 			return rc;
 		}

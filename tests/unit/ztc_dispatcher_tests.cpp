@@ -267,6 +267,17 @@ TEST(dispatch_tx_abandoned, "ZTC-DISPATCH-016", "A transmit the driver gives up 
     f.complete(); CHECK(f.pool.getFreeCount() == 32);
 }
 
+TEST(dispatch_budget_admin_wake, "ZTC-DISPATCH-020", "Over budget the wake is for the next own admin packet, if it is due before the refill") {
+    Fixture f; f.begin(10);
+    f.dispatcher.sendPacket(f.packet(), 0); f.dispatcher.loop(); f.complete();
+    f.dispatcher.sendPacket(f.packet(PAYLOAD_TYPE_CONTROL), 0, 80);
+    f.dispatcher.sendPacket(f.packet(), 0); f.dispatcher.loop();   // held by the budget
+    CHECK(f.radio.attempts == 1 && f.dispatcher.wakes.back() == 80);
+    f.clock.now += 80; f.dispatcher.loop(); CHECK(f.radio.attempts == 2);
+    f.complete(); f.dispatcher.loop();
+    CHECK(f.radio.attempts == 2 && f.dispatcher.wakes.back() > 400);   // the other waits for the refill
+}
+
 TEST(dispatch_foreign_lbt_hold, "ZTC-DISPATCH-017", "A refused foreign frame waits out its own window, and holds a MeshCore packet for one LBT slot only") {
     Fixture f; f.begin();
     f.dispatcher.foreign_delay = 3000;

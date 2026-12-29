@@ -24,12 +24,17 @@ frozen backoff; `get mc.neighbors` mixing wall clock and uptime; `zephcore_ble_g
 `zephcore_usb_companion_is_text_session()`, removed upstream and still used by the fork; a missing declaration in the
 regenerated SX126x patch.
 
+Found in the second review and fixed: an LR11xx that hangs was never reset, as the new Zephyr core reads a stale
+interrupt before the wake-up and the fork's `irq_get` reports the failed read (ZTC-LRSYNC-010); a key import left the re-keyed
+Meshtastic contacts unsaved for 5 s; over the duty budget an own delayed reply lost its wake (ZTC-DISPATCH-020); the MeshCore
+ping bot had lost its 300 ms with upstream's `SERVER_RESPONSE_DELAY 0`.
+
 `sync_audit.py` compares added lines only. A truncated `repeater_admin.cpp` (lines common to both sides) passed it
 and was caught by the joystick build; a check of the lines that base, fork and upstream share found no other.
 
 ## Checks
 
-- Host tests 868/868 (macOS, no sanitizers), web 143/143, test harness, 48 board manifests, the 13 Zephyr patches
+- Host tests 870/870 (macOS; ASan and UBSan without leak detection), web 143/143, test harness, 48 board manifests, the 13 Zephyr patches
   apply to `96283452`, `sync_audit.py` clean.
 - Built with `zephtacore.conf`, the published configuration: companion for Wio Tracker L1, T1000-E, Heltec V3, T096,
   T1, XIAO ESP32-C6 and T-LoRa C6, and repeater for ThinkNode M1. Before the contact and LR11xx changes, also companion
@@ -42,7 +47,7 @@ and was caught by the joystick build; a check of the lines that base, fork and u
 - `lora_e5_mini` companion does not fit: FLASH over by 7,908 bytes (measured without `zephtacore.conf`). It was
   already over by 6,140 on `dev` before the sync; upstream 1.19.2 fits with 13 KB free.
 
-Not done: sanitizers (Linux only), `linux_native`, the CI run with the full matrix, and every hardware check of the
+Not done: leak detection (Linux only), `linux_native`, the CI run with the full matrix, and every hardware check of the
 runbook (mixed traffic and RX duty cycle on the three radio families, ESP32 boot/OTA/USB reboot, nRF52 BLE and power,
 upgrade and rollback). The LR11xx driver takes upstream's new standby and wake-up handling under the fork's reception
 fixes: run the RX duty cycle trials of `lr-rx/` on a T1000-E before the release.
@@ -54,4 +59,6 @@ fixes: run the RX duty cycle trials of `lr-rx/` on a T1000-E before the release.
   over can be a few symbols short.
 - The BBS keeps its own 200/300 ms reply delays.
 - A full packet pool can drop a long Meshtastic frame without freeing its tail slot (older than this sync).
-- GDFU checks the board only; the `ZTCOTA1:` board and slot0 tag is checked by WiFi OTA alone (issue filed).
+- `bbs_modem.conf` (opt-in, in no release) on the classic ESP32 and the C6: the new Zephyr allows one BLE connection in
+  the controller by default, so the second link needs `ESP32_BT_CTLR_LE_MAX_CONN` and more heap. nRF is not affected.
+- GDFU does not bound the image to the space below the BBS, as WiFi OTA does. It checks the board only; the `ZTCOTA1:` board and slot0 tag is checked by WiFi OTA alone (issue filed).

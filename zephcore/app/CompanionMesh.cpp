@@ -2992,6 +2992,9 @@ bool CompanionMesh::handleCmdImportPrivateKey(const uint8_t *data, size_t len)
 				deriveVContactKey();
 #if IS_ENABLED(CONFIG_ZEPHTACORE_MESHTASTIC)
 				mtRekeyContacts();  /* ZTC */
+				/* ZTC: at once: with the old keys on flash and the new identity, a
+				 * reboot would no longer know them as Meshtastic contacts. */
+				flushDirtyContacts();
 				_mt_ready = false;  /* set up again as the new node */
 #endif
 				/* New identity → old advert timestamp is meaningless. Clear

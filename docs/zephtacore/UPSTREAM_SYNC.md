@@ -67,7 +67,7 @@ Every upstream-owned file modified by ZephtaCore is listed here with its reason.
 | `zephcore/patches/zephyr-new/drivers/lora/native/sx126x/sx126x_zc.c` & `sx126x_ext.h` | `sx126x_set_sync_words()`, `sx126x_set_tx_preamble_len()` | `LoRaRadio.{h,cpp}` |
 | `zephcore/patches/zephyr-new/include/zephyr/drivers/lora/ztc_lr_duty.h` | LR11xx split preambles, D5 timing, bounded acquisition and deferred floor survey | LoRaRadio, LR11xx driver and HAL, ZTC-LRSYNC-004/005 |
 | `zephcore/patches/zephyr-new/drivers/lora/native/common/ztc_lr_sync.h` | Dual RX preamble IRQ, timed sync word and rearm | LR11xx and LR20xx drivers, `ztc_lr_sync_tests.cpp` |
-| `zephcore/patches/zephyr-new/drivers/lora/lr11xx/lr11xx_lora.{h,c}` | Checked modem/TX setup (ZTC-LRTX-001), modem config and boost re-applied after a hardware reset, RX boost write checked and repeated at every RX entry (ZTC-LRRX-002), failed packet read is an error (ZTC-LRRX-005), sync words, TX preamble | `LoRaRadio.{h,cpp}` |
+| `zephcore/patches/zephyr-new/drivers/lora/lr11xx/lr11xx_lora.{h,c}` | Checked modem/TX setup (ZTC-LRTX-001), modem config and boost re-applied after a hardware reset, RX boost write checked and repeated at every RX entry (ZTC-LRRX-002), a failed IRQ read at rest is no error (ZTC-LRSYNC-010), failed packet read is an error (ZTC-LRRX-005), sync words, TX preamble | `LoRaRadio.{h,cpp}` |
 | `zephcore/patches/zephyr-new/drivers/lora/lr20xx/lr20xx_lora.{h,c}` | Sync words and RX boost on resume after CAD-busy (ZTC-LRRX-003), failed packet read is an error (ZTC-LRRX-006), TX preamble | `LoRaRadio.{h,cpp}` |
 | `zephcore/patches/zephyr-new/include/zephyr/drivers/lora/zc_lora_timing.h` | `zc_lora_rx_duty` / `zc_lora_rx_duty_window()` | `LoRaRadio.cpp`, `ztc_*_tests.cpp` |
 | `zephcore/adapters/radio/LoRaRadioOps.h` & `radio_ops_{sx126x,lr1110,lr2021}.cpp` | `SyncKind`, `set_sync_words`, `set_tx_preamble_len` | `LoRaRadio.{h,cpp}` |
@@ -128,7 +128,7 @@ Generic improvements currently carried in ZephtaCore that do not depend on Mesht
 1. *(upstream in 1.19.2: `oled_power.c` is gone)*
 2. **Bounds & pool hygiene fixes (`429894aa`):** `BaseChatMesh::importContact` pending loopback overwrite guard (`MESH-9`) and `StaticPoolPacketManager::allocNew` recycled-slot clearing (`MESH-7`). `MESH-4` and `MESH-13` are upstream since 1.19.2.
 3. **Dispatcher expiry deadline (`ROLE-1`, `3e66ddb1`):** `Dispatcher::msUntilNextMaintenance()` when `!_radio->isTxActive()`. The TX wake part is upstream since 1.19.2 (`notifyNextDue()`).
-   - `notifyTxQueued()` / `armNextScheduledTx()` (`3ec66041`) so a later queued packet never overwrites a sooner TX wake already armed.
+   - Over the duty budget the wake is for the next own admin packet when it is due before the refill (`ZTC-DISPATCH-020`); upstream asks for the refill only and drops the sooner wake.
    - `Dispatcher::msUntilNextMaintenance()` TX expiry deadline (`ROLE-1`, `3e66ddb1`) when `!_radio->isTxActive()`.
 4. **`LoRaRadio` refusal and RSSI fixes (`RADIO-4`, `RADIO-8`):**
    - `txStartRefusal()` (`RADIO-4`) so driver errors do not increment LBT starvation / relax adaptive CAD.

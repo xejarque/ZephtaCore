@@ -93,3 +93,5 @@ line | zephcore/patches/zephyr/0021-lora-radio-hooks.patch | ret = ops->irq_get(
 upline | zephcore/patches/zephyr-new/drivers/lora/lr11xx/lr11xx_lora.c | rx_boost_applied != data->rx_boost_enabled | lr11xx_rx_boost_sync() does it, and checks the write.
 upline | zephcore/patches/zephyr-new/drivers/lora/lr11xx/lr11xx_lora.c | lr11xx_radio_cfg_rx_boosted(&data->hal_ctx, data->rx_boost_enabled) | Same.
 upline | tests/CMakeLists.txt | op_is_rx lr11xx_rx_prepare lr11xx_set_rx_boost | The extraction takes lr11xx_rx_boost_sync too.
+line | tests/support/ztc_lr_irq_bus.c | enum lora_radio_op { LORA_RADIO_OP_TX = 3 | The enum has LORA_RADIO_OP_NONE now.
+line | zephcore/app/RepeaterMesh.cpp | sendFloodReply(pkt, SERVER_RESPONSE_DELAY | The ping bot has its own PING_REPLY_DELAY.

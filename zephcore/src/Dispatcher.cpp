@@ -411,9 +411,12 @@ bool Dispatcher::txBudgetAllowsSend(uint32_t now, int& only_idx) {
   uint32_t threshold = est_airtime / MIN_TX_BUDGET_AIRTIME_DIV;
   if (tx_budget_ms >= threshold) return true;
 
+  uint32_t own_admin_in = UINT32_MAX;  // ZTC: until the next own admin packet, which the budget does not hold
   int total = _mgr->getOutboundTotal();
   for (int i = 0; i < total; i++) {
     Packet* pkt = _mgr->getOutboundByIdx(i);
+    int32_t wait = (int32_t)(_mgr->getOutboundSchedule(i) - now);
+    if (pkt->_zc_own && isAdminPacket(pkt) && wait > 0 && (uint32_t)wait < own_admin_in) own_admin_in = wait;  // ZTC
     if (pkt->_zc_own && isAdminPacket(pkt) && (int32_t)(_mgr->getOutboundSchedule(i) - now) <= 0
         && (only_idx < 0 || _mgr->getOutboundPriority(i) < _mgr->getOutboundPriority(only_idx))) {
       only_idx = i;
@@ -423,7 +426,7 @@ bool Dispatcher::txBudgetAllowsSend(uint32_t now, int& only_idx) {
 
   uint32_t needed = threshold - tx_budget_ms;
   uint32_t delay_ms = (needed * 100U + (uint32_t)duty_pct - 1U) / (uint32_t)duty_pct;
-  notifyTxQueued(delay_ms + 1U);
+  notifyTxQueued(own_admin_in <= delay_ms ? own_admin_in : delay_ms + 1U);  // ZTC: whichever comes first
   return false;
 }
 

@@ -113,6 +113,8 @@ static void radio_set_tx_power(uint8_t power_dbm) {
 #ifndef SERVER_RESPONSE_DELAY
   #define SERVER_RESPONSE_DELAY 0
 #endif
+// ZTC: the ping bot answers a flood that the neighbours are still forwarding.
+static constexpr uint32_t PING_REPLY_DELAY = 300;
 
 #ifndef TXT_ACK_DELAY
   #define TXT_ACK_DELAY 0
@@ -623,7 +625,7 @@ void RepeaterMesh::onGroupDataRecv(mesh::Packet* packet, uint8_t type, const mes
 
   if (pkt) {
     _flood_is_reply = true;
-    sendFloodReply(pkt, SERVER_RESPONSE_DELAY, packet->getPathHashSize());
+    sendFloodReply(pkt, PING_REPLY_DELAY, packet->getPathHashSize());
     _flood_is_reply = false;
   } else {
     ping::unsent(_ping_stats.mc);
