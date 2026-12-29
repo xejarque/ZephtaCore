@@ -1,5 +1,13 @@
 # ZephtaCore host unit test additions, included from tests/CMakeLists.txt via the # ZTC: seam.
 
+# Functions of the KISS modem and the OTA paths.
+set(ZTC_C_EXTRACT "${CMAKE_CURRENT_LIST_DIR}/support/ztc_extract_c.py")
+set(ZTC_KISS_MODEM "${PRODUCTION}/src/main_kiss_modem.cpp")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ZTC_C_EXTRACT}" "${ZTC_KISS_MODEM}")
+execute_process(COMMAND "${Python3_EXECUTABLE}" "${ZTC_C_EXTRACT}"
+  "${ZTC_KISS_MODEM}" "${CMAKE_CURRENT_BINARY_DIR}/ztc_kiss_tx_power.inc" on_set_tx_power
+  COMMAND_ERROR_IS_FATAL ANY)
+
 set(ZTC_SYNC_OPS "${PRODUCTION}/adapters/radio/radio_ops_sx126x.cpp")
 set(ZTC_SYNC_EXTRACT "${CMAKE_CURRENT_LIST_DIR}/support/ztc_extract_sync.py")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
@@ -51,6 +59,7 @@ target_sources(zephcore_unit PRIVATE
   unit/ztc_lora_timing_tests.cpp
   unit/ztc_lr_sync_tests.cpp
   unit/ztc_lr_gate_tests.cpp
+  unit/ztc_kiss_tests.cpp
   unit/ztc_mt_contact_key_tests.cpp
   unit/ztc_policy_tests.cpp
   unit/ztc_prefs_json_tests.cpp

@@ -101,7 +101,7 @@ MeshCore-specific functionality uses the standard KISS SetHardware command. The 
 | KeyExchange     | `0x07` | Remote PubKey (32); a small-order key (all-zero among them) → InvalidParam |
 | Hash            | `0x08` | Data to hash                             |
 | SetRadio        | `0x09` | Freq (4) + BW (4) + SF (1) + CR (1)      |
-| SetTxPower      | `0x0A` | Power dBm (1)                            |
+| SetTxPower      | `0x0A` | Power dBm (1, signed)                    |
 | GetRadio        | `0x0B` | -                                        |
 | GetTxPower      | `0x0C` | -                                        |
 | GetCurrentRssi  | `0x0D` | -                                        |
@@ -141,7 +141,7 @@ Codes `0x1C` and `0x1D` (formerly SetAgcResetInterval and GetAgcResetInterval) a
 | SharedSecret | `0x87` | Shared secret (32)                      |
 | Hash         | `0x88` | SHA-256 hash (32)                       |
 | Radio        | `0x8B` | Freq (4) + BW (4) + SF (1) + CR (1)     |
-| TxPower      | `0x8C` | Power dBm (1)                           |
+| TxPower      | `0x8C` | Power dBm (1, signed)                   |
 | CurrentRssi  | `0x8D` | RSSI dBm (1, signed)                    |
 | ChannelBusy  | `0x8E` | Result (1): 0x00=clear, 0x01=busy       |
 | Airtime      | `0x8F` | Milliseconds (4)                        |
