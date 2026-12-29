@@ -389,6 +389,7 @@ struct BotJob {
 	bbs::CheckersMatch checkers;
 	RepeaterMesh *mesh;
 	uint8_t reply_path_hash_size;
+	TransportKey reply_scope;
 };
 
 static BotJob s_bot_job ZTC_BBS_EXT_RAM;
@@ -1282,7 +1283,7 @@ void RepeaterMesh::bbsMtProcess()
 	}
 #ifndef CONFIG_ZEPHCORE_BBS_LITE
 	if (bot_task.valid) {
-		bbsSubmitBot(bot_task, 1);
+		bbsSubmitBot(bot_task, 1, default_scope);
 	}
 #endif
 }
@@ -1472,7 +1473,7 @@ void RepeaterMesh::bbsOnPeerDataRecv(mesh::Packet *packet, uint8_t type, int sen
 
 #ifndef CONFIG_ZEPHCORE_BBS_LITE
 	if (bot_task.valid) {
-		bbsSubmitBot(bot_task, packet->getPathHashSize());
+		bbsSubmitBot(bot_task, packet->getPathHashSize(), scope);
 	}
 #endif
 }
@@ -1481,7 +1482,8 @@ void RepeaterMesh::bbsOnPeerDataRecv(mesh::Packet *packet, uint8_t type, int sen
 /* A task met while the bot is busy is dropped: the bot's turn stays in the
  * match file, and bbsKickBot() or the player's next GAME_STATE/GAME_MOVE
  * brings it back. */
-void RepeaterMesh::bbsSubmitBot(const bbs::PendingBotTask &task, uint8_t path_hash_size)
+void RepeaterMesh::bbsSubmitBot(const bbs::PendingBotTask &task, uint8_t path_hash_size,
+				const TransportKey &scope)
 {
 	if (!atomic_cas(&s_bot_busy, 0, 1)) {
 		return;
@@ -1501,6 +1503,7 @@ void RepeaterMesh::bbsSubmitBot(const bbs::PendingBotTask &task, uint8_t path_ha
 	s_bot_job.task = task;
 	s_bot_job.mesh = this;
 	s_bot_job.reply_path_hash_size = path_hash_size;
+	s_bot_job.reply_scope = scope;
 	startBbsWorker();
 	k_work_submit_to_queue(&s_bbs_wq, &s_bbs_bot_work);
 }
@@ -1509,7 +1512,7 @@ void RepeaterMesh::bbsKickBot()
 {
 	bbs::PendingBotTask task;
 	if (_bbs_store.findBotTurn(task)) {
-		bbsSubmitBot(task, 1);
+		bbsSubmitBot(task, 1, default_scope);
 	}
 }
 #endif
@@ -1592,7 +1595,7 @@ void RepeaterMesh::bbsLoop()
 							true, reply_text,
 							bbsFutureMillis(BBS_RESPONSE_DELAY_MS + 300 +
 									bbsAckWait(peer.out_path_len)));
-						const TransportKey scope = replyScope();
+						const TransportKey &scope = s_bot_job.reply_scope;
 
 						kept.ack[0] = ack;
 						kept.flooded = peer.out_path_len == OUT_PATH_UNKNOWN;
@@ -1601,8 +1604,8 @@ void RepeaterMesh::bbsLoop()
 							sendDirect(pkt, peer.out_path, peer.out_path_len,
 								   BBS_RESPONSE_DELAY_MS + 300);
 						} else {
-							sendFloodReply(pkt, BBS_RESPONSE_DELAY_MS + 300,
-								       s_bot_job.reply_path_hash_size);
+							sendFloodScoped(scope, pkt, BBS_RESPONSE_DELAY_MS + 300,
+									s_bot_job.reply_path_hash_size);
 						}
 					}
 				}

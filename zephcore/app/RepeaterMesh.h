@@ -437,7 +437,8 @@ class RepeaterMesh : public mesh::Mesh, public CommonCLICallbacks {
   int bbsFindPeer(const uint8_t* pubkey) const;
   void bbsLoop();
   void bbsScheduleFlush();
-  void bbsSubmitBot(const bbs::PendingBotTask& task, uint8_t path_hash_size);
+  // scope: of the packet that asked for the move, which a flooded answer goes out in.
+  void bbsSubmitBot(const bbs::PendingBotTask& task, uint8_t path_hash_size, const TransportKey& scope);
   void bbsKickBot();
   uint32_t bbsMsUntilNextMaintenance();
   mesh::Packet* bbsCreateSelfAdvert();
