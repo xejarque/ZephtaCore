@@ -28,3 +28,16 @@ inline BleNusPick bleNusPick(bool has_primary, bool is_primary, bool app_free, b
 	}
 	return { second_free ? BleNusRole::SECOND : BleNusRole::REFUSED, false };
 }
+
+/* The one CMD_SIGN_* buffer, taken with SIGN_START by the app's side or by the
+ * second client. The app's side may take it over; the second client may not. */
+inline bool signMayStart(bool taken, bool by_second, bool asked_by_second)
+{
+	return !taken || by_second || !asked_by_second;
+}
+
+/* Whether SIGN_DATA, SIGN_FINISH and a session's end act on the buffer. */
+inline bool signIsFor(bool taken, bool by_second, bool asked_by_second)
+{
+	return taken && asked_by_second == by_second;
+}

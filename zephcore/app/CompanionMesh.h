@@ -14,6 +14,7 @@
 #include <helpers/MeshTimeSync.h>
 #include <helpers/NeighbourList.h>
 #include <helpers/OfflineQueue.h>
+#include <helpers/BleClientRole.h>  /* ZTC */
 #include <helpers/ui/ui_dash.h>
 #include <helpers/TransportKeyStore.h>
 #include <ZephyrDataStore.h>
@@ -212,12 +213,13 @@ public:
 	void cancelSyncPending() { _sync_pending = false; }
 
 	/* On disconnect: free the 8 KB sign buffer a session may have abandoned
-	 * between CMD_SIGN_START and CMD_SIGN_FINISH. */
-	void cleanupSignState() {
-		if (_sign_data) {
-			delete[] _sign_data;
-			_sign_data = nullptr;
+	 * between CMD_SIGN_START and CMD_SIGN_FINISH. ZTC: only that session's. */
+	void cleanupSignState(bool second = false) {
+		if (!signIsFor(_sign_data != nullptr, _sign_second, second)) {
+			return;
 		}
+		delete[] _sign_data;
+		_sign_data = nullptr;
 		_sign_data_len = 0;
 		_sign_data_capacity = 0;
 	}
@@ -586,11 +588,13 @@ private:
 	bool _asked_by_second = false;
 	bool _contact_iter_second = false;
 	bool _second_sync_pending = false;
+	bool _sign_second = false;  /* _sign_data is the second client's */
 	/* What arrived while it was connected; the app's queue is untouched. */
 	OfflineQueue<SECOND_QUEUE_BYTES, MAX_FRAME_SIZE> _second_queue;
 	void syncNextForSecond();
 #else
 	static constexpr bool _asked_by_second = false;  /* ZTC */
+	static constexpr bool _sign_second = false;  /* ZTC */
 #endif
 
 	struct AckEntry {

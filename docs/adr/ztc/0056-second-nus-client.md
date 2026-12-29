@@ -26,6 +26,8 @@ The GATT database does not change.
   not change the frame format of queued messages, and it does not count as a connected app (display, buzzer,
   message-waiting re-prompts, session cleanup). There is one contact dump at a time: the app asking for its contacts
   ends the second client's with an error.
+- **One sign buffer** (8 KB of heap). It serves the client that sent `CMD_SIGN_START` and is freed when that client's
+  session ends. The app may take it over; the second client gets `ERR_BAD_STATE` while the app's side holds it.
 - The primary is bond state, not a preference: it lives and goes with the bond, so it is not in `prefs.json`.
 
 ## Consequences

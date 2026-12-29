@@ -2095,6 +2095,7 @@ bool CompanionMesh::handleCmdAppStart(const uint8_t *data, size_t len)
 #if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)  /* ZTC: it resets its own session only */
 	if (_asked_by_second) {
 		_second_sync_pending = false;
+		cleanupSignState(true);
 		if (_contact_iter_second) {
 			_contact_iter_active = false;
 		}
@@ -2808,6 +2809,7 @@ void CompanionMesh::secondClientGone()
 		_second_queue.pop();
 	}
 	_second_sync_pending = false;
+	cleanupSignState(true);
 	if (_contact_iter_second) {
 		_contact_iter_active = false;
 	}
@@ -3424,6 +3426,10 @@ bool CompanionMesh::handleCmdSetChannel(const uint8_t *data, size_t len)
 
 bool CompanionMesh::handleCmdSignStart(const uint8_t *data, size_t len)
 {
+	if (!signMayStart(_sign_data != nullptr, _sign_second, _asked_by_second)) {  /* ZTC: the app is signing */
+		writeErrFrame(ERR_BAD_STATE);
+		return true;
+	}
 	// Free any previous signing state
 	if (_sign_data) {
 		delete[] _sign_data;
@@ -3433,6 +3439,9 @@ bool CompanionMesh::handleCmdSignStart(const uint8_t *data, size_t len)
 	_sign_data_capacity = 0;
 	// Allocate new buffer
 	_sign_data = new uint8_t[MAX_SIGN_DATA_LEN];
+#if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)  /* ZTC */
+	_sign_second = _asked_by_second;
+#endif
 	if (_sign_data) {
 		_sign_data_capacity = MAX_SIGN_DATA_LEN;
 		// Response: [code][reserved][4-byte max_len] = 6 bytes (matches Arduino)
@@ -3450,7 +3459,7 @@ bool CompanionMesh::handleCmdSignStart(const uint8_t *data, size_t len)
 
 bool CompanionMesh::handleCmdSignData(const uint8_t *data, size_t len)
 {
-	if (_sign_data && len > 1) {
+	if (signIsFor(_sign_data != nullptr, _sign_second, _asked_by_second) && len > 1) {  /* ZTC */
 		size_t chunk_len = len - 1;
 		if (_sign_data_len + chunk_len <= _sign_data_capacity) {
 			memcpy(&_sign_data[_sign_data_len], &data[1], chunk_len);
@@ -3467,7 +3476,7 @@ bool CompanionMesh::handleCmdSignData(const uint8_t *data, size_t len)
 
 bool CompanionMesh::handleCmdSignFinish(const uint8_t *data, size_t len)
 {
-	if (_sign_data && _sign_data_len > 0) {
+	if (signIsFor(_sign_data != nullptr, _sign_second, _asked_by_second) && _sign_data_len > 0) {  /* ZTC */
 		uint8_t signature[64];
 		// Sign the data using Ed25519 via LocalIdentity method
 		self_id.sign(signature, _sign_data, _sign_data_len);

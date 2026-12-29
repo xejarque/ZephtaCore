@@ -173,3 +173,18 @@ TEST(ble_second_new_session_gets_no_old_reply, "ZTC-BLE-007",
     CHECK(c.command(c.second));
     CHECK(c.write(PUSH) == PUSH.size());
 }
+
+TEST(ble_second_sign_buffer, "ZTC-BLE-008",
+     "The sign buffer serves who started it: the other client's data, finish and session end do not touch it, and only the app takes it over") {
+    CHECK(signMayStart(false, false, true));
+    CHECK(signMayStart(false, true, false));
+    CHECK(signMayStart(true, true, true));     // each restarts its own
+    CHECK(signMayStart(true, false, false));
+    CHECK(signMayStart(true, true, false));    // the app takes over the second client's
+    CHECK(!signMayStart(true, false, true));
+    CHECK(signIsFor(true, true, true));
+    CHECK(signIsFor(true, false, false));
+    CHECK(!signIsFor(true, true, false));
+    CHECK(!signIsFor(true, false, true));
+    CHECK(!signIsFor(false, false, false));
+}
