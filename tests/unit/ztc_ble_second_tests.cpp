@@ -1,8 +1,9 @@
 // The second BLE client (ztc ADR 0056): which link becomes the app's (helpers/BleClientRole.h) and what
-// CompanionSerial keeps apart for the private client (app/CompanionSerial.h).
+// CompanionSerial keeps apart for the private client (app/CompanionSerial.h, app/PrivateClientSerial.h).
 #include "test.h"
 
 #include <app/CompanionSerial.h>
+#include <app/PrivateClientSerial.h>
 #include <helpers/BleClientRole.h>
 #include <helpers/MultiSerialInterface.h>
 
@@ -42,6 +43,7 @@ struct Client : BaseSerialInterface {
 
 struct Companion {
     Client app, usb, second;
+    PrivateClientSerial second_serial{second};
     MultiSerialInterface multi;
     CompanionSerial serial{multi};
     uint8_t buf[MAX_FRAME_SIZE] = {};
@@ -49,8 +51,8 @@ struct Companion {
     Companion() {
         multi.addInterface(InterfaceType::Bluetooth, &app);
         multi.addInterface(InterfaceType::USB, &usb);
-        multi.addInterface(InterfaceType::Bluetooth, &second);
-        serial.setPrivate(&second);
+        multi.addInterface(InterfaceType::Bluetooth, &second_serial);
+        serial.setPrivate(&second_serial);
         serial.enable();
     }
     size_t write(const Frame& f) { return serial.writeFrame(f.data(), f.size()); }
@@ -107,12 +109,13 @@ TEST(ble_second_gone_leaks_nothing, "ZTC-BLE-004",
     CHECK(c.command(c.second));
     c.second.full = true;
     CHECK(c.write(REPLY) == REPLY.size());
-    CHECK(c.serial.holding());
-    c.serial.dropShared();                 // the app left: the second client's reply stays
-    CHECK(c.serial.holding());
+    CHECK(c.second_serial.holding());
+    c.serial.drop();                       // the app left: the second client's reply stays
+    CHECK(c.second_serial.holding());
     c.second.connected = false;
-    CHECK(!c.serial.retry());              // dropped, but the app's sync state is not concerned
-    CHECK(!c.serial.holding());
+    CHECK(!c.serial.retry());              // the app's sync state is not concerned
+    c.second_serial.retry();
+    CHECK(!c.second_serial.holding());
     CHECK(c.write(REPLY) == REPLY.size());
     CHECK(!c.serial.holding());
     CHECK(c.app.got.empty());
@@ -126,10 +129,31 @@ TEST(ble_second_is_not_shared, "ZTC-BLE-005",
     CHECK(c.command(c.app));
     c.app.full = true;
     CHECK(c.write(REPLY) == REPLY.size());
-    c.serial.dropShared();
+    c.serial.drop();
     CHECK(!c.serial.holding());
     c.app.connected = false;
     c.usb.connected = false;
     CHECK(!c.serial.sharedConnected());
     CHECK(c.serial.isConnected());
+}
+
+TEST(ble_second_held_reply_is_its_own, "ZTC-BLE-006",
+     "While the second client cannot take its reply, pushes still reach the app, the app's commands are read and answered, and the second client's next command waits its turn") {
+    Companion c;
+    CHECK(c.command(c.second));
+    c.second.full = true;
+    CHECK(c.write(REPLY) == REPLY.size());  // held for it
+    c.write(PUSH);
+    CHECK(c.app.times(PUSH) == 1);
+    c.second.commands.push_back({0x1F});
+    CHECK(c.command(c.app));
+    CHECK(c.buf[0] == 0x0A);
+    CHECK(c.write(REPLY) == REPLY.size());
+    CHECK(c.app.times(REPLY) == 1);
+    CHECK(c.serial.checkRecvFrame(c.buf) == 0);
+    c.second.full = false;
+    c.second_serial.retry();
+    CHECK(c.second.times(REPLY) == 1);
+    CHECK(c.serial.checkRecvFrame(c.buf) == 1);
+    CHECK(c.buf[0] == 0x1F);
 }

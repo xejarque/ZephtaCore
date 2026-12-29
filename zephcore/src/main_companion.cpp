@@ -48,6 +48,7 @@ LOG_MODULE_REGISTER(zephcore_main, CONFIG_ZEPHCORE_MAIN_LOG_LEVEL);
 #include <helpers/MultiSerialInterface.h>
 #include <helpers/BlePasskey.h>  /* ZTC */
 #include <app/CompanionSerial.h>
+#include <app/PrivateClientSerial.h>  /* ZTC */
 #if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_WIFI)
 #include <app/CompanionWifi.h>
 #endif
@@ -234,7 +235,8 @@ static BaseSerialInterface *contact_dump_client;  /* who asked for the running d
 static ZephyrBLEInterface ble_interface;
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)  /* ZTC: second NUS client */
-static ZephyrBLESecondInterface ble_second_interface;
+static ZephyrBLESecondInterface ble_second_link;
+static PrivateClientSerial ble_second_interface(ble_second_link);
 static atomic_t second_downs;
 #endif
 #if ZEPHCORE_USB_STACK
@@ -338,7 +340,7 @@ static const struct ble_callbacks ble_cbs = {
  * it shares the dump and the sync. */
 static void companion_session_cleanup(void)
 {
-	companion_serial.dropShared();  /* ZTC */
+	companion_serial.drop();
 #ifdef ZEPHCORE_LORA
 #if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)  /* ZTC: the second client's dump goes on */
 	if (!companion_mesh_ptr->isContactIterSecond())
@@ -490,6 +492,10 @@ static void mesh_event_loop(void)
 			companion_mesh_ptr->cancelSyncPending();
 #endif
 		}
+
+#if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)  /* ZTC */
+		ble_second_interface.retry();
+#endif
 
 		if (events & MESH_EVENT_LINK) {
 			process_link_change();
@@ -728,7 +734,7 @@ static bool companion_transport_tx_idle(void)
 	}
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)  /* ZTC */
-	if (!ble_second_interface.txIdle()) {
+	if (ble_second_interface.holding() || !ble_second_link.txIdle()) {
 		return false;
 	}
 #endif

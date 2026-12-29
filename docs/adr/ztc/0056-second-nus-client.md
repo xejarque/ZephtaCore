@@ -21,6 +21,7 @@ The GATT database does not change.
 - **Its own queue.** Messages that arrive while the second client is connected are also kept in a queue of its own
   (1536 bytes, in RAM). It never reads or advances the app's offline queue.
 - **Its own replies.** Its replies reach it alone and no other client's reply is copied to it. Pushes still go to all.
+  A reply it has no room for waits in `PrivateClientSerial`: only its own commands and pushes stop meanwhile.
 - **The app's session is left alone.** Its `CMD_APP_START` resets only its own session, its `CMD_DEVICE_QUERY` does
   not change the frame format of queued messages, and it does not count as a connected app (display, buzzer,
   message-waiting re-prompts, session cleanup). There is one contact dump at a time: the app asking for its contacts

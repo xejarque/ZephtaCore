@@ -15,7 +15,8 @@
  * (>= 0x80) stay lossy and go to every client. LLD 08. Main thread only.
  *
  * ZTC: The private client (the second BLE one, ztc ADR 0056) keeps its replies
- * to itself and gets no copy of another's.
+ * to itself, holds them itself (PrivateClientSerial) and gets no copy of
+ * another's.
  */
 
 #pragma once
@@ -106,10 +107,13 @@ public:
 		}
 
 		BaseSerialInterface *a = asker();
-		/* ZTC: the private client's reply reaches it or nobody */
-		const bool mine = _private != nullptr && owner() == _private;
 
-		for (int i = 0; !mine && i < MAX_INTERFACES; i++) {
+		/* ZTC: the private client's reply reaches it or nobody, and is not held here */
+		if (_private != nullptr && owner() == _private) {
+			return a != nullptr ? a->writeFrame(src, len) : len;
+		}
+
+		for (int i = 0; i < MAX_INTERFACES; i++) {
 			BaseSerialInterface *t = _inner.interfaceAt(i);
 
 			if (t != a && t != _private && listening(t)) {
@@ -130,18 +134,15 @@ public:
 	}
 
 	/* Send the held reply to its client if it has room now; drop it if that
-	 * client is gone. True when it was dropped unsent (ZTC: and was not the
-	 * private client's, whose session state is its own). */
+	 * client is gone. True when it was dropped unsent. */
 	bool retry()
 	{
 		if (_held_len == 0) {
 			return false;
 		}
 		if (!listening(_held_for)) {
-			const bool shared = _private == nullptr || _held_for != _private;  /* ZTC */
-
 			drop();
-			return shared;
+			return true;
 		}
 		if (_held_for->writeFrame(_held, _held_len) == _held_len) {
 			drop();
@@ -153,14 +154,6 @@ public:
 	{
 		_held_len = 0;
 		_held_for = nullptr;
-	}
-
-	/* ZTC: drop(), but the private client's reply stays. */
-	void dropShared()
-	{
-		if (_private == nullptr || _held_for != _private) {
-			drop();
-		}
 	}
 
 	bool holding() const { return _held_len != 0; }
