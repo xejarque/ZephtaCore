@@ -387,11 +387,6 @@ static void process_link_change(void)
 	if (atomic_set(&link_ups, 0) > 0) {
 		ui_notify(UI_EVENT_APP_CONNECTED);
 	}
-#if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE) && defined(ZEPHCORE_LORA)  /* ZTC */
-	if (atomic_set(&second_downs, 0) > 0) {
-		companion_mesh_ptr->secondClientGone();
-	}
-#endif
 	if (atomic_set(&link_downs, 0) > 0 && !companion_serial.sharedConnected()) {  /* ZTC */
 		companion_session_cleanup();
 		ui_notify(UI_EVENT_APP_DISCONNECTED);
@@ -494,6 +489,12 @@ static void mesh_event_loop(void)
 		}
 
 #if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)  /* ZTC */
+		if (atomic_set(&second_downs, 0) > 0) {
+			ble_second_interface.sessionEnded();
+#ifdef ZEPHCORE_LORA
+			companion_mesh_ptr->secondClientGone();
+#endif
+		}
 		ble_second_interface.retry();
 #endif
 

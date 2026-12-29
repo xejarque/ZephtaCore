@@ -157,3 +157,19 @@ TEST(ble_second_held_reply_is_its_own, "ZTC-BLE-006",
     CHECK(c.serial.checkRecvFrame(c.buf) == 1);
     CHECK(c.buf[0] == 0x1F);
 }
+
+TEST(ble_second_new_session_gets_no_old_reply, "ZTC-BLE-007",
+     "A second client that left and came back before the main thread saw it does not get the reply held for its old session") {
+    Companion c;
+    CHECK(c.command(c.second));
+    c.second.full = true;
+    CHECK(c.write(REPLY) == REPLY.size());
+    CHECK(c.second_serial.holding());
+    c.second.full = false;                 // a new link, with an empty queue
+    c.second_serial.sessionEnded();
+    c.second_serial.retry();
+    CHECK(!c.second_serial.holding());
+    CHECK(c.second.got.empty());
+    CHECK(c.command(c.second));
+    CHECK(c.write(PUSH) == PUSH.size());
+}

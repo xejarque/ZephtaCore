@@ -57,5 +57,8 @@ public:
 		}
 	}
 
+	/* Its link dropped: a new one, already up or not, is another session. */
+	void sessionEnded() { _held_len = 0; }
+
 	bool holding() const { return _held_len != 0; }
 };
