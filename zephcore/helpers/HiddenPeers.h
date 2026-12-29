@@ -138,17 +138,27 @@ private:
 		return false;
 	}
 
-	void noteDirect(uint8_t peer, uint32_t now_s) { note(_direct, 0, peer, now_s); }
+	void noteDirect(uint8_t peer, uint32_t now_s) { note(_direct, 1, 0, peer, now_s); }  /* one sighting is enough */
 
 	void notePair(uint8_t via, uint8_t peer, uint8_t self, uint32_t now_s)
 	{
 		if (peer != self && peer != via && !isDirect(peer, now_s)) {
-			note(_pairs, via, peer, now_s);
+			note(_pairs, SIGHTINGS, via, peer, now_s);
 		}
 	}
 
-	/* Refreshes the entry, or takes a free one, or the one heard longest ago. */
-	static void note(Entry (&table)[ENTRIES], uint8_t via, uint8_t peer, uint32_t now_s)
+	/* True if a gives way to a new entry before b: expired, then fewer sightings,
+	 * then heard longer ago. */
+	static bool isLessKnown(const Entry &a, const Entry &b, uint32_t now_s)
+	{
+		const uint8_t known_a = isFresh(a, now_s) ? a.sightings : 0;
+		const uint8_t known_b = isFresh(b, now_s) ? b.sightings : 0;
+
+		return known_a != known_b ? known_a < known_b : now_s - a.heard_s > now_s - b.heard_s;
+	}
+
+	/* Refreshes the entry, its sightings counted up to max, or takes a free one, or the least known. */
+	static void note(Entry (&table)[ENTRIES], uint8_t max, uint8_t via, uint8_t peer, uint32_t now_s)
 	{
 		Entry *slot = &table[0];
 		uint8_t sightings = 1;
@@ -156,14 +166,14 @@ private:
 		for (Entry &e : table) {
 			if (e.sightings && e.via == via && e.peer == peer) {
 				if (isFresh(e, now_s)) {
-					const bool again = e.sightings < SIGHTINGS && now_s / PERIOD_S != e.heard_s / PERIOD_S;
+					const bool again = e.sightings < max && now_s / PERIOD_S != e.heard_s / PERIOD_S;
 
 					sightings = uint8_t(e.sightings + again);
 				}
 				slot = &e;
 				break;
 			}
-			if (slot->sightings && (!e.sightings || now_s - e.heard_s > now_s - slot->heard_s)) {
+			if (slot->sightings && (!e.sightings || isLessKnown(e, *slot, now_s))) {
 				slot = &e;
 			}
 		}

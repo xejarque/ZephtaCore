@@ -263,3 +263,33 @@ TEST(hidden_peers_route, "ZTC-HIDDEN-010", "The BBS sync answer to a relayed Dis
     CHECK(yielded > 0);
     CHECK(overlaps == 0);
 }
+
+TEST(hidden_peers_full, "ZTC-HIDDEN-011", "With more live pairs than entries the pairs in use stay; one heard for the first time takes the place of the least heard") {
+    using HP = mesh::HiddenPeers;
+    mesh::HiddenPeers t;
+    auto used = [&t](int first, int n, uint32_t now) {
+        int count = 0;
+        for (int i = first; i < first + n; i++) count += yields(t, R1, uint8_t(i), now) > 0;
+        return count;
+    };
+    for (int i = 0; i < HP::ENTRIES; i++) hear(t, flood({R2, uint8_t(0x80 + i)}), R1, NOW + i);
+    CHECK(used(0x80, HP::ENTRIES, NOW + 100) == HP::ENTRIES);
+    for (int i = 0; i < 2 * HP::ENTRIES; i++) t.noteReceived(flood({R2, uint8_t(0xA0 + i)}), R1, NOW + 100 + i);
+    CHECK(used(0x80, HP::ENTRIES, NOW + 200) == HP::ENTRIES - 1);
+    // Not heard for longer than the expiry, they give way.
+    const uint32_t late = NOW + 200 + HP::EXPIRY_S + 2 * HP::PERIOD_S;
+    for (int k = 2; k >= 0; k--) {
+        for (int i = 0; i < HP::ENTRIES; i++) t.noteReceived(flood({R2, uint8_t(0xA0 + i)}), R1, late - k * HP::PERIOD_S);
+    }
+    CHECK(used(0xA0, HP::ENTRIES, late) == HP::ENTRIES);
+
+    mesh::HiddenPeers busy;                                              // 40 live pairs, a copy every 30 s for three days
+    uint32_t now = NOW;
+    unsigned in_use = 0;
+    for (uint32_t k = 0; k < 3 * 24 * 120; k++) {
+        now += 30;
+        busy.noteReceived(flood({R2, uint8_t(0x80 + mesh::forwardSlotMix(k + 1) % 40)}), R1, now);
+    }
+    for (int i = 0; i < 40; i++) in_use += yields(busy, R1, uint8_t(0x80 + i), now) > 0;
+    CHECK(in_use >= HP::ENTRIES - 2);
+}
