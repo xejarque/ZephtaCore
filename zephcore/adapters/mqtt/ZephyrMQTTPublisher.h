@@ -19,8 +19,8 @@ extern "C" {
 struct ObserverCreds;
 
 /* The publisher only ever writes to the two topics registered in
- * mqtt_publisher_start(); messages carry a 1-byte index instead of a
- * per-message topic string. */
+ * mqtt_publisher_start() or mqtt_publisher_set_topics(); messages carry a
+ * 1-byte index instead of a per-message topic string. */
 enum mqtt_pub_topic {
 	MQTT_PUB_TOPIC_STATUS  = 0,
 	MQTT_PUB_TOPIC_PACKETS = 1,
@@ -39,6 +39,12 @@ void mqtt_publisher_start(const struct ObserverCreds *creds,
 			  const char *client_id,
 			  const char *status_topic,
 			  const char *packets_topic);
+
+/*
+ * ZTC: Change the two topics (copied). They apply from the next session: call
+ * mqtt_publisher_reconnect() afterwards. Safe to call from any thread.
+ */
+void mqtt_publisher_set_topics(const char *status_topic, const char *packets_topic);
 
 /*
  * Zero-copy publish staging (single producer — the mesh main thread ONLY).

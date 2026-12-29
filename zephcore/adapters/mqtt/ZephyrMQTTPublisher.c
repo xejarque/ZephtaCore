@@ -62,6 +62,12 @@ static char s_client_id[64];
 static char s_status_topic[PUB_TOPIC_MAX];
 static char s_packets_topic[PUB_TOPIC_MAX];
 
+/* ZTC: topics for the next session, set from the mesh thread. The running one
+ * keeps its copy, so its "offline" goes where its "online" went. */
+static K_MUTEX_DEFINE(s_topics_lock);
+static char s_next_status_topic[PUB_TOPIC_MAX];
+static char s_next_packets_topic[PUB_TOPIC_MAX];
+
 static volatile bool s_connected;
 static void (*s_connect_cb)(void);
 
@@ -365,6 +371,15 @@ static void backoff_sleep(void)
 	s_retry_backoff_s = MIN(s_retry_backoff_s * 2, RETRY_BACKOFF_MAX_S);
 }
 
+/* ZTC: after the reconnect flag is cleared, so a later change reconnects again. */
+static void load_topics(void)
+{
+	k_mutex_lock(&s_topics_lock, K_FOREVER);
+	memcpy(s_status_topic, s_next_status_topic, sizeof(s_status_topic));
+	memcpy(s_packets_topic, s_next_packets_topic, sizeof(s_packets_topic));
+	k_mutex_unlock(&s_topics_lock);
+}
+
 static void mqtt_thread_fn(void *p1, void *p2, void *p3);
 K_THREAD_DEFINE(mqtt_pub_thread, MQTT_THREAD_STACK_SIZE,
 		mqtt_thread_fn, NULL, NULL, NULL,
@@ -391,6 +406,7 @@ static void mqtt_thread_fn(void *p1, void *p2, void *p3)
 
 		/* Clear reconnect flag before connecting */
 		k_event_clear(&s_pub_events, PUB_RECONNECT_BIT);
+		load_topics();  /* ZTC */
 
 		/* Resolve broker hostname */
 		int rc = resolve_host(s_creds->mqtt_host, s_creds->mqtt_port,
@@ -478,14 +494,20 @@ void mqtt_publisher_start(const struct ObserverCreds *creds,
 {
 	s_creds = creds;
 	strncpy(s_client_id,     client_id,     sizeof(s_client_id) - 1);
-	strncpy(s_status_topic,  status_topic,  sizeof(s_status_topic) - 1);
-	strncpy(s_packets_topic, packets_topic, sizeof(s_packets_topic) - 1);
 	s_client_id[sizeof(s_client_id) - 1]         = '\0';
-	s_status_topic[sizeof(s_status_topic) - 1]   = '\0';
-	s_packets_topic[sizeof(s_packets_topic) - 1] = '\0';
+	mqtt_publisher_set_topics(status_topic, packets_topic);  /* ZTC */
 
 	/* Thread is already created by K_THREAD_DEFINE — nothing more to do. */
 	LOG_INF("MQTT publisher ready (client_id=%s)", s_client_id);
+}
+
+/* ZTC */
+void mqtt_publisher_set_topics(const char *status_topic, const char *packets_topic)
+{
+	k_mutex_lock(&s_topics_lock, K_FOREVER);
+	strncpy(s_next_status_topic, status_topic, sizeof(s_next_status_topic) - 1);
+	strncpy(s_next_packets_topic, packets_topic, sizeof(s_next_packets_topic) - 1);
+	k_mutex_unlock(&s_topics_lock);
 }
 
 char *mqtt_publisher_stage(size_t *size)
