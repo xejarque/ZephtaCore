@@ -239,7 +239,7 @@ void RepeaterMesh::bbsSyncLoop()
 		for (unsigned i = 0; i < bbs::SYNC_LINKS; ++i) {
 			const auto& link = _bbs_sync.links[i];
 			const auto& pull = _bbs_sync.pulls[i];
-			if (link.board && pull.link >= 0 && link.route.known() &&
+			if (link.board && pull.link >= 0 && link.route.trusted() &&
 			    link.timing.turn(now, true, true, false) == Turn::Go) {
 				has_active_round = true;
 				break;
@@ -266,7 +266,7 @@ void RepeaterMesh::bbsSyncLoop()
 		auto& link = _bbs_sync.links[index];
 		auto& pull = _bbs_sync.pulls[index];
 		if (!link.board) continue;
-		const bool routed = link.route.known();
+		const bool routed = link.route.trusted();
 		const bool in_round = pull.link >= 0 && routed;
 		const auto turn = link.timing.turn(now, routed, in_round,
 						   !_bbs_sync.util.below(now, BUSY_PERCENT));
@@ -334,7 +334,7 @@ uint32_t RepeaterMesh::bbsSyncDeadline() const
 	} else if (_bbs_sync.active < 0) {
 		for (const auto& link : _bbs_sync.links) {
 			if (!link.board) continue;
-			uint64_t ready = link.timing.ready(link.route.known());
+			uint64_t ready = link.timing.ready(link.route.trusted());
 			if (ready < _bbs_sync.radio_due) ready = _bbs_sync.radio_due;
 			if (ready < due) due = ready;
 		}

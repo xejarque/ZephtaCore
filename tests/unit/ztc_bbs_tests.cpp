@@ -5422,7 +5422,44 @@ TEST(bbs_sync_peer_route, "ZTC-BBS-SYNC-014", "A Discover gives a first route, n
 	CHECK(!r.lost() && !r.known());
 
 	/* A direct neighbour has an empty path, which is a route. */
-	CHECK(r.offer(heard, 0x40) && r.known() && r.len == 0x40);
+	PeerRoute direct;
+	CHECK(direct.offer(heard, 0x40) && direct.known() && direct.len == 0x40);
+}
+
+TEST(bbs_sync_route_recordings, "ZTC-BBS-SYNC-015", "Recorded Discovers sent again and again hold a round on false routes once, then our own Discover goes out")
+{
+	using bbs::sync::PeerRoute;
+	const uint8_t one = 0x01;
+	const uint8_t good[] = {0xAA}, fake1[] = {0x11}, fake2[] = {0x22};
+
+	/* The first one is taken, for lack of anything better. Another comes while it is tried. */
+	PeerRoute r;
+	CHECK(r.offer(fake1, one) && r.trusted());
+	CHECK(!r.offer(fake2, one));
+	CHECK(!r.lost() && !r.known());
+
+	/* From here one can still answer the peer, but neither starts a round nor stops our Discover. */
+	CHECK(!r.offer(fake1, one) && r.known() && !r.trusted());
+	CHECK(!r.offer(fake2, one) && !r.trusted());
+	r.proven();
+	r.set(good, one);
+	CHECK(r.trusted() && r.path[0] == 0xAA);
+
+	/* A route that worked and fails gives way to the one kept, once. */
+	CHECK(!r.offer(fake1, one));
+	CHECK(r.lost() && r.trusted() && r.path[0] == 0x11);
+	CHECK(!r.offer(fake2, one));
+	CHECK(!r.lost() && !r.known());
+
+	/* Our Discover got no answer either: the way heard meanwhile stays, to answer the peer and for the next round. */
+	CHECK(!r.offer(fake1, one));
+	CHECK(!r.lost() && r.trusted() && r.path[0] == 0x11);
+	CHECK(!r.lost() && !r.known());
+	/* With nothing heard while our Discover waits, the next one offered is taken. */
+	CHECK(!r.lost() && !r.known());
+	CHECK(r.offer(fake2, one) && r.trusted());
+	r.proven();
+	CHECK(!r.lost() && r.offer(fake1, one));
 }
 
 TEST(bbs_reply_retry_unopened, "ZTC-BBS-101", "A Meshtastic text its node could not open is sent again with a new packet id, and no ACK of the old one clears it")
