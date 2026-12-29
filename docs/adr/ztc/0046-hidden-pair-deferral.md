@@ -30,6 +30,10 @@ As in the study, §4 (`zephcore/helpers/HiddenPeers.h`, fork file):
    NADD's hash over the one-byte identity and `Packet::calculatePacketHash()`, so both ends compute the same. A peer that
    already sent the packet does not count (open question 1).
 
+The node yielded to may be the one the flood is for, which answers instead of forwarding. The BBS sync answer to a relayed
+`Discover` therefore also waits out one deferral (`bbs::sync::routeDelayMs()`, ztc ADR 0047, `ZTC-HIDDEN-010`); without
+that, the forward that yielded reached the relay together with the answer about half of the time.
+
 Equal bytes, a flood heard from its origin, directs, retries after a busy channel and every role but the repeater are
 unchanged. Nothing is cancelled and nothing is sent.
 
@@ -119,4 +123,4 @@ of the other (open question 3). Both cases fail and stay in the suite as they ar
 - Cost on the RAK4631 repeater: +768 B flash, +512 B RAM. No heap. One more SHA-256 of the payload per flood forward.
 - Anyone who keeps forging paths can make a repeater yield: it delays a forward by one airtime, it never drops it.
 - Seams: `RepeaterMesh.{h,cpp}` (`logRx()`, `getRetransmitDelay()`), listed in `docs/zephtacore/UPSTREAM_SYNC.md`.
-  Host tests `ZTC-HIDDEN-001`..`-009` (`tests/unit/ztc_hidden_peers_tests.cpp`).
+  Host tests `ZTC-HIDDEN-001`..`-010` (`tests/unit/ztc_hidden_peers_tests.cpp`).

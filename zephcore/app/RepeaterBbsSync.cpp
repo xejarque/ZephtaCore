@@ -408,8 +408,8 @@ void RepeaterMesh::bbsSyncRequest(int index, mesh::Packet* packet, Op op, uint64
 				_bbs_sync.active = -1;
 			}
 		}
-		delay_ms = routeDelayMs(_radio->getLbtSlotMs() * lbtWindowSlots(),
-					_radio->getEstAirtimeFor(packet->getRawLength() + hash));
+		delay_ms = routeDelayMs(_radio->getLbtSlotMs(), lbtWindowSlots(),
+					_radio->getEstAirtimeFor(packet->getRawLength() + hash), count);
 		op = Route;
 		break;
 	}

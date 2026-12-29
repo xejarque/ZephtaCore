@@ -29,6 +29,8 @@ only pushes posts to its logged-in clients, one every 1.2 s.
 - **The answer to a discovery flood waits** until a forward of that flood by the asker's neighbours has ended: their
   LBT window plus the airtime of the forward, 490 ms at SF7/62.5 kHz CR 4/6 and 990 ms at SF8 CR 4/8, and never less
   than MeshCore's `SERVER_RESPONSE_DELAY` (300 ms, repeater-v1.19.0). At both presets every forward ends after 300 ms.
+  A flood that was already relayed when it arrived may be forwarded by a node that yields to a hidden peer
+  (ztc ADR 0046), so the answer waits that deferral out too: 1010 ms and 2030 ms in all (added 2026-12-29).
 
 ## Why 10 %
 

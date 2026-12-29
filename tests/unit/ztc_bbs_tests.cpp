@@ -3924,7 +3924,7 @@ TEST(bbs_sync_route_delay, "ZTC-BBS-SYNC-011", "The answer to a flood starts aft
 	for (const auto& radio : radios) {
 		for (float contention : {-1.0f, 12.0f, 64.0f}) {
 			const uint32_t window = radio.slot * mesh::lbtBackoffSlots(contention);
-			const uint32_t delay = routeDelayMs(window, radio.airtime);
+			const uint32_t delay = routeDelayMs(radio.slot, mesh::lbtBackoffSlots(contention), radio.airtime, 0);
 			CHECK(delay >= 300);
 			for (uint32_t draw = 0; draw < 64; ++draw) {
 				CHECK(mesh::lbtBackoffDelayMs(window, radio.slot, draw) + radio.airtime <= delay);
@@ -3933,7 +3933,7 @@ TEST(bbs_sync_route_delay, "ZTC-BBS-SYNC-011", "The answer to a flood starts aft
 		// MeshCore's 300 ms alone end before the last forward on both mesh presets.
 		CHECK((radio.slot * LBT_BACKOFF_SLOTS + radio.airtime <= ROUTE_DELAY_MS) == radio.fits_300);
 	}
-	CHECK(routeDelayMs(60000, 60000) == UINT16_MAX);
+	CHECK(routeDelayMs(1000, 60, 60000, 0) == UINT16_MAX);
 }
 
 TEST(bbs_sync_discover_restart, "ZTC-BBS-SYNC-012", "Restarting a pull on peer Discover clears stale paging and fragment state")

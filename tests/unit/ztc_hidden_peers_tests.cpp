@@ -1,6 +1,7 @@
 // helpers/HiddenPeers.h: hidden-pair deferral of flood forwards (ztc ADR 0046).
 #include "test.h"
 #include <helpers/HiddenPeers.h>
+#include "bbs/BbsSync.h"
 #include <mesh/LbtBackoff.h>
 #include <cstring>
 #include <initializer_list>
@@ -235,4 +236,30 @@ TEST(hidden_peers_delay, "ZTC-HIDDEN-007", "With equal windows the one that yiel
             CHECK(start == other_end + 3 * p.slot);
         }
     }
+}
+
+TEST(hidden_peers_route, "ZTC-HIDDEN-010", "The BBS sync answer to a relayed Discover starts after a forward that yields to the answering node has ended") {
+    constexpr uint8_t S = R2;                                            // answers, hidden from R1; X relayed the Discover to both
+    mesh::HiddenPeers t;
+    learn(t, R1, S);
+    const struct { uint32_t airtime, slot; } presets[] = {{300, 12}, {673, 20}};  // SF7/62.5 CR 4/6, SF8/62.5 CR 4/8
+    unsigned yielded = 0, overlaps = 0;
+    for (auto p : presets) {
+        for (uint32_t w : {uint32_t(LBT_BACKOFF_SLOTS), uint32_t(LBT_BACKOFF_SLOTS_MAX)}) {
+            const uint32_t route = bbs::sync::routeDelayMs(p.slot, w, p.airtime, 1);
+            for (uint32_t b = 0; b < 200; b++) {
+                uint8_t h[MAX_HASH_SIZE];
+                pktHash(b, h);
+                const bool y = t.shouldYield(X, h, R1, NOW);
+                const uint32_t start = mesh::lbtBackoffDelayMs(w * p.slot, p.slot, b) +
+                                       (y ? mesh::HiddenPeers::yieldDelayMs(p.airtime, w, p.slot) : 0);
+                yielded += y;
+                overlaps += start + p.airtime > route;
+            }
+            // Heard from the asker itself: its forwarders never yield, so there is nothing more to wait for.
+            CHECK(bbs::sync::routeDelayMs(p.slot, w, p.airtime, 0) == w * p.slot + p.airtime);
+        }
+    }
+    CHECK(yielded > 0);
+    CHECK(overlaps == 0);
 }

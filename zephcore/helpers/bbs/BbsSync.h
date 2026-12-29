@@ -8,6 +8,7 @@
 #include "BbsTypes.h"
 #include <mesh/Packet.h>
 #include "../AdvertJitter.h"
+#include "../HiddenPeers.h"
 #include "../UTF8Helpers.h"
 
 namespace bbs::sync {
@@ -232,9 +233,11 @@ constexpr uint32_t ROUTE_DELAY_MS = 300;
 
 // Wait before Route, the only answer to a flood. The asker's neighbours forward that flood meanwhile, and one that
 // does not hear us would reach the asker together with Route: let the last slot of their window and the frame pass.
-inline uint16_t routeDelayMs(uint32_t window_ms, uint32_t forward_airtime_ms)
+// hops: of the flood as received. From the first one on, a forwarder may also wait out a hidden peer (ztc ADR 0046).
+inline uint16_t routeDelayMs(uint32_t slot_ms, uint32_t window_slots, uint32_t forward_airtime_ms, unsigned hops)
 {
-	const uint32_t busy = window_ms + forward_airtime_ms;
+	uint32_t busy = slot_ms * window_slots + forward_airtime_ms;
+	if (hops) busy += mesh::HiddenPeers::yieldDelayMs(forward_airtime_ms, window_slots, slot_ms);
 	return busy <= ROUTE_DELAY_MS ? ROUTE_DELAY_MS : busy < UINT16_MAX ? busy : UINT16_MAX;
 }
 
