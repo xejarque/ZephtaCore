@@ -1,6 +1,6 @@
 # ADR 0050 — Contact shared secrets live in a small cache
 
-Status: accepted.
+Status: accepted; amended 2026-12-29 (sync 1.19.2).
 
 ## Context
 
@@ -28,3 +28,9 @@ contact's public key, and is never stored in `contacts3` or sent anywhere.
   talking to more than 16 peers in turn recomputes more often.
 - The pointer `getSharedSecret` returns is valid until the next call; every caller uses it at once.
 - On air, companion protocol and the `contacts3` format are unchanged.
+
+## Amendment (1.19.2)
+
+ZephCore 1.19.2 has its own `SharedSecretCache` (header only, 8 entries, emptied on a new identity). The fork takes
+it and drops its copy, `CONFIG_ZEPHCORE_SECRET_CACHE_SIZE` and the PSRAM placement. A node talking to more than 8
+peers in turn recomputes.

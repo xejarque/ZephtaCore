@@ -512,25 +512,18 @@ void ZephyrDataStore::loadContacts(DataStoreHost *host)
 		LOG_ERR("loadContacts: migration of %s incomplete", path);
 	}
 
-	/* ZTC: the sink notes a table that is full, which is not a read error. */
-	struct LoadCtx {
-		DataStoreHost *host;
-		bool full;
-	} load = { host, false };
 	auto sink = [](void *ctx, const uint8_t *rec) -> bool {
-		LoadCtx *l = static_cast<LoadCtx *>(ctx);
 		ContactInfo c;
 
 		record_to_contact(rec, c);
-		l->full = !l->host->onContactLoaded(c);
-		return !l->full;
+		return static_cast<DataStoreHost *>(ctx)->onContactLoaded(c);
 	};
-	uint32_t count = zephcore_chunks_load(path, CONTACT_DATA_SZ, sink, &load);
+	uint32_t count = zephcore_chunks_load(path, CONTACT_DATA_SZ, sink, host);
 	uint32_t stored;
 
 	/* ZTC: never save over contacts that were not read. A migration still pending keeps
 	 * them at path, and the save finishes it first. */
-	if (!load.full && !zephcore_fs_exists(path) &&
+	if (!zephcore_fs_exists(path) &&
 	    (!contact_chunks_count(path, CONTACT_DATA_SZ, &stored) || count < stored)) {
 		_contacts_unread = true;
 	}
@@ -563,7 +556,7 @@ static bool next_contact_record(void *ctx, uint32_t *pos, uint8_t *rec)
 	return false;
 }
 
-bool ZephyrDataStore::saveContacts(DataStoreHost *host)
+bool ZephyrDataStore::saveContacts(DataStoreHost *host, struct zephcore_chunks_step *step)  /* ZTC: bool */
 {
 	const char *path = contactsFile();
 	ContactSource src = { host, {} };
@@ -573,9 +566,13 @@ bool ZephyrDataStore::saveContacts(DataStoreHost *host)
 		LOG_ERR("saveContacts: refused, %s was not read", path);
 		return false;
 	}
-	if (!zephcore_chunks_save(path, CONTACT_DATA_SZ, next_contact_record, &src, &written)) {
+	if (!zephcore_chunks_save(path, CONTACT_DATA_SZ, next_contact_record, &src, &written,
+				  step)) {
 		LOG_ERR("saveContacts: saving %s failed", path);
 		return false;
+	}
+	if (step && step->idx) {
+		return true;  /* ZTC */
 	}
 	LOG_INF("saveContacts: saved %u contacts to %s (%u bytes)", (unsigned)written, path,
 		(unsigned)(written * CONTACT_DATA_SZ));
@@ -762,18 +759,6 @@ uint32_t ZephyrDataStore::getStorageTotalKb() const
 	const char *mp = _has_ext_fs ? EXT_MNT_POINT : MNT_POINT;
 	struct fs_statvfs sbuf;
 	if (fs_statvfs(mp, &sbuf) != 0) {
-		return 0;
-	}
-	return (sbuf.f_blocks * sbuf.f_frsize) / 1024;
-}
-
-uint32_t ZephyrDataStore::getExternalStorageKb() const
-{
-	if (!_has_ext_fs) {
-		return 0;
-	}
-	struct fs_statvfs sbuf;
-	if (fs_statvfs(EXT_MNT_POINT, &sbuf) < 0) {
 		return 0;
 	}
 	return (sbuf.f_blocks * sbuf.f_frsize) / 1024;

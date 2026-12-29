@@ -90,6 +90,8 @@ bool zephcore_ble_is_advertising(void);
 
 /** The pairing passkey from the next pairing on; one not of six digits = the build's. */
 void zephcore_ble_set_passkey(uint32_t passkey);
+
+/** ZTC: the passkey in use, to show it (ztc ADR 0053). */
 uint32_t zephcore_ble_get_passkey(void);
 
 /**

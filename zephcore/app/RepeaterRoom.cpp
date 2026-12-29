@@ -40,10 +40,10 @@ static_assert(vroom::ROLE_ADMIN == PERM_ACL_ADMIN, "vroom admin role mismatch");
 
 #define RESP_SERVER_LOGIN_OK        0
 
-#define CLI_REPLY_DELAY_MILLIS      600
+#define CLI_REPLY_DELAY_MILLIS      0   // the reply queues behind its last ACK at the same priority
 #define LAZY_CONTACTS_WRITE_DELAY   5000
-#define SERVER_RESPONSE_DELAY       300
-#define TXT_ACK_DELAY               200
+#define SERVER_RESPONSE_DELAY       0
+#define TXT_ACK_DELAY               0
 
 #define PUSH_NOTIFY_DELAY_MILLIS    1000
 #define SYNC_PUSH_INTERVAL          1200
@@ -373,7 +373,8 @@ void RepeaterMesh::onAckRecv(mesh::Packet *packet, uint32_t ack_crc)
 	}
 }
 
-int RepeaterMesh::roomHandleRequest(ClientInfo *sender, uint32_t sender_timestamp, uint8_t *payload, size_t payload_len)
+int RepeaterMesh::roomHandleRequest(ClientInfo *sender, uint32_t sender_timestamp, uint8_t *payload, size_t payload_len,
+				    size_t max_len)
 {
 	if (payload_len == 0) {
 		return 0;
@@ -407,7 +408,7 @@ int RepeaterMesh::roomHandleRequest(ClientInfo *sender, uint32_t sender_timestam
 
 	if (payload[0] == REQ_TYPE_GET_TELEMETRY_DATA && payload_len >= 2) {
 		uint8_t perm_mask = ~(payload[1]);
-		telemetry.reset();
+		telemetry.reset(max_len - 4);
 		telemetry.addVoltage(TELEM_CHANNEL_SELF, (float)_board.getBattMilliVolts() / 1000.0f);
 		if ((sender->permissions & PERM_ACL_ROLE_MASK) == PERM_ACL_GUEST) {
 			perm_mask = 0x00;
@@ -428,7 +429,7 @@ int RepeaterMesh::roomHandleRequest(ClientInfo *sender, uint32_t sender_timestam
 	if (payload[0] == REQ_TYPE_GET_ACCESS_LIST && sender->isAdmin() && payload_len >= 3) {
 		if (payload[1] == 0 && payload[2] == 0) {
 			uint8_t ofs = 4;
-			for (int i = 0; i < _room_acl.getNumClients() && (size_t)(ofs + 7) <= sizeof(reply_data) - 4; i++) {
+			for (int i = 0; i < _room_acl.getNumClients() && (size_t)(ofs + 7) <= max_len; i++) {
 				ClientInfo *c = _room_acl.getClientByIdx(i);
 				if (c->permissions == 0) {
 					continue;
@@ -446,7 +447,7 @@ int RepeaterMesh::roomHandleRequest(ClientInfo *sender, uint32_t sender_timestam
 		vroom::formatRoomName(_prefs.node_name, _prefs.vroom.access, room_name, sizeof(room_name));
 		snprintf((char *)&reply_data[4], sizeof(reply_data) - 4, "%s\n%s\n%s",
 			 FIRMWARE_VERSION, room_name, _prefs.owner_info);
-		return 4 + strlen((char *)&reply_data[4]);
+		return 4 + StrHelper::utf8CutLen((char *)&reply_data[4], max_len - 4);
 	}
 
 	return 0;
@@ -543,10 +544,9 @@ void RepeaterMesh::onSecondaryAnonDataRecv(mesh::Packet *packet, const uint8_t *
 		}
 		memcpy(client->shared_secret, secret, PUB_KEY_SIZE);
 
-		const bool persist = (perms != PERM_ACL_GUEST);
-		if (persist && (client->permissions != prev_perms ||
-				client->extra.room.sync_since != prev_sync_since ||
-				secret_changed)) {
+		if (roomSaveFilter(client) && (client->permissions != prev_perms ||
+					       client->extra.room.sync_since != prev_sync_since ||
+					       secret_changed)) {
 			if (client->isAdmin()) {
 				roomSaveAcl();
 			} else if (!_room_dirty_acl_expiry) {
@@ -794,7 +794,8 @@ void RepeaterMesh::onSecondaryPeerDataRecv(mesh::Packet *packet, uint8_t type, i
 				}
 			}
 		} else {
-			int reply_len = roomHandleRequest(client, sender_timestamp, &data[4], len - 4);
+			int reply_len = roomHandleRequest(client, sender_timestamp, &data[4], len - 4,
+							  mesh::maxReplyLen(packet));
 			if (reply_len > 0) {
 				if (packet->isRouteFlood()) {
 					mesh::Packet *path = createPathReturnFrom(
@@ -858,6 +859,9 @@ void RepeaterMesh::roomLoop()
 			}
 		}
 
+		if (_room_next_client_idx >= _room_acl.getNumClients()) {
+			_room_next_client_idx = 0;  // the last entry was deleted
+		}
 		ClientInfo *client = _room_acl.getClientByIdx(_room_next_client_idx);
 		bool did_push = false;
 		if (client->extra.room.pending_ack == 0 &&

@@ -705,7 +705,7 @@ CompanionMesh::AckEntry *CompanionMesh::mtPendingAck(uint32_t node, uint32_t id)
 	for (auto &e : _ack_table) {
 		uint32_t to;
 		const ContactInfo *ci = e.active && e.expected_ack == id
-					    ? lookupContactByPubKey(e.peer_key, sizeof(e.peer_key))
+					    ? lookupContactByPubKey(e.pub_key, sizeof(e.pub_key))
 					    : nullptr;
 
 		if (ci != nullptr && mtNodeOf(*ci, to) && to == node) {
@@ -1013,7 +1013,7 @@ bool CompanionMesh::mtSendDirectText(const ContactInfo &contact, uint32_t timest
 					used->lastmod = getRTCClock()->getCurrentTime();
 					markContactsDirty(false);
 				}
-				addPendingAck(h.id, contact);
+				addPendingAck(h.id, contact, false, 0);
 				_mt_direct.note(node, timestamp, h.id);
 			}
 			ack = h.id;

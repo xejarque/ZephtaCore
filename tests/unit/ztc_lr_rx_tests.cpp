@@ -29,38 +29,28 @@ enum lora_radio_op { LORA_RADIO_OP_NONE, LORA_RADIO_OP_CAD, LORA_RADIO_OP_TX, LO
 struct Common { int lock; lora_radio_op op; };
 
 namespace lr11 {
-enum { LR11XX_STATUS_OK, LR11XX_HAL_STATUS_OK = 0, LR11XX_SYSTEM_STANDBY_CFG_RC, LR11XX_SYSTEM_CHIP_MODE_RX,
-	LR11XX_RADIO_RX_DUTY_CYCLE_MODE_RX };
+enum { LR11XX_STATUS_OK, LR11XX_HAL_STATUS_OK = 0, LR11XX_SYSTEM_STANDBY_CFG_RC };
 enum { LR11XX_SYSTEM_IRQ_RX_DONE = 1, LR11XX_SYSTEM_IRQ_CRC_ERROR = 2, LR11XX_SYSTEM_IRQ_HEADER_ERROR = 4,
 	LR11XX_SYSTEM_IRQ_ALL_MASK = 255 };
 typedef int lr11xx_status_t;
-typedef struct { int chip_mode; } lr11xx_system_stat2_t;
 typedef struct { uint8_t pld_len_in_bytes, buffer_start_pointer; } lr11xx_radio_rx_buffer_status_t;
 struct lr11xx_config {};
 struct lr11xx_data {
 	Common common;
 	int hal_ctx, last_snr_x4;
 	uint32_t last_irq_raw;
-	bool rx_boost_enabled, rx_boost_applied, in_standby;
+	bool in_standby;
 };
 struct device { lr11xx_data *data; const lr11xx_config *config; };
-int calls, fail_at, boost, rx_entries;
+int calls, fail_at;
 int bus() { return ++calls == fail_at; }
-int lr11xx_radio_cfg_rx_boosted(void *, bool on) { if (bus()) return 1; boost = on; return 0; }
-int lr11xx_rx_enter_standby(lr11xx_data *) { return 0; }
-int lr11xx_apply_modem_config(lr11xx_data *, const lr11xx_config *, bool) { return 0; }
-int lr11xx_radio_set_rx_with_timeout_in_rtc_step(void *, uint32_t) { rx_entries++; return 0; }
-int lr11xx_radio_set_rx_duty_cycle_with_timings_in_rtc_step(void *, uint32_t, uint32_t, int) { rx_entries++; return 0; }
-int lr11xx_system_get_status(void *, void *, lr11xx_system_stat2_t *s2, void *) { s2->chip_mode = LR11XX_SYSTEM_CHIP_MODE_RX; return 0; }
-int lr11xx_system_set_standby(void *, int) { return 0; }
+int lr11xx_standby(lr11xx_data *) { return 0; }
 int lr11xx_system_clear_irq_status(void *, uint32_t) { return 0; }
 int lr11xx_regmem_clear_rxbuffer(void *) { return 0; }
 bool lr11xx_rx_header_lacks_crc(lr11xx_data *) { return false; }
 int lr11xx_radio_get_rx_buffer_status(void *, lr11xx_radio_rx_buffer_status_t *s) { if (bus()) return 1; *s = {3, 0}; return 0; }
 int lr11xx_hal_read(void *, const uint8_t *, int, uint8_t *raw, int) { if (bus()) return 3; raw[0] = 100; raw[1] = 40; return 0; }
 int lr11xx_regmem_read_buffer8(void *, uint8_t *buf, uint8_t, int len) { if (bus()) return 1; memset(buf, 0xA5, len); return 0; }
-static int lr11xx_rx_start(const struct device *dev, bool continuous);
-void lora_radio_rx_restart(const struct device *dev) { lr11xx_rx_start(dev, true); }
 #include "ztc_lr11_rx.inc"
 } // namespace lr11
 
@@ -86,6 +76,7 @@ int lr20xx_rx_path_for(uint32_t freq) { return freq >= 1500000000u; }
 int lr20xx_radio_common_set_rx_path(void *, int, int mode) { if (bus()) return 1; boost = mode == LR20XX_RADIO_COMMON_RX_PATH_BOOST_MODE_7; return 0; }
 int lr20xx_system_clear_irq_status(void *, uint32_t) { return 0; }
 int lr20xx_system_set_standby_mode(void *, int) { return 0; }
+int lr20xx_standby(lr20xx_data *) { return 0; }
 int lr20xx_radio_lora_set_syncword(void *, uint8_t) { return 0; }
 void lr20xx_apply_side_detectors(lr20xx_data *, bool) {}
 void lr20xx_set_pkt_params(lr20xx_data *, int, bool) {}
@@ -128,33 +119,6 @@ TEST(boost_adapter, "ZTC-LRRX-001", "RX boost changed while transmitting reaches
 	r._ops.set_rx_boost = nullptr;
 	r.told = -1;
 	CHECK(!r.setRxBoost(true) && r.told == -1);
-}
-
-TEST(boost_lr11xx, "ZTC-LRRX-002", "LR11xx: RX boost changed outside a reception, off included, is written once at the next RX entry") {
-	using namespace lr11;
-	const lr11xx_config cfg;
-	for (bool duty : {false, true}) {
-		for (bool on : {false, true}) {
-			lr11xx_data d = {};
-			const struct device dev = {&d, &cfg};
-			auto enter = [&] { return duty ? lr11xx_rx_duty_cycle_start(&dev, 1000, 1000) : lr11xx_rx_start(&dev, true); };
-			d.rx_boost_enabled = d.rx_boost_applied = !on;
-			d.rx_boost_applied = true;
-			boost = !on;
-			fail_at = calls = 0;
-			d.common.op = LORA_RADIO_OP_CAD;
-			lr11xx_set_rx_boost(&dev, on);
-			CHECK(boost == !on && calls == 0);
-			d.common.op = duty ? LORA_RADIO_OP_RX_DUTY_CYCLE : LORA_RADIO_OP_RX;
-			fail_at = 1;  /* the write fails: said, and written at the next entry */
-			CHECK(enter() == -EIO && boost == !on);
-			CHECK(enter() == 0 && boost == on && calls == 2);
-			CHECK(enter() == 0 && calls == 2);
-			lr11xx_set_rx_boost(&dev, !on);  /* in a reception: at once */
-			CHECK(boost == !on && calls == 3);
-			CHECK(enter() == 0 && calls == 3);
-		}
-	}
 }
 
 TEST(boost_lr20xx, "ZTC-LRRX-003", "LR20xx: RX boost changed during a CAD is written when the reception resumes, once") {

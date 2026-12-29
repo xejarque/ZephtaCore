@@ -102,6 +102,9 @@ uint32_t StaticPoolPacketManager::getOutboundSchedule(int i) const {
 bool StaticPoolPacketManager::rescheduleOutbound(int i, uint32_t new_scheduled_for) {  // ZTC
   return send_queue.reschedule(i, new_scheduled_for);
 }
+uint8_t StaticPoolPacketManager::getOutboundPriority(int i) const {
+  return send_queue.priorityAt(i);
+}
 uint8_t StaticPoolPacketManager::peekNextOutboundPriority(uint32_t now) const {
   return send_queue.peekPriority(now);
 }

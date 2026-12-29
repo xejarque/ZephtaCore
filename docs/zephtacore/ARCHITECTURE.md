@@ -33,7 +33,7 @@ native radio, an async reception whose interrupt status cannot be read or cleare
 
 ## 6.2 CompanionMesh
 
-- **Offline queue** (`helpers/OfflineQueue.h`, pure code, host tested): frames packed in a byte budget, each one length byte plus its bytes (at most `MAX_FRAME_SIZE`, 176), with a peek/confirm pattern (survives BLE drops); `CONFIG_ZEPHCORE_OFFLINE_QUEUE_BYTES`, default 22656 B, at least 128 frames (lowered on RAM-bound boards, ztc ADR 0030). A confirmed frame only moves the start; the frames are moved down when a new one needs the room at the end or one in the middle is dropped. When the queue is full the oldest channel messages are dropped until the new frame fits, as upstream drops its oldest channel message; when all of them would not make room, the new frame is discarded and never one that has not been sent, so a full queue can cost the newcomer but not the head of a running sync.
+- **Offline queue** (`helpers/OfflineQueue.h`, upstream's byte ring, host tested): length-prefixed frames of at most `MAX_FRAME_SIZE` (176; upstream cuts at 172), with a peek/confirm pattern (survives BLE drops). The fork sizes it in bytes: `CONFIG_ZEPHCORE_OFFLINE_QUEUE_BYTES`, default 22656 B, at least 128 frames (lowered on RAM-bound boards, ztc ADR 0030). When it is full the oldest channel message is dropped, else the oldest message; dropping the sent, unconfirmed head ends its confirm.
 
 The notices of the v-contact ride the same queue, bounded by `CONFIG_ZEPHCORE_OFFLINE_QUEUE_BYTES`.
 

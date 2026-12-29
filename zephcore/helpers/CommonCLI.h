@@ -43,6 +43,8 @@ public:
 	virtual bool savePrefs() = 0;
 	/* ZTC: repeater logins made with the old read-only password lose that role. */
 	virtual void onReadOnlyPasswordChanged() {}
+	/* After `set name`: publish it where it shows outside the mesh. */
+	virtual void onNodeNameChanged() {}
 	virtual const char* getFirmwareVer() = 0;
 	virtual const char* getBuildDate() = 0;
 	virtual const char* getRole() = 0;
@@ -100,7 +102,6 @@ public:
 	virtual bool handleBbsCommand(uint32_t sender_timestamp, const char* command, char* reply) {
 		(void)sender_timestamp; (void)command; (void)reply; return false;
 	}
-	virtual void onNodeNameChanged() {}
 	virtual void formatMcNeighbours(char* reply, size_t cap, size_t page, bool recent) { (void)cap; (void)page; (void)recent; strcpy(reply, "not available"); }
 	virtual void formatMtNeighbours(char* reply, size_t cap, size_t page, bool recent) { (void)cap; (void)page; (void)recent; strcpy(reply, "not available"); }
 	virtual int formatTxStallStatus(char* buf, int cap) { (void)buf; (void)cap; return 0; }

@@ -311,7 +311,9 @@ bool RepeaterMesh::onRecvForeign(const uint8_t raw[], int len, float snr, float 
 {
 	(void)rssi;
 	_mt_screen.setNow((uint32_t)_ms->getMillis());
-	const mt::RxResult r = _mtport.onFrame(raw, len, snr, _mt_sink, MtRelayPort::policyFor(_prefs.mt));
+	MtRelayPort::Policy policy = MtRelayPort::policyFor(_prefs.mt);
+	policy.no_repeat = low_battery_eco_active();  /* eco: repeating is off (ADR 0020) */
+	const mt::RxResult r = _mtport.onFrame(raw, len, snr, _mt_sink, policy);
 	mt::Header h;
 
 	if (r != mt::RX_NOT_MESHTASTIC && r != mt::RX_IGNORED && mt::parseHeader(raw, (size_t)len, h)) {

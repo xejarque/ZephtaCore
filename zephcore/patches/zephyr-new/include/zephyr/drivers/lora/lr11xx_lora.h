@@ -39,16 +39,14 @@ uint32_t lr11xx_get_wakeup_time_us(const struct device *dev);
 uint32_t lr11xx_get_dc_timeout_restarts(const struct device *dev);
 void lr11xx_reset_dc_timeout_restarts(const struct device *dev);
 
-/* Redo the frequency-dependent calibrations after temperature drift. When it
- * runs it leaves the driver out of RX, so the caller must restart it; false
- * means nothing was calibrated (mutex busy, RX in flight, or radio busy). */
-/* ZTC: RADIO-6 */
-bool lr11xx_recalibrate(const struct device *dev);
+/* Redo the frequency-dependent calibrations after temperature drift. Leaves the
+ * driver out of RX: the caller must restart it. -EBUSY: not done,
+ * the radio was in use. */
+int lr11xx_recalibrate(const struct device *dev);
 
-/* ZTC: dual-protocol RX/TX sync words, per-frame TX preamble, TX abort */
+/* ZTC: dual-protocol RX/TX sync words, per-frame TX preamble */
 void lr11xx_set_sync_words(const struct device *dev, uint8_t rx, uint8_t tx);
 void lr11xx_set_tx_preamble_len(const struct device *dev, uint16_t len);
-int lr11xx_abort_tx(const struct device *dev);
 
 /* SNR of the last received packet in quarter dB (the RX callback carries
  * whole dB). Valid inside that callback, for the packet it is delivering. */

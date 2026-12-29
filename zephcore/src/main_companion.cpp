@@ -35,7 +35,7 @@ LOG_MODULE_REGISTER(zephcore_main, CONFIG_ZEPHCORE_MAIN_LOG_LEVEL);
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
 #include "display.h"
 #endif
-#include "oled_power.h"
+#include "boot_prefs.h"
 #include "led_gate.h"
 #include "buzzer_gate.h"
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
@@ -78,21 +78,25 @@ LOG_MODULE_REGISTER(zephcore_main, CONFIG_ZEPHCORE_MAIN_LOG_LEVEL);
 #endif
 #endif
 
-/* ZTC: the companion's wire port (ZephyrCompanionUSB.cpp backend selection) is the console. */
-#if DT_HAS_CHOSEN(zephyr_console) && DT_HAS_CHOSEN(zephcore_companion_uart)
-#define COMPANION_PORT_IS_CONSOLE DT_SAME_NODE(DT_CHOSEN(zephyr_console), DT_CHOSEN(zephcore_companion_uart))
-#elif DT_HAS_CHOSEN(zephyr_console)
-#define COMPANION_PORT_IS_CONSOLE DT_NODE_HAS_COMPAT(DT_CHOSEN(zephyr_console), zephyr_cdc_acm_uart)
-#else
-#define COMPANION_PORT_IS_CONSOLE 0
-#endif
-
 #if IS_ENABLED(CONFIG_ZEPHCORE_PACKET_LOGGING)
 /* helpers/PacketLog.h hook, a no-op here: packet_logging.conf is for the
  * repeater, room server and observer consoles. A companion's USB port carries
  * the binary app protocol, and its text CLI echoes through its own TX ring
  * (adapters/usb/ZephyrCompanionUSB.cpp). */
 extern "C" void zc_console_line_start(void) {}
+#endif
+
+/* The console is the companion port, picked as adapters/usb/ZephyrCompanionUSB.cpp
+ * picks it: its printk text would reach the app inside the binary frames. */
+#if DT_HAS_CHOSEN(zephyr_console) && DT_HAS_CHOSEN(zephcore_companion_uart)
+#define COMPANION_PORT_IS_CONSOLE \
+	DT_SAME_NODE(DT_CHOSEN(zephyr_console), DT_CHOSEN(zephcore_companion_uart))
+#elif DT_HAS_CHOSEN(zephyr_console) && DT_HAS_COMPAT_STATUS_OKAY(zephyr_cdc_acm_uart) && \
+	(IS_ENABLED(CONFIG_USB_CDC_ACM) || IS_ENABLED(CONFIG_USBD_CDC_ACM_CLASS))
+#define COMPANION_PORT_IS_CONSOLE \
+	DT_SAME_NODE(DT_CHOSEN(zephyr_console), DT_COMPAT_GET_ANY_STATUS_OKAY(zephyr_cdc_acm_uart))
+#else
+#define COMPANION_PORT_IS_CONSOLE 0
 #endif
 
 /* Without this a BLE controller assert freezes the CPU at top IRQ priority
@@ -518,6 +522,10 @@ static void mesh_event_loop(void)
 			       MESH_EVENT_BLE_RX | MESH_EVENT_TX_DRAIN |
 			       MESH_EVENT_HOUSEKEEPING | MESH_EVENT_BBS_BIT))) {  /* ZTC */
 			companion_mesh_ptr->loop();
+			if (companion_mesh_ptr->contactsSaveDue()) {
+				/* The next chunk file, after whatever arrived meanwhile. */
+				k_event_post(&mesh_events, MESH_EVENT_TX_DRAIN);
+			}
 		}
 
 		if (events & MESH_EVENT_HOUSEKEEPING) {
@@ -991,11 +999,7 @@ static void gps_fix_callback(double lat, double lon, int64_t utc_time)
 		struct gps_position gpos;
 
 		gps_get_position(&gpos);
-		int32_t lat_mdeg = (int32_t)(lat * 1000.0);
-		int32_t lon_mdeg = (int32_t)(lon * 1000.0);
-
-		ui_set_gps_data(true, (uint8_t)gpos.satellites,
-				lat_mdeg, lon_mdeg, gpos.altitude_mm);
+		ui_set_gps_satellites((uint8_t)gpos.satellites);
 	}
 #else
 	ARG_UNUSED(lat);
@@ -1089,13 +1093,10 @@ int main(void)
 		}
 	}
 
-	/* Buttons, buzzer, display; without a display UI, put any OLED to sleep. */
+	/* Buttons, buzzer, display */
 	ui_init();
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DESIGN_JOYSTICK)
 	joystick_ui_hooks_register(&joystick_ui_task, joystick_signal_refresh, joystick_signal_tx);
-#endif
-#if !IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
-	oled_sleep();
 #endif
 
 	if (gps_is_available()) {
@@ -1172,10 +1173,10 @@ int main(void)
 	}
 #endif
 
-	/* First boot generates the identity (ZephyrRNG::generateFirstBootIdentity). */
+	/* First boot generates the identity (ZephyrRNG::generateFirstBootIdentity).
+	 * Its seed report stays off the console when that is the companion port. */
 	mesh::LocalIdentity self_identity;
 	if (!data_store.loadMainIdentity(self_identity)) {
-		/* ZTC: the seed report is printk text; keep it off a console that is the app's port. */
 		mesh::ZephyrRNG::setSeedHealthQuiet(COMPANION_PORT_IS_CONSOLE);
 		mesh::ZephyrRNG::generateFirstBootIdentity(self_identity);
 		data_store.saveMainIdentity(self_identity);
@@ -1246,65 +1247,11 @@ int main(void)
 	ui_play_startup_chime();
 #endif
 
-	/* Straight to the LED gate: it also governs the TX LED and exists in every
-	 * build, UI or not. */
-	bool leds_off = companion_mesh.prefs.leds_disabled != 0;
-	zephcore_leds_set_disabled(leds_off);
-	zephcore_leds_set_radio_mode(companion_mesh.prefs.leds_radio_mode);
-	zephcore_leds_set_hb_mode(companion_mesh.prefs.leds_hb_mode);
-	zephcore_led_set_brightness_pct(companion_mesh.prefs.led_brightness);
-	ui_set_heartbeat_led(!leds_off);
-	LOG_INF("LEDs: %s (from prefs)", leds_off ? "disabled" : "enabled");
+	apply_boot_prefs(&companion_mesh.prefs, BOOT_GPS_POSITION);
+	ui_set_heartbeat_led(companion_mesh.prefs.leds_disabled == 0);
 
-	/* The GPS is powered at boot: match its power to prefs, then start the
-	 * state machine if enabled. */
-	if (gps_is_available()) {
-#ifdef CONFIG_ZEPHCORE_GPS_GUARD
-		/* No reference on a companion: its lat/lon follows the GPS. */
-		gps_guard_set_enabled(companion_mesh.prefs.gps_guard != 0);
-		if (companion_mesh.prefs.gps_fence >= 0) {
-			gps_guard_set_fence((uint32_t)companion_mesh.prefs.gps_fence);
-		}
-#endif
-		if (companion_mesh.prefs.gps_first_fix >= 0) {
-			gps_set_first_fix_timeout_sec((uint32_t)companion_mesh.prefs.gps_first_fix);
-		}
-		gps_set_poll_interval_sec(companion_mesh.prefs.gps_interval);
-		gps_set_standby_max_sec(companion_mesh.prefs.gps_standby_max);
-		gps_ensure_power_state(companion_mesh.prefs.gps_enabled);
-
-		if (companion_mesh.prefs.gps_enabled) {
-			LOG_INF("GPS: Restoring enabled state from prefs");
-			gps_enable(true);
-		}
-	}
-
-	/* Apply RX boost and duty cycle from prefs */
-	lora_radio.setRxBoost(companion_mesh.prefs.rx_boost != 0);
-	lora_radio.setFemRxEnable(companion_mesh.prefs.fem_rxgain != 0);
-	lora_radio.enableRxDutyCycle(companion_mesh.prefs.rx_duty_cycle != 0);
-	lora_radio.setCadParams(companion_mesh.prefs.cad_auto != 0,
-				companion_mesh.prefs.cad_offset,
-				companion_mesh.prefs.probe_interval,
-				companion_mesh.prefs.cad_busycap,
-				companion_mesh.prefs.cad_base);
-	/* Persist the (offset, base) in force if setCadParams() re-anchored it
-	 * across a base-table change, so the next upgrade has an anchor too. */
-	if (companion_mesh.prefs.cad_base != lora_radio.cadBasePeak() ||
-	    companion_mesh.prefs.cad_offset != lora_radio.getCadOffset()) {
-		companion_mesh.prefs.cad_offset = lora_radio.getCadOffset();
-		companion_mesh.prefs.cad_base = lora_radio.cadBasePeak();
+	if (lora_radio.applyBootPrefs()) {
 		data_store.savePrefs(companion_mesh.prefs);
-	}
-
-	/* LR2021 side detectors (multi-SF RX). A set rejected for the current
-	 * SF/BW leaves them off; other radios report them unsupported. */
-	{
-		uint8_t n = 0;
-		while (n < EXTRA_SF_MAX && companion_mesh.prefs.extra_sf[n] != 0) n++;
-		if (n > 0 && !lora_radio.configSideDetectors(companion_mesh.prefs.extra_sf, n)) {
-			LOG_WRN("extra.sf %u SFs rejected for current SF/BW — side detectors off", n);
-		}
 	}
 	ui_push_radio_state(lora_radio);  /* side detectors changed the runtime state */
 

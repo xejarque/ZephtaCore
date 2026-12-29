@@ -1,0 +1,41 @@
+# ZephCore 1.19.1 sync exceptions; see sync-1.19.1.md.
+line | README.md | ESP32 family | Generated board table; the new release adds a board.
+line | docs/ARCHITECTURE.md | Roles that keep nothing on `/ext` put the flash | Same sentence, with the roles and the function upstream now names.
+line | docs/ARCHITECTURE.md | contacts3.N | The store is upstream's contacts3.NNN (ztc ADR 0032).
+line | docs/ARCHITECTURE.md | still performs a factory wipe. Repeater, room server and observer | Same sentence, plus the sensor role.
+line | docs/ARCHITECTURE.md | among *those three* | Four roles now.
+line | docs/DESIGN.md | and ZephtaCore fork decisions in | Same sentence, after upstream's new ADR 0017.
+line | docs/adr/ztc/0032-contacts-in-chunk-files.md | - | The ADR is amended: upstream's store, with migration.
+line | docs/adr/ztc/README.md | Companion contacts in one-block chunk files | Same row, amended decision.
+line | docs/zephtacore/UPSTREAM_SYNC.md | - | Seam rows extended, new version and sync log link.
+line | docs/zephtacore/README.md | hears only weak Meshtastic. | Same sentence, with the 2026-12-17 measurement.
+line | docs/zephtacore/BBS_SYNC.md | `DISCOVERY_MS` | Same row, with the effect of the 1.19.1 dead-pair filter.
+line | docs/zephtacore/sync-1.18.3.md | sync-audit-allow.txt | Link only.
+line | docs/zephtacore/sync-audit-allow.txt | - | One allow file per sync; the 1.19.0 one is sync-audit-1.19.0-allow.txt.
+line | tests/support/zephyr/sys/crc.h | - | Upstream's stub and support/crc32_ieee.c compute the same CRC.
+line | tests/CMakeLists.ztc.cmake | unit/ztc_contact_chunks_tests.cpp | Moved to the LittleFS test binary.
+line | tests/unit/ztc_contact_chunks_tests.cpp | - | Rewritten for the conversion to upstream's store, on real LittleFS.
+test | - | ZTC-CCHUNK- | The fork's store is gone; upstream's UNIT-CHUNK-* cover the store, ZTC-CCHUNK-* the conversion.
+line | zephcore/CMakeLists.txt | set(ZEPHCORE_FIRMWARE_VERSION | New fork version.
+line | zephcore/adapters/datastore/ContactChunks.h | - | The fork's store is replaced by upstream's ZephyrFsChunks (ztc ADR 0032).
+line | zephcore/adapters/datastore/ZephyrDataStore.cpp | - | Same: every line reported is of the fork's old store. Reviewed one by one 2026-12-17.
+line | zephcore/adapters/datastore/ZephyrDataStore.h | - | Same.
+line | zephcore/app/RepeaterMesh.cpp | _filter.matches(packet) | Upstream removed the old FwdFilter API; the dead-pair filter acts in allowPacketForward().
+line | zephcore/patches/zephyr/0003-lora-sx126x-native.patch | - | Patch re-cut on the new Zephyr: hunk headers, and the airtime the driver now takes from lora_radio.c with the TX preamble.
+line | zephcore/zephtacore.cmake | CONFIG_ZEPHCORE_ROLE_FORWARDER | Same conditions, plus the sensor role.
+upline | README.md | ESP32 family | The fork publishes fewer ESP32 boards.
+upline | docs/ARCHITECTURE.md | contacts3.NNN | Same row, plus the conversion of the fork's chunks.
+upline | docs/ARCHITECTURE.md | ZephyrDataStore::hasPrefs() | The fork keeps volumes on a role change (ztc ADR 0042).
+upline | docs/ARCHITECTURE.md | crowds out writes. Repeater, room server, sensor | Same.
+upline | docs/ARCHITECTURE.md | and observer share `/lfs/repeater/` | Same; the fork's text names the sensor too.
+upline | docs/DESIGN.md | the sensor role (0017). | The sentence goes on with the fork's ADRs.
+upline | zephcore/CMakeLists.txt | set(ZEPHCORE_FIRMWARE_VERSION | The fork sets 1.19.1-ztc.1.
+upline | zephcore/adapters/datastore/ZephyrDataStore.cpp | onContactLoaded(c); | The sink also notes a full table (unread-contact guard).
+upline | zephcore/adapters/datastore/ZephyrDataStore.cpp | zephcore_chunks_load(path | Same.
+upline | zephcore/app/SensorMesh.* | savePrefs() | bool savePrefs(), the fork's CommonCLICallbacks.
+upline | zephcore/patches/zephyr/0003-lora-sx126x-native.patch | - | Hunk headers, and the tx parameter of sx126x_set_configured_packet_params().
+upline | zephcore/app/SensorMesh.h | formatNeighborsReply | Takes the reply size, the fork's CommonCLICallbacks.
+line | docs/zephtacore/ARCHITECTURE.md | Keys, ACKs and NAKs follow Meshtastic's | Same paragraph; the RAM key cache is ztc ADR 0032, not 0033.
+line | docs/zephtacore/ARCHITECTURE.md | - **Contacts**: 350 by default | Same clause, with upstream's chunk store and the 1.19.0 rename (ztc ADR 0032).
+line | zephcore/app/RepeaterMesh.cpp | FwdFilter::isAddressedTo(packet, _room_id.pub_key[0])) return false; | Moved to addressedToVirtual(), also used by the dead-pair filter.
+line | zephcore/app/RepeaterMesh.cpp | FwdFilter::isAddressedTo(packet, _bbs_id.pub_key[0])) return false; | Moved to addressedToVirtual(), also used by the dead-pair filter.

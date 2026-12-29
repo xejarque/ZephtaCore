@@ -107,7 +107,7 @@ struct lr11xx_data {
 	struct k_work_q dio1_wq;
 
 	bool rx_boost_enabled;
-	bool rx_boost_applied;  /* the chip's RX boost register holds rx_boost_enabled */
+	bool rx_boost_applied;  /* what the chip has; a reset turns it off */
 
 	/* The chip is known to be in STDBY_RC (a packet ended the reception, or
 	 * a standby was issued), so the next RX entry needs no SetStandby. */
@@ -458,22 +458,55 @@ static void lr11xx_dio1_callback(void *user_data)
 	lora_radio_irq(dev);
 }
 
-/* Standby wakes the chip from any sleep, and is the sanctioned end of a duty
- * cycle (UM §7.2.6). A chip that will not take it gets a hardware reset. */
-static int lr11xx_rx_prepare(const struct device *dev);
+/* Standby from any state, sleep included. An NSS edge that meets a duty cycle
+ * falling asleep is lost, and can cancel the cycle's own wake-up too: the chip
+ * then sleeps on, BUSY high, until it is woken again. So the mode is checked
+ * and the standby sent once more. LLD 04 §23. */
+static lr11xx_status_t lr11xx_standby(struct lr11xx_data *data)
+{
+	struct lr11xx_hal_context *ctx = &data->hal_ctx;
+	lr11xx_system_stat2_t s2;
+	bool done = false;
 
+	data->in_standby = true;
+
+	for (int i = 0; i < 2 && !done; i++) {
+		/* BUSY is also high while a command runs, and a wake-up edge then
+		 * is a malformed command: only a BUSY that outlasts one is sleep */
+		ctx->radio_is_sleeping =
+			!WAIT_FOR(gpio_pin_get_dt(&ctx->busy) == 0, 1000, k_busy_wait(10));
+		ctx->waking = (i == 0);
+		done = lr11xx_system_set_standby(ctx, LR11XX_SYSTEM_STANDBY_CFG_RC) ==
+			       LR11XX_STATUS_OK &&
+		       lr11xx_system_get_status(ctx, NULL, &s2, NULL) == LR11XX_STATUS_OK &&
+		       s2.chip_mode == LR11XX_SYSTEM_CHIP_MODE_STBY_RC;
+	}
+	ctx->waking = false;
+
+	return done ? LR11XX_STATUS_OK : LR11XX_STATUS_ERROR;
+}
+
+/* Standby is the sanctioned end of a duty cycle (UM §7.2.6). A chip that will
+ * not take it gets a hardware reset. */
 static int lr11xx_wake(const struct device *dev)
 {
 	struct lr11xx_data *data = dev->data;
 	const struct lr11xx_config *cfg = dev->config;
 
-	data->hal_ctx.radio_is_sleeping = true;
-	if (lr11xx_system_set_standby(&data->hal_ctx, LR11XX_SYSTEM_STANDBY_CFG_RC) !=
-	    LR11XX_STATUS_OK) {
+	if (lr11xx_standby(data) != LR11XX_STATUS_OK) {
 		LOG_ERR("standby failed — triggering HW reset");
 		lr11xx_hardware_reset(data, cfg);
+		/* ZTC: a reception taken over goes on, so it needs its modem
+		 * configuration back. */
 		if (op_is_rx(data->common.op)) {
-			return lr11xx_rx_prepare(dev);
+			data->in_standby = true;
+			int ret = lr11xx_apply_modem_config(data, cfg, false);
+
+			if (ret == 0 && data->rx_boost_enabled) {
+				lr11xx_radio_cfg_rx_boosted(&data->hal_ctx, true);
+				data->rx_boost_applied = true;
+			}
+			return ret;
 		}
 	}
 	data->in_standby = true;
@@ -481,12 +514,11 @@ static int lr11xx_wake(const struct device *dev)
 }
 
 /* At rest the chip stays in STDBY_RC, where every operation leaves it */
-static int lr11xx_sleep(const struct device *dev)
+static void lr11xx_idle(const struct device *dev)
 {
 	struct lr11xx_data *data = dev->data;
 
 	data->in_standby = true;
-	return 0;
 }
 
 static int lr11xx_stop(const struct device *dev, enum lora_radio_op op)
@@ -494,9 +526,7 @@ static int lr11xx_stop(const struct device *dev, enum lora_radio_op op)
 	struct lr11xx_data *data = dev->data;
 
 	ARG_UNUSED(op);
-	data->in_standby = true;
-	return lr11xx_status(lr11xx_system_set_standby(&data->hal_ctx,
-						       LR11XX_SYSTEM_STANDBY_CFG_RC));
+	return lr11xx_status(lr11xx_standby(data));
 }
 
 /* CMD_ERROR goes with every partial clear: the LR1110 sets it whenever
@@ -591,6 +621,8 @@ static int lr11xx_irq_get(const struct device *dev, uint32_t *irq_out)
 	return 0;
 }
 
+static int lr11xx_rx_prepare(const struct device *dev);
+
 /* Hardware reset, then back to the operation in flight: a reception is
  * re-entered, anything else ends. Lock held. */
 static void lr11xx_recover(const struct device *dev)
@@ -684,11 +716,17 @@ out:
 	return ret;
 }
 
-/* Set the radio up for the receptions that follow: the RX modem config. */
+/* Set the radio up for the receptions that follow: the RX modem config, and
+ * RX boost, written once. Not re-applied per re-arm: the LR11xx retains its
+ * configuration across the duty-cycle sleep (UM §7.2.6); only the SX126x
+ * needs a retention list. Do not port that fix here by analogy. */
 static int lr11xx_rx_prepare(const struct device *dev)
 {
 	struct lr11xx_data *data = dev->data;
 	const struct lr11xx_config *cfg = dev->config;
+
+	/* A reception from rest: nothing else resets a chip that stopped answering */
+	lr11xx_wake(dev);
 
 	lr11xx_system_clear_irq_status(&data->hal_ctx, LR11XX_SYSTEM_IRQ_ALL_MASK);
 	/* ZTC: RX shares the checked modem configuration. */
@@ -697,48 +735,20 @@ static int lr11xx_rx_prepare(const struct device *dev)
 		return ret;
 	}
 
-	return 0;
-}
-
-/* RX boost, on or off, written once after a change or a reset, at the RX entry
- * that follows, in standby. Not re-applied per re-arm: the LR11xx retains its
- * configuration across the duty-cycle sleep (UM §7.2.6); only the SX126x
- * needs a retention list. Do not port that fix here by analogy. */
-static int lr11xx_rx_boost_sync(struct lr11xx_data *data)
-{
-	int ret;
-
-	if (data->rx_boost_applied) {
-		return 0;
+	if (data->rx_boost_applied != data->rx_boost_enabled) {
+		lr11xx_radio_cfg_rx_boosted(&data->hal_ctx, data->rx_boost_enabled);
+		data->rx_boost_applied = data->rx_boost_enabled;
 	}
-	ret = lr11xx_status(lr11xx_radio_cfg_rx_boosted(&data->hal_ctx, data->rx_boost_enabled));
-	data->rx_boost_applied = ret == 0;
-	return ret;
+
+	return 0;
 }
 
 /* Out of whatever the chip is doing, unless it is known to be in standby
  * already (after a packet the loop falls back to STDBY_RC): free on the
- * per-packet path, and the remedy UM §7.2.6 prescribes where a duty cycle may
- * still run. A chip that rejects it will not take a reception either. */
+ * per-packet path. A chip that will not go will not take a reception either. */
 static int lr11xx_rx_enter_standby(struct lr11xx_data *data)
 {
-	lr11xx_system_stat1_t s1 = { 0 };
-
-	if (data->in_standby) {
-		return 0;
-	}
-
-	lr11xx_system_set_standby(&data->hal_ctx, LR11XX_SYSTEM_STANDBY_CFG_RC);
-	data->in_standby = true;
-
-	/* Safe to poll: the standby ended any live cycle */
-	if (lr11xx_system_get_status(&data->hal_ctx, &s1, NULL, NULL) == LR11XX_STATUS_OK &&
-	    s1.command_status != LR11XX_SYSTEM_CMD_STATUS_OK &&
-	    s1.command_status != LR11XX_SYSTEM_CMD_STATUS_DATA) {
-		LOG_WRN("standby rejected (cmd=%d) before RX entry", (int)s1.command_status);
-		return -EIO;
-	}
-	return 0;
+	return data->in_standby ? 0 : lr11xx_status(lr11xx_standby(data));
 }
 
 /* Listen for one packet, or until stopped when continuous. RX entry is checked, as no
@@ -755,9 +765,6 @@ static int lr11xx_rx_start(const struct device *dev, bool continuous)
 	int ret;
 
 	ret = lr11xx_rx_enter_standby(data);
-	if (ret == 0) {
-		ret = lr11xx_rx_boost_sync(data);
-	}
 	if (ret < 0) {
 		return ret;
 	}
@@ -815,9 +822,6 @@ static int lr11xx_rx_duty_cycle_start(const struct device *dev, uint32_t rx_us,
 	slp_steps = CLAMP(slp_steps, 1U, 0x00FFFFFFU);
 
 	ret = lr11xx_rx_enter_standby(data);
-	if (ret == 0) {
-		ret = lr11xx_rx_boost_sync(data);
-	}
 	if (ret < 0) {
 		return ret;
 	}
@@ -896,8 +900,7 @@ static int lr11xx_rx_read(const struct device *dev, uint32_t irq, uint8_t *buf, 
 	 * and the RX buffer base shifts 4 bytes per packet until cleared
 	 * (RadioLib does the same clear). */
 	if (data->last_irq_raw & LR11XX_SYSTEM_IRQ_HEADER_ERROR) {
-		lr11xx_system_set_standby(ctx, LR11XX_SYSTEM_STANDBY_CFG_RC);
-		data->in_standby = true;
+		lr11xx_standby(data);
 	}
 	lr11xx_regmem_clear_rxbuffer(ctx);
 
@@ -1055,9 +1058,9 @@ static bool lr11xx_dc_rx_in_flight(const struct device *dev)
 }
 
 /* Bracket for reading RSSI in a reception. Any NSS edge in the duty-cycle
- * sleep phase silently ends the cycle (UM §7.2.6) and BUSY cannot tell sleep
- * from Rx on this family, so a duty cycle is stood down into continuous Rx
- * for the reading, after the front-end settle; lr11xx_rssi_end() re-arms it.
+ * sleep phase silently ends the cycle (UM §7.2.6), so a duty cycle is stood
+ * down into continuous Rx for the reading, after the front-end settle;
+ * lr11xx_rssi_end() re-arms it.
  * False when there is nothing to read. Lock held. LLD 04 §13. */
 static bool lr11xx_survey_late(struct lr11xx_data *data)
 {
@@ -1087,7 +1090,7 @@ static bool lr11xx_rssi_begin(const struct device *dev)
 	}
 #endif
 
-	if (lr11xx_system_set_standby(&data->hal_ctx, LR11XX_SYSTEM_STANDBY_CFG_RC) != LR11XX_STATUS_OK ||
+	if (lr11xx_standby(data) != LR11XX_STATUS_OK ||
 	    lr11xx_radio_set_rx_with_timeout_in_rtc_step(&data->hal_ctx, 0xFFFFFF) != LR11XX_STATUS_OK) {
 		lr11xx_recover(dev);  /* ZTC: the chip may have left RX */
 		return false;
@@ -1204,7 +1207,7 @@ int lr11xx_get_rssi_burst(const struct device *dev, int16_t *out, int n,
 }
 
 /* Payload phase from the DIO1-stamped latch; with a duty cycle armed that is
- * the only answer (no bus access, and BUSY is high in sleep and in Rx). */
+ * the only answer (no bus access). */
 bool lr11xx_is_receiving(const struct device *dev)
 {
 	return lora_radio_zc_is_receiving(dev);
@@ -1263,21 +1266,17 @@ void lr11xx_set_rx_boost(const struct device *dev, bool enable)
 		bool dc = data->common.op == LORA_RADIO_OP_RX_DUTY_CYCLE;
 
 		if (dc) {
-			lr11xx_system_set_standby(&data->hal_ctx, LR11XX_SYSTEM_STANDBY_CFG_RC);
-			data->in_standby = true;
+			lr11xx_standby(data);
 		}
-		/* A failed write is repeated at the next RX entry */
-		data->rx_boost_applied = lr11xx_radio_cfg_rx_boosted(&data->hal_ctx, enable) ==
-					 LR11XX_STATUS_OK;
+		lr11xx_radio_cfg_rx_boosted(&data->hal_ctx, enable);
 		/* Clear spurious CMD_ERROR from SetRxBoosted (FW artifact) */
 		lr11xx_system_clear_irq_status(&data->hal_ctx, LR11XX_SYSTEM_IRQ_ALL_MASK);
+		data->rx_boost_applied = enable;
 		if (dc) {
 			lora_radio_rx_restart(dev);
 		}
-	} else {
-		/* Applied at the next RX entry, with the radio configured */
-		data->rx_boost_applied = false;
 	}
+	/* Otherwise lr11xx_rx_prepare() writes it, with the radio configured */
 	k_mutex_unlock(&data->common.lock);
 }
 
@@ -1321,29 +1320,26 @@ static void lr11xx_recalibrate_locked(struct lr11xx_data *data)
 	data->in_standby = true;
 }
 
-/* Redo the frequency-dependent calibrations after temperature drift. Not
- * an AGC reset: that is an SX126x remedy, and on this part it cost packets.
- * Ends the reception; the caller re-enters it with startReceive().
- * ZTC: RADIO-6 — returns whether calibration actually ran. */
-bool lr11xx_recalibrate(const struct device *dev)
+/* Redo the frequency-dependent calibrations after temperature drift.
+ * Ends the reception; the caller re-enters it with startReceive(). */
+int lr11xx_recalibrate(const struct device *dev)
 {
 	struct lr11xx_data *data = dev->data;
 
 	if (!data->common.configured) {
-		return false;
+		return -EBUSY;
 	}
 
-	/* Bounded, for the same reason sx126x_reset_agc() bounds its own: a long
-	 * packet holds this lock for its full airtime, and K_FOREVER would stall
-	 * the dispatcher thread for all of it. */
+	/* Bounded: a long packet holds this lock for its full airtime, and
+	 * K_FOREVER would stall the dispatcher thread for all of it. */
 	if (k_mutex_lock(&data->common.lock, K_MSEC(50)) != 0) {
 		LOG_DBG("recalibrate: lock busy, deferring");
-		return false;
+		return -EBUSY;
 	}
 	if (lr11xx_dc_rx_in_flight(dev)) {
 		LOG_DBG("recalibrate: reception in flight, deferring");
 		k_mutex_unlock(&data->common.lock);
-		return false;
+		return -EBUSY;
 	}
 
 	lora_radio_zc_recv_async(dev, NULL, NULL);
@@ -1351,17 +1347,17 @@ bool lr11xx_recalibrate(const struct device *dev)
 	if (lora_radio_op_begin(dev, LORA_RADIO_OP_CONFIG) < 0) {
 		LOG_DBG("recalibrate: radio busy, deferring");
 		k_mutex_unlock(&data->common.lock);
-		return false;
+		return -EBUSY;
 	}
 
 	lr11xx_recalibrate_locked(data);
 
 	lora_radio_op_end(dev, 0);
 	k_mutex_unlock(&data->common.lock);
-	return true;
+	return 0;
 }
 
-/* ZTC: dual-protocol RX/TX sync words, per-frame TX preamble, TX abort */
+/* ZTC: dual-protocol RX/TX sync words and per-frame TX preamble */
 void lr11xx_set_sync_words(const struct device *dev, uint8_t rx, uint8_t tx)
 {
 	struct lr11xx_data *data = dev->data;
@@ -1379,11 +1375,6 @@ void lr11xx_set_tx_preamble_len(const struct device *dev, uint16_t len)
 	k_mutex_lock(&data->common.lock, K_FOREVER);
 	data->tx_preamble_len = len;
 	k_mutex_unlock(&data->common.lock);
-}
-
-int lr11xx_abort_tx(const struct device *dev)
-{
-	return lora_radio_zc_abort_tx(dev);
 }
 
 uint8_t lr11xx_cad_peak_min(void)
@@ -1518,11 +1509,10 @@ static const struct lora_radio_ops lr11xx_radio_ops = {
 	.irq_rx_done = LR11XX_SYSTEM_IRQ_RX_DONE | LR11XX_SYSTEM_IRQ_CRC_ERROR |
 		       LR11XX_SYSTEM_IRQ_HEADER_ERROR,
 	.irq_timeout = LR11XX_SYSTEM_IRQ_TIMEOUT,
-	.sleeps = false,
 	.rx_rearm_before_callback = true,
 	.rx_errors = true,
 	.wake = lr11xx_wake,
-	.sleep = lr11xx_sleep,
+	.idle = lr11xx_idle,
 	.stop = lr11xx_stop,
 	.irq_get = lr11xx_irq_get,
 	.irq_rearm = lr11xx_irq_rearm,
@@ -1755,6 +1745,9 @@ static int lr11xx_apply_config(const struct device *dev, const void *cfg_in)
 	uint16_t freq_mhz = config->frequency / 1000000;
 
 	memcpy(&data->modem_cfg, config, sizeof(*config));
+
+	/* As in rx_prepare: a chip that stopped answering would fail here first */
+	lr11xx_wake(dev);
 
 	/* Tight ±2 MHz image calibration for the configured frequency; the modem
 	 * parameters themselves are written at RX and TX entry */

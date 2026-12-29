@@ -154,32 +154,6 @@ TEST(bbs_service_retention, "ZTC-CHAT-006", "Rooms and BBS contacts survive repl
 	CHECK(f.mesh.addContact(c));
 }
 
-TEST(secret_cache, "ZTC-CHAT-007", "A contact's shared secret comes from the LRU cache: equal to X25519, kept while used, recomputed after eviction or a new own key") {
-    uint8_t seed[SEED_SIZE];
-    mesh::LocalIdentity self, other_self, peers[CONFIG_ZEPHCORE_SECRET_CACHE_SIZE + 1];
-    memset(seed, 1, sizeof(seed)); self.fromSeed(seed);
-    memset(seed, 2, sizeof(seed)); other_self.fromSeed(seed);
-    for (int i = 0; i <= CONFIG_ZEPHCORE_SECRET_CACHE_SIZE; i++) { memset(seed, 10 + i, sizeof(seed)); peers[i].fromSeed(seed); }
-    ContactInfo c{};
-    auto secret_of = [&](const mesh::LocalIdentity &us, int i) {
-        c.id = mesh::Identity(peers[i].pub_key);
-        uint8_t expect[PUB_KEY_SIZE]; us.calcSharedSecret(expect, peers[i].pub_key);
-        CHECK(memcmp(c.getSharedSecret(us), expect, PUB_KEY_SIZE) == 0);
-    };
-    for (int i = 0; i < CONFIG_ZEPHCORE_SECRET_CACHE_SIZE; i++) secret_of(self, i);
-    uint32_t n = sharedSecretComputations();
-    secret_of(self, 0);                                   // a hit, and now the most recent
-    CHECK(sharedSecretComputations() == n);
-    secret_of(self, CONFIG_ZEPHCORE_SECRET_CACHE_SIZE);   // replaces peer 1, the least recent
-    CHECK(sharedSecretComputations() == n + 1);
-    secret_of(self, 0);
-    CHECK(sharedSecretComputations() == n + 1);
-    secret_of(self, 1);
-    CHECK(sharedSecretComputations() == n + 2);
-    secret_of(other_self, 0);                             // a new own key empties the cache
-    CHECK(sharedSecretComputations() == n + 3);
-}
-
 namespace {
 ContactInfo numbered(int n, uint32_t heard, uint32_t mt_node = 0, uint8_t flags = 0) {
     ContactInfo c{};
@@ -212,6 +186,19 @@ TEST(full_table_foreign_first, "ZTC-CHAT-008", "A full table drops the bridge co
     CHECK(!holds(f.mesh, 3) && holds(f.mesh, 901));
     CHECK(holds(f.mesh, 1) && holds(f.mesh, 2));
     CHECK(f.mesh.overwritten == 2 && f.mesh.getNumContacts() == MAX_CONTACTS);
+}
+
+TEST(stored_table_foreign_first, "ZTC-CHAT-012", "Loading more contacts than the table holds drops bridge contacts before MeshCore ones, favourites kept") {
+    ChatFixture f;
+    f.mesh.addStoredContact(numbered(1, 10));               // oldest of all, MeshCore
+    f.mesh.addStoredContact(numbered(2, 20, 7, 0x01));      // a favourite bridge contact
+    f.mesh.addStoredContact(numbered(3, 500, 8));           // newest, bridge
+    for (int i = 4; i <= MAX_CONTACTS; ++i) f.mesh.addStoredContact(numbered(i, 100));
+    f.mesh.addStoredContact(numbered(900, 50));
+    CHECK(!holds(f.mesh, 3) && holds(f.mesh, 900));
+    f.mesh.addStoredContact(numbered(901, 600, 11));        // a bridge contact does not push a MeshCore one out
+    CHECK(!holds(f.mesh, 901));
+    CHECK(holds(f.mesh, 1) && holds(f.mesh, 2) && f.mesh.getNumContacts() == MAX_CONTACTS);
 }
 
 TEST(full_table_no_foreign, "ZTC-CHAT-009", "With no bridge contact to drop, a full table behaves as upstream: refused, or the oldest with overwrite on") {

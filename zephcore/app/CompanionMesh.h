@@ -123,7 +123,7 @@ public:
 	void begin();
 	void loop();
 
-	int getOfflineQueueCount() const { return _offline_queue.count(); }  /* ZTC */
+	int getOfflineQueueCount() const { return _offline_queue.count(); }
 
 	/* The one self-advert path (app command and UI buttons alike), so every
 	 * advert honours the location policy, path-hash mode and default scope.
@@ -133,6 +133,26 @@ public:
 	void formatMcNeighbours(char *reply, size_t cap, size_t page, bool recent);
 	/* ZTC: The dashboard page: the best neighbours of each side, and the Meshtastic counters and setup. */
 	void fillDashboardSides(struct ui_dash &d);
+
+	/* Set and save the node name; Bluetooth and the v-contact follow. */
+	void setNodeName(const char *name, size_t nlen);
+	/* The saved name to BLE and to the app's v-contact. */
+	void publishNodeName();
+
+	/* Remove a contact and its stored advert, and save. False if unknown. */
+	bool deleteContact(const uint8_t *pub_key);
+	/* ZTC: such a contact has no MeshCore path: its path field holds its key (MtContactKey.h). */
+	bool isMeshtasticContact(const ContactInfo &c) override
+	{
+#if IS_ENABLED(CONFIG_ZEPHTACORE_MESHTASTIC)
+		uint32_t node;
+
+		return mtNodeOf(c, node);
+#else
+		(void)c;
+		return false;
+#endif
+	}
 
 	/* One companion-protocol frame from the app; true if handled. */
 	bool handleCmdFrame(const uint8_t *data, size_t len);
@@ -182,9 +202,6 @@ public:
 
 	/* Streams the contact dump; call each loop. True while contacts remain. */
 	bool continueContactIteration();
-
-	/* ZTC: removes a contact and what is stored with it; false when unknown. */
-	bool deleteContact(const uint8_t *pub_key);
 
 	/* On disconnect: nobody to send CONTACT_END to. */
 	void cancelContactIterator() { _contact_iter_active = false; }
@@ -239,6 +256,9 @@ public:
 	void noteGPSTimeSync() { _timesync.noteGPSSync((uint32_t)(k_uptime_get() / 1000)); }
 	/* From the housekeeping event: loop() only runs on packet events. */
 	void timeSyncTick();
+
+	/* The lazy contacts save is due or half done: loop() wants another pass. */
+	bool contactsSaveDue() const;
 
 	/* Write out any lazily-deferred contacts/channels now. Main thread only;
 	 * every reboot and power-off path reaches it through
@@ -567,17 +587,18 @@ private:
 	uint32_t _contact_iter_lastmod;
 	uint32_t _contact_iter_since;  /* only contacts with lastmod > this */
 
-	/* ZTC: Byte-sized offline message queue */
-	OfflineQueue<OFFLINE_QUEUE_BYTES, MAX_FRAME_SIZE> _offline_queue;
+	/* Messages waiting for the app */
+	/* ZTC: a byte budget (ztc ADR 0030), and frames are not cut at 172 */
+	OfflineQueue<OFFLINE_QUEUE_BYTES / (MAX_FRAME_SIZE + 1), MAX_FRAME_SIZE> _offline_queue;
 	bool _sync_pending;  /* the last peeked message is not yet ACKed by the app */
 
 	struct AckEntry {
 		uint32_t expected_ack;
 		uint32_t sent_time;
-		uint8_t peer_key[PUB_KEY_SIZE];  /* ZTC: not a table index, removals shift the table */
-		bool active;
-		bool direct;      /* sent over the contact's stored route */
-		bool missed;      /* its wait ran out, counted against that route */
+		uint8_t pub_key[6];  /* the contact's, first bytes */
+		bool active : 1;
+		bool direct : 1;  /* sent over the contact's stored route */
+		bool missed : 1;  /* its wait ran out, counted against that route */
 		uint32_t route_fp;  /* routeFingerprint() of that route */
 		uint32_t wait_ms;   /* the est_timeout given to the app */
 	};
@@ -610,6 +631,7 @@ private:
 
 	/* Lazy contacts/channels writes */
 	int64_t _dirty_contacts_expiry;
+	struct zephcore_chunks_step _contacts_step = {};  /* contacts save under way */
 	int64_t _dirty_channels_expiry;
 	static constexpr int64_t LAZY_WRITE_DELAY_MS = 5000;  /* as upstream */
 
@@ -620,7 +642,7 @@ private:
 
 	void markContactsDirty(bool substantive = true);
 	void markChannelsDirty();
-	bool flushDirtyContacts();  /* ZTC: false when changes are still not saved */
+	void flushDirtyContacts();
 	void flushDirtyChannels();
 
 	/* What the contact record held before the advert being processed, so
@@ -656,20 +678,11 @@ public:
 	void clearJoystickPingTag()            { _pending_joystick_ping_tag = 0; }
 	void setJoystickAdminTag(uint32_t tag) { _pending_joystick_admin_tag = tag; }
 	void clearJoystickAdminTag()           { _pending_joystick_admin_tag = 0; }
-	/* The joystick UI clears a stale out_path_len on its fallback flood. */
+	/* A login sent from the screen: its answer is matched like the app's. */
+	void setPendingLogin(const uint8_t *pub_key) { memcpy(&_pending_login, pub_key, 4); }
+	/* The joystick UI edits contacts and channels in place. */
 	void markContactsDirtyPublic() { markContactsDirty(); }
-	/* ZTC: such a contact has no MeshCore path: its path field holds its key (MtContactKey.h). */
-	bool isMeshtasticContact(const ContactInfo &c) override
-	{
-#if IS_ENABLED(CONFIG_ZEPHTACORE_MESHTASTIC)
-		uint32_t node;
-
-		return mtNodeOf(c, node);
-#else
-		(void)c;
-		return false;
-#endif
-	}
+	void markChannelsDirtyPublic() { markChannelsDirty(); }
 private:
 #endif
 
@@ -823,9 +836,8 @@ private:
 	/* Chunks `text` into v-contact messages on the offline queue. */
 	void vcontactQueueText(const char *text);
 
-	void addPendingAck(uint32_t expected, const ContactInfo &peer, bool direct = false,  /* ZTC */
-			   uint32_t wait_ms = 0);
-	bool findAndRemoveAck(uint32_t ack, AckEntry &out);  /* ZTC */
+	void addPendingAck(uint32_t expected, const ContactInfo &to, bool direct, uint32_t wait_ms);
+	bool findAndRemoveAck(uint32_t ack, AckEntry *out);
 	void countMissedAcks();
 
 	uint8_t _pending_channel_idx[MAX_GROUP_CHANNELS];

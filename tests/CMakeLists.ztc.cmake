@@ -1,14 +1,5 @@
 # ZephtaCore host unit test additions, included from tests/CMakeLists.txt via the # ZTC: seam.
 
-# RX enable of the ESP32 USB Serial/JTAG driver, taken from its patch.
-set(SERIAL_ESP32_USB_PATCH "${PRODUCTION}/patches/zephyr/0023-serial-esp32-usb-rx-enable-waiting-data.patch")
-set(SERIAL_ESP32_USB_EXTRACT "${CMAKE_CURRENT_LIST_DIR}/support/extract_serial_esp32_usb.py")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-  "${SERIAL_ESP32_USB_PATCH}" "${SERIAL_ESP32_USB_EXTRACT}")
-execute_process(COMMAND "${Python3_EXECUTABLE}" "${SERIAL_ESP32_USB_EXTRACT}"
-  "${SERIAL_ESP32_USB_PATCH}" "${CMAKE_CURRENT_BINARY_DIR}/serial_esp32_usb.inc"
-  COMMAND_ERROR_IS_FATAL ANY)
-
 set(ZTC_SYNC_OPS "${PRODUCTION}/adapters/radio/radio_ops_sx126x.cpp")
 set(ZTC_SYNC_EXTRACT "${CMAKE_CURRENT_LIST_DIR}/support/ztc_extract_sync.py")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
@@ -39,8 +30,7 @@ target_sources(zephcore_unit PRIVATE
   unit/ztc_sx_sync_tests.cpp
   unit/foreign_relay_tests.cpp
   unit/meshtastic_tests.cpp
-  unit/neighbour_tests.cpp
-  unit/offline_queue_tests.cpp
+  unit/ztc_neighbour_tests.cpp
   unit/ping_tests.cpp
   unit/fw_tests.cpp
   unit/rxstats_tests.cpp
@@ -52,14 +42,12 @@ target_sources(zephcore_unit PRIVATE
   unit/rescue_tests.cpp
   unit/region_pages_tests.cpp
   unit/vroom_tests.cpp
-  ${PRODUCTION}/helpers/SharedSecretCache.cpp
   unit/ztc_ble_link_tests.cpp
   unit/ztc_ble_passkey_tests.cpp
   unit/ztc_chat_tests.cpp
   unit/ztc_cli_line_tests.cpp
   unit/ztc_cli_replay_tests.cpp
   unit/ztc_dispatcher_tests.cpp
-  unit/ztc_esp32_usb_tests.cpp
   unit/ztc_lora_timing_tests.cpp
   unit/ztc_lr_sync_tests.cpp
   unit/ztc_lr_gate_tests.cpp
@@ -68,7 +56,6 @@ target_sources(zephcore_unit PRIVATE
   unit/ztc_prefs_json_tests.cpp
   unit/ztc_radio_tests.cpp
   unit/ztc_timesync_tests.cpp
-  unit/ztc_ui_text_tests.cpp
   unit/ztc_bbs_tests.cpp
   unit/ztc_advert_default_tests.cpp
   unit/ztc_vsx_tests.cpp
@@ -90,7 +77,6 @@ target_sources(zephcore_unit PRIVATE
 )
 
 target_compile_definitions(zephcore_unit PRIVATE
-  CONFIG_ZEPHCORE_SECRET_CACHE_SIZE=16
   CONFIG_ZEPHTACORE_MESHTASTIC=1
   CONFIG_ZEPHTACORE_FOREIGN_TAIL_SLOTS=4
   CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS=3200

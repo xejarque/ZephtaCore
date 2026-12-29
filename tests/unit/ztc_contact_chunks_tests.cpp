@@ -89,7 +89,7 @@ bool save(const Ids &ids)
 		if (*pos >= l->size()) return false;
 		record((*l)[(*pos)++], rec);
 		return true;
-	}, const_cast<Ids *>(&ids), &count) && count == ids.size();
+	}, const_cast<Ids *>(&ids), &count, nullptr) && count == ids.size();
 }
 
 bool anyOld()

@@ -54,6 +54,11 @@ public:
   uint8_t payload[MAX_PACKET_PAYLOAD];
   int8_t _snr;
   uint8_t tx_window;  // ZTC: foreign TX window (mt::TxWindow)
+  // ZEPHCORE: already sent back to the queue once after a transmit the radio
+  // did not finish; cleared when first queued.
+  bool _zc_tx_retried : 1;
+  // ZEPHCORE: sent by this node, not relayed (the duty-cycle exemption).
+  bool _zc_own : 1;
   // ZEPHCORE: uptime ms of this packet's first LBT refusal or final-gate
   // deferral, 0 = none yet; cleared when first queued (cad.ceiling).
   uint32_t _zc_lbt_since;

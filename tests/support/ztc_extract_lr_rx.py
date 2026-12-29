@@ -10,8 +10,7 @@ from extract_sx126x_helpers import extract, functions
 
 lr11xx, lr20xx, sx126x, adapter, build = map(Path, sys.argv[1:])
 (build / "ztc_lr11_rx.inc").write_text(functions(lr11xx.read_text(), (
-    "lr11xx_status", "op_is_rx", "lr11xx_rx_boost_sync", "lr11xx_rx_start", "lr11xx_rx_duty_cycle_start",
-    "lr11xx_rx_read", "lr11xx_set_rx_boost")), encoding="utf-8")
+    "lr11xx_status", "lr11xx_rx_read")), encoding="utf-8")
 (build / "ztc_lr20_rx.inc").write_text(functions(lr20xx.read_text(), (
     "op_is_rx", "lr20xx_set_rx_path", "lr20xx_rx_rearm_prep", "lr20xx_rx_read", "lr20xx_set_rx_boost")),
     encoding="utf-8")

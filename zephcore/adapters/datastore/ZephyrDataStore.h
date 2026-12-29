@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include "ZephyrFsChunks.h"
 #include <mesh/Identity.h>
 #include <mesh/MeshCore.h>
 #include <NodePrefs.h>
@@ -32,8 +33,8 @@ public:
 	void loadPrefs(NodePrefs &prefs);
 	bool savePrefs(const NodePrefs &prefs);  /* ZTC */
 	void loadContacts(DataStoreHost *host);
-	bool saveContacts(DataStoreHost *host);  /* ZTC */
-
+	/* With step: one chunk file per call, until step->idx is 0 again. */
+	bool saveContacts(DataStoreHost *host, struct zephcore_chunks_step *step = nullptr);  /* ZTC: bool */
 	void loadChannels(DataStoreHost *host);
 	bool saveChannels(DataStoreHost *host);  /* ZTC */
 	/* ZTC: legacy defaults rev file before prefs.json kept mt.dr; 0 when none. */
@@ -53,11 +54,6 @@ public:
 	/* First boot of ZephCore on this volume: format a foreign one, repair
 	 * an old bond store. Must run before bt_enable(). */
 	void adoptVolume();
-
-	/* Check if external QSPI flash is available */
-	bool hasExternalStorage() const { return _has_ext_fs; }
-	uint32_t getExternalStorageKb() const;
-
 
 	static bool mount();
 	static void unmount();
