@@ -298,7 +298,7 @@ Opt-in: a companion built with `boards/common/bbs_modem.conf` gets `CONFIG_ZEPHC
 `CONFIG_BT_MAX_CONN=2`; every other build keeps one link and none of this code. Built, not yet run on hardware.
 
 1. A second central may connect while the app stays connected. The app link (`current_conn`) is the primary NUS
-   client's: the node saves the first one that subscribes to the NUS TX characteristic. The other link may be a BBS
+   client's: the node saves the first one that sends a NUS command. The other link may be a BBS
    client on the service below or a second NUS client with its own offline queue and replies (ztc ADR 0056), for
    example [RemoteTerm](https://github.com/xejarque/Remote-Terminal-for-MeshCore) with `MESHCORE_BLE_ADDRESS` and
    `MESHCORE_BLE_PIN`. The BBS link gets no DLE or connection-parameter request, and pairing, `sec_timeout` and the

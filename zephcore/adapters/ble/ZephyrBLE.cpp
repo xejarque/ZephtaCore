@@ -514,8 +514,6 @@ static void modem_link_connected(struct bt_conn *conn)
 	}
 }
 
-static void modem_adopt_link(struct bt_conn *c);
-
 /* True when conn was not the app's link and nothing else is to be done. */
 static bool modem_link_disconnected(struct bt_conn *conn)
 {
@@ -538,12 +536,6 @@ static bool modem_link_disconnected(struct bt_conn *conn)
 /* True when conn is not the app's link; it gets no TX or parameter state. */
 static bool modem_link_secured(struct bt_conn *conn, bt_security_t level)
 {
-	if (level >= BT_SECURITY_L2) {
-		/* A CCC restored from the bond raises no callback while another
-		 * link is already subscribed. */
-		modem_adopt_link(conn);
-		ble_second_secured(conn);
-	}
 	if (conn == current_conn) {
 		return false;
 	}
@@ -559,8 +551,10 @@ static bool modem_link_secured(struct bt_conn *conn, bt_security_t level)
 	return true;
 }
 
-/* A link subscribed to the NUS takes its role. The app's gets what connected()
- * and security_changed() give the only link without the modem. */
+/* A link takes its role with its first NUS command: a subscription alone may be
+ * one the bond restored, on a link that is here for the BBS service. The app's
+ * gets what connected() and security_changed() give the only link without the
+ * modem. */
 static void modem_adopt_link(struct bt_conn *c)
 {
 	if (!nus_tx_attr || c == current_conn || ble_second_is(c) ||
@@ -589,20 +583,11 @@ static void modem_adopt_link(struct bt_conn *c)
 #endif
 		conn_params_pending = true;
 	}
-	/* The CCC callback reports all links at once, so it may not come. */
+	/* The CCC callback came before, or not at all: it reports all links at once. */
 	nus_notif_enabled = true;
 	kick_tx_drain();
 	if (ble_cbs && ble_cbs->link.on_connected) {
 		ble_cbs->link.on_connected();
-	}
-}
-
-static void modem_adopt_links(void)
-{
-	for (size_t i = 0; i < ARRAY_SIZE(active_conns); i++) {
-		if (active_conns[i]) {
-			modem_adopt_link(active_conns[i]);
-		}
 	}
 }
 #endif
@@ -1050,11 +1035,6 @@ static void secure_nus_ccc_changed(const struct bt_gatt_attr *attr, uint16_t val
 	ARG_UNUSED(attr);
 	bool enabled = (value == BT_GATT_CCC_NOTIFY);
 	LOG_INF("CCCD notif %s (value=0x%04x)", enabled ? "enabled" : "disabled", value);
-#if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)  /* ZTC: BBS modem */
-	if (enabled) {
-		modem_adopt_links();
-	}
-#endif
 	nus_notif_enabled = enabled;
 	if (enabled) {
 		/* Kick TX drain — if security_changed already set ble_tx_ready,
@@ -1071,7 +1051,7 @@ static ssize_t secure_nus_rx_write(struct bt_conn *conn, const struct bt_gatt_at
 	ARG_UNUSED(conn);
 #if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)  /* ZTC: BBS modem */
 	if (conn != current_conn) {
-		modem_adopt_link(conn);  /* subscribed with no CCC callback */
+		modem_adopt_link(conn);
 		if (ble_second_is(conn)) {
 			return ble_second_rx(buf, len);
 		}

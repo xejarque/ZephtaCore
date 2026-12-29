@@ -207,13 +207,6 @@ ssize_t ble_second_rx(const void *buf, uint16_t len)
 	return len;
 }
 
-void ble_second_secured(struct bt_conn *conn)
-{
-	if (ble_second_is(conn)) {
-		second_kick();
-	}
-}
-
 void ble_second_disconnected(struct bt_conn *conn)
 {
 	const auto key = k_spin_lock(&second_lock);

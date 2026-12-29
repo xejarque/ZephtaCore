@@ -31,11 +31,10 @@ struct BleNusPick;
 
 void ble_second_init(const struct bt_gatt_attr *nus_tx, const struct companion_link_cbs *link);
 bool ble_second_is(const struct bt_conn *conn);
-/* The role of a link subscribed to the NUS that has none yet. */
+/* The role of a link that sends its first NUS command. */
 BleNusPick ble_second_pick(struct bt_conn *conn, bool app_free);
 void ble_second_adopt(struct bt_conn *conn);
 ssize_t ble_second_rx(const void *buf, uint16_t len);
-void ble_second_secured(struct bt_conn *conn);
 /* No-op unless conn is the second client's. */
 void ble_second_disconnected(struct bt_conn *conn);
 void ble_primary_load(void);

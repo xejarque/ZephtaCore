@@ -12,7 +12,8 @@ the NUS. Upstream MeshCore serves one BLE client.
 ## Decision
 
 With `CONFIG_ZEPHCORE_COMPANION_BBS_BLE` the second link may also subscribe to the NUS and be a full companion client.
-The GATT database does not change.
+The GATT database does not change. A link takes its role with its first NUS command, not with the subscription: a bond
+restores the subscription also on a link that is only there for the BBS service.
 
 - **Which link is the app's.** The node saves the identity address of the first NUS client as the primary
   (`ble/primary` in the Zephyr settings, beside the bonds). Once saved, only that client takes the app link, whichever
