@@ -1019,6 +1019,9 @@ static void bt_ready(int err)
 	/* Advertises only if still enabled: the ble_disabled pref was applied
 	 * before bt_enable() (disableBluetooth() is recorded until start). */
 #ifdef ZEPHCORE_LORA
+	/* ZTC: the ESP32 hardware RNG has entropy only with the controller on, so a random PIN is
+	 * drawn here and not with the rest of the prefs. */
+	apply_ble_pin(companion_mesh.prefs.ble_pin);
 	zephcore_ble_start(companion_mesh.getDeviceName());
 #else
 	zephcore_ble_start(NULL);
@@ -1132,7 +1135,6 @@ int main(void)
 	sensors.node_lon = companion_mesh.prefs.node_lon;
 
 #if IS_ENABLED(CONFIG_BT)
-	apply_ble_pin(companion_mesh.prefs.ble_pin);  /* ZTC */
 	zephcore_ble_set_custom_name(companion_mesh.prefs.ble_name);
 #endif
 
