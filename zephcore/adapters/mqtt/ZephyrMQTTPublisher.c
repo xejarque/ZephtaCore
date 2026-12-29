@@ -367,7 +367,11 @@ static uint32_t s_retry_backoff_s = RETRY_BACKOFF_MIN_S;
 static void backoff_sleep(void)
 {
 	LOG_INF("MQTT retry in %u s", s_retry_backoff_s);
-	k_sleep(K_SECONDS(s_retry_backoff_s));
+	/* ZTC: a reconnect request means new settings: try them now. */
+	if (k_event_wait(&s_pub_events, PUB_RECONNECT_BIT, false, K_SECONDS(s_retry_backoff_s))) {
+		s_retry_backoff_s = RETRY_BACKOFF_MIN_S;
+		return;
+	}
 	s_retry_backoff_s = MIN(s_retry_backoff_s * 2, RETRY_BACKOFF_MAX_S);
 }
 

@@ -63,6 +63,15 @@ void change_iata() {
 }
 }
 
+TEST(mqtt_reconnect_ends_backoff, "ZTC-MQTT-002", "New settings end the retry wait at once and restart it from 5 s") {
+    start();
+    ztc_mqtt_fake.dns_failures = 16;
+    ztc_mqtt_fake.stop_after_lookups = 9;
+    ztc_mqtt_fake.request_at_ms = 400 * 1000;  // in the 300 s wait that starts at 315 s
+    ztc_mqtt_run();
+    const int64_t at_s[] = {0, 5, 15, 35, 75, 155, 315, 400, 405};
+    for (int i = 0; i < 9; ++i) CHECK(ztc_mqtt_fake.lookup_at_ms[i] == at_s[i] * 1000);
+}
 TEST(mqtt_iata_applies, "ZTC-MQTT-001", "set mqtt.iata moves status, will and packets to the new topics on the reconnect") {
     start();
     ztc_mqtt_fake.in_session = change_iata;
