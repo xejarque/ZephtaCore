@@ -25,6 +25,7 @@
 #include <mesh/LbtBackoff.h>
 #include <mesh/Mesh.h>
 #include <algorithm>
+#include <climits>
 #include <cstring>
 #include <map>
 #include <string>
@@ -5174,6 +5175,48 @@ TEST(bbs_first_start_cut, "ZTC-BBS-088", "A power cut while the first start crea
 				CHECK(!b.exists((order[cut] + ".tmp").c_str()));
 				CHECK(store.countBoards() == 4 && store.bulletinCount() == 2);
 				if (len == whole.size()) CHECK(b.files.at(order[cut]) == whole);
+			}
+		}
+	}
+}
+
+namespace {
+/* Fails every write from the given one on, as when the power goes. */
+class CutBackend : public MemBackend {
+public:
+	int left = INT_MAX;
+	bool replaceFile(const char *path, const void *head, size_t head_len, const void *body, size_t body_len) override
+	{
+		return left-- > 0 && MemBackend::replaceFile(path, head, head_len, body, body_len);
+	}
+};
+}  // namespace
+
+TEST(bbs_first_start_cut_between, "ZTC-BBS-103", "A power cut between any two writes of the first start still ends with the four boards and the two bulletins")
+{
+	for (int lang : {(int)bbs::LANG_EN, (int)bbs::LANG_ES}) {
+		int writes;
+		{
+			CutBackend b;
+			bbs::BbsStore store;
+			CHECK(store.begin(&b, (uint8_t)lang));
+			writes = INT_MAX - b.left;
+		}
+		const uint8_t user[32] = {5};
+		for (int cut = 0; cut < writes; cut++) {
+			CutBackend b;
+			b.left = cut;
+			{
+				bbs::BbsStore store;
+				(void)store.begin(&b, (uint8_t)lang);
+			}
+			b.left = INT_MAX;
+			bbs::BbsStore store;
+			CHECK(store.begin(&b, (uint8_t)lang));
+			CHECK(store.countBoards() == 4 && store.bulletinCount() == 2);
+			for (int i = 0; i < 4; i++) {
+				CHECK(store.getBoard(i)->id == i + 1);
+				CHECK(store.addPost((uint8_t)(i + 1), user, "a", "x", 100) == 1);
 			}
 		}
 	}
