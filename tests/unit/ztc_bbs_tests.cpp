@@ -5345,6 +5345,33 @@ TEST(bbs_sync_peer_route, "ZTC-BBS-SYNC-014", "A Discover gives a first route, n
 	CHECK(r.offer(heard, 0x40) && r.known() && r.len == 0x40);
 }
 
+TEST(bbs_reply_retry_unopened, "ZTC-BBS-101", "A Meshtastic text its node could not open is sent again with a new packet id, and no ACK of the old one clears it")
+{
+	bbs::ReplyRetry r;
+	uint8_t a[32];
+	makePub(0xA1, a);
+	r.add(a, 0x11, 500, 3, true, "aviso", 1000);
+	r.add(a, 0, 500, 1, true, "meshcore", 9000).ack[0] = 77;
+
+	/* Another node, or another text, refuses nothing. */
+	r.unopenedMt(0x12, 500);
+	r.unopenedMt(0x11, 501);
+	bbs::ReplyRetry::Entry* e = r.due(1000);
+	CHECK(e && e->id == 500);
+
+	r.unopenedMt(0x11, 500);
+	e = r.due(1000);
+	CHECK(e && e->node == 0x11 && e->id == 0 && e->tries == 1 && std::string(e->text) == "aviso");
+	CHECK(!r.ackMt(0x11, 500) && !r.ackMt(0x11, 0));
+
+	/* The try made with a new id is the one an ACK answers; the MeshCore entry was left alone. */
+	e->id = 600;
+	r.resent(*e, 2000);
+	CHECK(!r.ackMt(0x11, 500) && r.ackMt(0x11, 600));
+	e = r.due(9000);
+	CHECK(e && e->node == 0 && e->id == 500);
+}
+
 TEST(bbs_mt_outbox, "ZTC-BBS-095", "The Meshtastic outbox remembers who wrote, paces one message at a time and drops what is refused")
 {
 	bbs::MtOutbox out;

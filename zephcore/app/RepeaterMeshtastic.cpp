@@ -247,6 +247,8 @@ void RepeaterMesh::MtSink::onAck(uint32_t from, uint32_t request_id, uint32_t er
 #if IS_ENABLED(CONFIG_ZEPHCORE_REPEATER_BBS)
 	if (error_reason == 0) {
 		m._bbs_retry.ackMt(from, request_id);
+	} else if (error_reason == mt::ROUTING_PKI_UNKNOWN_PUBKEY) {
+		m._bbs_retry.unopenedMt(from, request_id);
 	}
 #else
 	(void)request_id;

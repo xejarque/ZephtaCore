@@ -1173,7 +1173,8 @@ void RepeaterMesh::bbsRetryStep()
 	const unsigned next_try = e->tries + 1;
 #if IS_ENABLED(CONFIG_ZEPHTACORE_MESHTASTIC)
 	if (e->node != 0) {
-		/* With the packet id of the first try: a node that has it drops this one. */
+		/* With the packet id of the first try: a node that has it drops this one. A new id
+		 * when the node could not open that one. */
 		uint8_t frame[mt::kMaxTxFrame];
 		const size_t n = _prefs.mt.enable ? _mt.buildDirectText(e->node, e->key, e->text,
 									strlen(e->text), frame,
@@ -1181,7 +1182,12 @@ void RepeaterMesh::bbsRetryStep()
 									e->id, e->hop)
 						  : 0;
 
+		mt::Header h;
+
 		if (n != 0 && _mtport.send(frame, n)) {
+			if (mt::parseHeader(frame, n, h)) {
+				e->id = h.id;
+			}
 			LOG_INF("BBS: no ACK, sent again (%u of %u)", next_try, bbs::ReplyRetry::TRIES);
 		}
 		_bbs_retry.resent(*e, bbsFutureMillis(BBS_MT_ACK_WAIT_MS +
