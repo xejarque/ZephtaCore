@@ -562,18 +562,16 @@ static void modem_adopt_link(struct bt_conn *c)
 		return;
 	}
 
-	const BleNusPick pick = ble_second_pick(c, current_conn == NULL);
+	const BleNusRole role = ble_second_pick(c, current_conn == NULL);
 
-	if (pick.role == BleNusRole::SECOND) {
+	if (role == BleNusRole::SECOND) {
 		ble_second_adopt(c);
 		return;
 	}
-	if (pick.role != BleNusRole::APP) {
+	if (role != BleNusRole::APP) {
 		return;
 	}
-	if (pick.remember) {
-		ble_primary_remember(bt_conn_get_dst(c));
-	}
+	ble_primary_linked();
 	current_conn = bt_conn_ref(c);
 	dle_requested = false;
 	if (bt_conn_get_security(c) >= BT_SECURITY_L2) {
@@ -1059,6 +1057,7 @@ static ssize_t secure_nus_rx_write(struct bt_conn *conn, const struct bt_gatt_at
 			return BT_GATT_ERR(BT_ATT_ERR_WRITE_NOT_PERMITTED);
 		}
 	}
+	ble_primary_command(bt_conn_get_dst(conn));
 #endif
 	ARG_UNUSED(attr);
 	ARG_UNUSED(offset);

@@ -14,20 +14,32 @@
 
 enum class BleNusRole : uint8_t { REFUSED, APP, SECOND };
 
-struct BleNusPick {
-	BleNusRole role;
-	bool remember;  /* save this peer as the primary */
-};
-
-/* stable_address: the peer's address is its identity, not one that will change. */
-inline BleNusPick bleNusPick(bool has_primary, bool is_primary, bool app_free, bool second_free,
-			     bool stable_address)
+inline BleNusRole bleNusPick(bool has_primary, bool is_primary, bool app_free, bool second_free)
 {
 	if (app_free && (!has_primary || is_primary)) {
-		return { BleNusRole::APP, !has_primary && stable_address };
+		return BleNusRole::APP;
 	}
-	return { second_free ? BleNusRole::SECOND : BleNusRole::REFUSED, false };
+	return second_free ? BleNusRole::SECOND : BleNusRole::REFUSED;
 }
+
+/* When the app link's client is saved as the primary: with a command, once its
+ * address is its identity. While pairing it may still be a private one. */
+class BlePrimaryCandidate {
+	bool _waiting = false;
+
+public:
+	void linked(bool has_primary) { _waiting = !has_primary; }
+	void forget() { _waiting = false; }
+	/* True when it is to be saved now. */
+	bool command(bool is_identity)
+	{
+		if (!_waiting || !is_identity) {
+			return false;
+		}
+		_waiting = false;
+		return true;
+	}
+};
 
 /* The one CMD_SIGN_* buffer, taken with SIGN_START by the app's side or by the
  * second client. The app's side may take it over; the second client may not. */

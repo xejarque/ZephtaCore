@@ -18,7 +18,8 @@ restores the subscription also on a link that is only there for the BBS service.
 - **Which link is the app's.** The node saves the identity address of the first NUS client as the primary
   (`ble/primary` in the Zephyr settings, beside the bonds). Once saved, only that client takes the app link, whichever
   connects first; any other is the second client. Deleting its bond forgets it, as `set ble.primary clear` does.
-  A peer whose address is a private one that never resolved is not saved.
+  It is saved with a command, once the address is its identity: while pairing it may still be a private one. A peer
+  whose private address never resolves is not saved.
 - **Its own queue.** Messages that arrive while the second client is connected are also kept in a queue of its own
   (1536 bytes, in RAM). It never reads or advances the app's offline queue.
 - **Its own replies.** Its replies reach it alone and no other client's reply is copied to it. Pushes still go to all.

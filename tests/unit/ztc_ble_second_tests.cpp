@@ -65,23 +65,21 @@ struct Companion {
 const Frame REPLY = {0x10, 'a'};
 const Frame PUSH = {0x83, 7};
 
-bool is(BleNusPick p, BleNusRole role, bool remember) { return p.role == role && p.remember == remember; }
 }  // namespace
 
 TEST(ble_role_without_primary, "ZTC-BLE-001",
-     "With no primary saved the first NUS client takes the app link and is remembered if its address is its identity; the next one is the second") {
-    CHECK(is(bleNusPick(false, false, true, true, true), BleNusRole::APP, true));
-    CHECK(is(bleNusPick(false, false, true, true, false), BleNusRole::APP, false));
-    CHECK(is(bleNusPick(false, false, false, true, true), BleNusRole::SECOND, false));
-    CHECK(is(bleNusPick(false, false, false, false, true), BleNusRole::REFUSED, false));
+     "With no primary saved the first NUS client takes the app link; the next one is the second") {
+    CHECK(bleNusPick(false, false, true, true) == BleNusRole::APP);
+    CHECK(bleNusPick(false, false, false, true) == BleNusRole::SECOND);
+    CHECK(bleNusPick(false, false, false, false) == BleNusRole::REFUSED);
 }
 
 TEST(ble_role_with_primary, "ZTC-BLE-002",
      "With a primary saved only that client takes the app link, even when it connects last; any other is the second, or refused while there is one") {
-    CHECK(is(bleNusPick(true, false, true, true, true), BleNusRole::SECOND, false));
-    CHECK(is(bleNusPick(true, false, true, false, true), BleNusRole::REFUSED, false));
-    CHECK(is(bleNusPick(true, true, true, false, true), BleNusRole::APP, false));
-    CHECK(is(bleNusPick(true, true, false, true, true), BleNusRole::SECOND, false));
+    CHECK(bleNusPick(true, false, true, true) == BleNusRole::SECOND);
+    CHECK(bleNusPick(true, false, true, false) == BleNusRole::REFUSED);
+    CHECK(bleNusPick(true, true, true, false) == BleNusRole::APP);
+    CHECK(bleNusPick(true, true, false, true) == BleNusRole::SECOND);
 }
 
 TEST(ble_second_replies_stay_apart, "ZTC-BLE-003",
@@ -187,4 +185,19 @@ TEST(ble_second_sign_buffer, "ZTC-BLE-008",
     CHECK(!signIsFor(true, true, false));
     CHECK(!signIsFor(true, false, true));
     CHECK(!signIsFor(false, false, false));
+}
+
+TEST(ble_primary_saved_once_known, "ZTC-BLE-009",
+     "The app link's client is saved as the primary once, with the first command that finds its identity address; not when one is saved already, nor after the primary is cleared on that link") {
+    BlePrimaryCandidate c;
+    CHECK(!c.command(true));   // no app link yet
+    c.linked(false);
+    CHECK(!c.command(false));  // the pairing has not given its identity yet
+    CHECK(c.command(true));
+    CHECK(!c.command(true));
+    c.linked(true);
+    CHECK(!c.command(true));
+    c.linked(false);
+    c.forget();
+    CHECK(!c.command(true));
 }

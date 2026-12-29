@@ -44,6 +44,7 @@ static const struct companion_link_cbs *cbs;
 
 static bt_addr_le_t primary;
 static bool has_primary;
+static BlePrimaryCandidate candidate;
 
 static void second_tx_work_fn(struct k_work *work);
 static K_WORK_DELAYABLE_DEFINE(second_tx_work, second_tx_work_fn);
@@ -158,12 +159,12 @@ bool ble_second_is(const struct bt_conn *conn)
 	return conn == second_conn;
 }
 
-BleNusPick ble_second_pick(struct bt_conn *conn, bool app_free)
+BleNusRole ble_second_pick(struct bt_conn *conn, bool app_free)
 {
 	const bt_addr_le_t *peer = bt_conn_get_dst(conn);
 
 	return bleNusPick(has_primary, has_primary && bt_addr_le_eq(peer, &primary), app_free,
-			  second_conn == NULL, !bt_addr_le_is_rpa(peer));
+			  second_conn == NULL);
 }
 
 void ble_second_adopt(struct bt_conn *conn)
@@ -239,8 +240,16 @@ void ble_primary_load(void)
 	}
 }
 
-void ble_primary_remember(const bt_addr_le_t *peer)
+void ble_primary_linked(void)
 {
+	candidate.linked(has_primary);
+}
+
+void ble_primary_command(const bt_addr_le_t *peer)
+{
+	if (!candidate.command(!bt_addr_le_is_rpa(peer))) {
+		return;
+	}
 	primary = *peer;
 	has_primary = true;
 	if (IS_ENABLED(CONFIG_SETTINGS)) {
@@ -254,6 +263,7 @@ void ble_primary_remember(const bt_addr_le_t *peer)
 
 void zephcore_ble_forget_primary(void)
 {
+	candidate.forget();
 	has_primary = false;
 	if (IS_ENABLED(CONFIG_SETTINGS)) {
 		settings_delete(PRIMARY_KEY);
