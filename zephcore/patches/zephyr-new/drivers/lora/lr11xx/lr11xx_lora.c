@@ -486,6 +486,22 @@ static lr11xx_status_t lr11xx_standby(struct lr11xx_data *data)
 	return done ? LR11XX_STATUS_OK : LR11XX_STATUS_ERROR;
 }
 
+/* ZTC: writes RX boost where the chip differs from the setting. A failed write
+ * is returned and repeated at the next RX entry. */
+static int lr11xx_rx_boost_sync(struct lr11xx_data *data)
+{
+	int ret;
+
+	if (data->rx_boost_applied == data->rx_boost_enabled) {
+		return 0;
+	}
+	ret = lr11xx_status(lr11xx_radio_cfg_rx_boosted(&data->hal_ctx, data->rx_boost_enabled));
+	if (ret == 0) {
+		data->rx_boost_applied = data->rx_boost_enabled;
+	}
+	return ret;
+}
+
 /* Standby is the sanctioned end of a duty cycle (UM §7.2.6). A chip that will
  * not take it gets a hardware reset. */
 static int lr11xx_wake(const struct device *dev)
@@ -502,9 +518,8 @@ static int lr11xx_wake(const struct device *dev)
 			data->in_standby = true;
 			int ret = lr11xx_apply_modem_config(data, cfg, false);
 
-			if (ret == 0 && data->rx_boost_enabled) {
-				lr11xx_radio_cfg_rx_boosted(&data->hal_ctx, true);
-				data->rx_boost_applied = true;
+			if (ret == 0) {
+				(void)lr11xx_rx_boost_sync(data);
 			}
 			return ret;
 		}
@@ -735,10 +750,7 @@ static int lr11xx_rx_prepare(const struct device *dev)
 		return ret;
 	}
 
-	if (data->rx_boost_applied != data->rx_boost_enabled) {
-		lr11xx_radio_cfg_rx_boosted(&data->hal_ctx, data->rx_boost_enabled);
-		data->rx_boost_applied = data->rx_boost_enabled;
-	}
+	(void)lr11xx_rx_boost_sync(data);  /* ZTC: tried again at RX entry */
 
 	return 0;
 }
@@ -765,6 +777,9 @@ static int lr11xx_rx_start(const struct device *dev, bool continuous)
 	int ret;
 
 	ret = lr11xx_rx_enter_standby(data);
+	if (ret == 0) {
+		ret = lr11xx_rx_boost_sync(data);  /* ZTC: a CAD skips rx_prepare */
+	}
 	if (ret < 0) {
 		return ret;
 	}
@@ -822,6 +837,9 @@ static int lr11xx_rx_duty_cycle_start(const struct device *dev, uint32_t rx_us,
 	slp_steps = CLAMP(slp_steps, 1U, 0x00FFFFFFU);
 
 	ret = lr11xx_rx_enter_standby(data);
+	if (ret == 0) {
+		ret = lr11xx_rx_boost_sync(data);  /* ZTC: a CAD skips rx_prepare */
+	}
 	if (ret < 0) {
 		return ret;
 	}
@@ -1268,15 +1286,17 @@ void lr11xx_set_rx_boost(const struct device *dev, bool enable)
 		if (dc) {
 			lr11xx_standby(data);
 		}
-		lr11xx_radio_cfg_rx_boosted(&data->hal_ctx, enable);
+		/* ZTC: a failed write is repeated at the next RX entry */
+		bool wrote = lr11xx_radio_cfg_rx_boosted(&data->hal_ctx, enable) == LR11XX_STATUS_OK;
+
 		/* Clear spurious CMD_ERROR from SetRxBoosted (FW artifact) */
 		lr11xx_system_clear_irq_status(&data->hal_ctx, LR11XX_SYSTEM_IRQ_ALL_MASK);
-		data->rx_boost_applied = enable;
+		data->rx_boost_applied = wrote ? enable : !enable;
 		if (dc) {
 			lora_radio_rx_restart(dev);
 		}
 	}
-	/* Otherwise lr11xx_rx_prepare() writes it, with the radio configured */
+	/* Otherwise the next RX entry writes it, with the radio configured */
 	k_mutex_unlock(&data->common.lock);
 }
 

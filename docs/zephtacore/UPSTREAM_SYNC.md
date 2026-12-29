@@ -67,7 +67,7 @@ Every upstream-owned file modified by ZephtaCore is listed here with its reason.
 | `zephcore/patches/zephyr-new/drivers/lora/native/sx126x/sx126x_zc.c` & `sx126x_ext.h` | `sx126x_set_sync_words()`, `sx126x_set_tx_preamble_len()` | `LoRaRadio.{h,cpp}` |
 | `zephcore/patches/zephyr-new/include/zephyr/drivers/lora/ztc_lr_duty.h` | LR11xx split preambles, D5 timing, bounded acquisition and deferred floor survey | LoRaRadio, LR11xx driver and HAL, ZTC-LRSYNC-004/005 |
 | `zephcore/patches/zephyr-new/drivers/lora/native/common/ztc_lr_sync.h` | Dual RX preamble IRQ, timed sync word and rearm | LR11xx and LR20xx drivers, `ztc_lr_sync_tests.cpp` |
-| `zephcore/patches/zephyr-new/drivers/lora/lr11xx/lr11xx_lora.{h,c}` | Checked modem/TX setup (ZTC-LRTX-001), modem config and boost re-applied after a hardware reset, failed packet read is an error (ZTC-LRRX-005), sync words, TX preamble | `LoRaRadio.{h,cpp}` |
+| `zephcore/patches/zephyr-new/drivers/lora/lr11xx/lr11xx_lora.{h,c}` | Checked modem/TX setup (ZTC-LRTX-001), modem config and boost re-applied after a hardware reset, RX boost write checked and repeated at every RX entry (ZTC-LRRX-002), failed packet read is an error (ZTC-LRRX-005), sync words, TX preamble | `LoRaRadio.{h,cpp}` |
 | `zephcore/patches/zephyr-new/drivers/lora/lr20xx/lr20xx_lora.{h,c}` | Sync words and RX boost on resume after CAD-busy (ZTC-LRRX-003), failed packet read is an error (ZTC-LRRX-006), TX preamble | `LoRaRadio.{h,cpp}` |
 | `zephcore/patches/zephyr-new/include/zephyr/drivers/lora/zc_lora_timing.h` | `zc_lora_rx_duty` / `zc_lora_rx_duty_window()` | `LoRaRadio.cpp`, `ztc_*_tests.cpp` |
 | `zephcore/adapters/radio/LoRaRadioOps.h` & `radio_ops_{sx126x,lr1110,lr2021}.cpp` | `SyncKind`, `set_sync_words`, `set_tx_preamble_len` | `LoRaRadio.{h,cpp}` |
@@ -81,6 +81,7 @@ Every upstream-owned file modified by ZephtaCore is listed here with its reason.
 | `zephcore/helpers/CommonCLI.cpp` | On-demand factory values (#41) | Upstream PR candidate |
 | `zephcore/helpers/BaseChatMesh.{h,cpp}`, `app/CompanionMesh.{h,cpp}` | Prefer eligible Meshtastic contacts on replacement and on load | ztc ADR 0051 |
 | `zephcore/helpers/BaseChatMesh.cpp` | Protect recently heard room and BBS contacts during replacement | `helpers/bbs/BbsContact.h` |
+| `zephcore/boards/*/{heltec_t114,heltec_t096,heltec_t1,gat562_30s,heltec_wireless_tracker_v2,xiao_esp32c3,xiao_esp32c6,lilygo_tlora_c6,xiao_mg24}/board.conf` | `CONFIG_ZEPHCORE_MAX_CONTACTS`: check at each sync that upstream's default did not lower it | ztc ADR 0032 |
 | `zephcore/src/main_companion.cpp`, `zephcore/app/RepeaterMesh.h` | Shared Public key, BBS summary, offline maintenance and OTA exclusion | `helpers/PublicChannel.h`, `helpers/bbs/BbsAnnouncements.h` |
 | `zephcore/helpers/BaseChatMesh.cpp` | `MESH-9` (`_pendingLoopback`) | Upstream PR candidate |
 | `zephcore/helpers/MeshTimeSync.h` | `shiftWallStamp()` | Repeater/companion time shift |

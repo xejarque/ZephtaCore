@@ -41,7 +41,10 @@ void lr11xx_standby(lr11xx_data *) {}
 void lr11xx_system_clear_irq_status(bool *, int) {}
 /* ZTC: the fork's returns the setup's result */
 int lr11xx_apply_modem_config(lr11xx_data *, const lr11xx_config *, bool) { return 0; }
-void lr11xx_radio_cfg_rx_boosted(bool *chip, bool on) { *chip = on; }
+int lr11xx_radio_cfg_rx_boosted(bool *chip, bool on) { *chip = on; return 0; }
+/* ZTC: the fork checks the write */
+constexpr int LR11XX_STATUS_OK = 0;
+int lr11xx_status(int status) { return status; }
 void lora_radio_rx_restart(const device *dev) { ++dev->data->restarts; }
 #include "lr11xx_rx_boost.inc"
 }

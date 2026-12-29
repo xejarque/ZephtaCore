@@ -996,7 +996,10 @@ void BaseChatMesh::addStoredContact(const ContactInfo& contact) {
   auto below = [this](const ContactInfo& a, const ContactInfo& b) {
     bool fav_a = (a.flags & 0x01) != 0, fav_b = (b.flags & 0x01) != 0;
     if (fav_a != fav_b) return fav_b;
-    bool mt_a = isMeshtasticContact(a), mt_b = isMeshtasticContact(b);  // ZTC: bridge contacts go first (ztc ADR 0051)
+    // ZTC: bridge contacts go first (ztc ADR 0051), told by their mark: our identity, which
+    // isMeshtasticContact() needs, is not read yet.
+    bool mt_a = a.type == ADV_TYPE_CHAT && a.sync_since != 0;
+    bool mt_b = b.type == ADV_TYPE_CHAT && b.sync_since != 0;
     return mt_a != mt_b ? mt_a : a.lastmod < b.lastmod;
   };
   int lowest = 0;

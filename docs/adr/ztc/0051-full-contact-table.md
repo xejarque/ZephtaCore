@@ -18,5 +18,6 @@ The companion notifies the app of removal and clears pending ACKs for the reused
 
 ZephCore 1.19.2 loads a contact file larger than the table (`BaseChatMesh::addStoredContact`): favourites are kept, then
 the contacts changed last. The fork takes it in place of "stop at the table's size", which kept the first records of the
-file, and drops a Meshtastic contact before a MeshCore one. It no longer depends on the joystick build that
-`isMeshtasticContact` answers.
+file, and drops a Meshtastic contact before a MeshCore one. At that point the node identity is not read
+yet, so `isMeshtasticContact` cannot answer: the load tells a Meshtastic contact by its mark, a chat contact with
+`sync_since` set (`ZTC-CHAT-012`).

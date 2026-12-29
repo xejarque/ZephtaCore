@@ -44,7 +44,8 @@ struct ChatMesh : BaseChatMesh {
     bool overwrite = true;
     int overwritten = 0;
     bool shouldOverwriteWhenFull() const override { return overwrite; }
-    bool isMeshtasticContact(const ContactInfo& c) override { return c.sync_since != 0; }
+    bool identity_read = true;  // until it is, the real one knows no contact as a bridge one
+    bool isMeshtasticContact(const ContactInfo& c) override { return identity_read && c.sync_since != 0; }
     void onContactOverwrite(const uint8_t*) override { ++overwritten; }
     bool forward = false;
     bool allowPacketForward(const mesh::Packet*) override { return forward; }
@@ -190,6 +191,7 @@ TEST(full_table_foreign_first, "ZTC-CHAT-008", "A full table drops the bridge co
 
 TEST(stored_table_foreign_first, "ZTC-CHAT-012", "Loading more contacts than the table holds drops bridge contacts before MeshCore ones, favourites kept") {
     ChatFixture f;
+    f.mesh.identity_read = false;                           // the table is loaded before the identity
     f.mesh.addStoredContact(numbered(1, 10));               // oldest of all, MeshCore
     f.mesh.addStoredContact(numbered(2, 20, 7, 0x01));      // a favourite bridge contact
     f.mesh.addStoredContact(numbered(3, 500, 8));           // newest, bridge

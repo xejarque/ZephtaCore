@@ -25,8 +25,6 @@ line | docs/zephtacore/sync-audit-allow.txt | - | One allow file per sync; the 1
 line | tests/CMakeLists.ztc.cmake | - | Sources and tests of patch 0023, the secret cache and text_line are gone.
 line | tests/harness_tests/test_oled_gate.py | - | Upstream removed oled_power.c.
 line | zephcore/helpers/oled_power.c | - | Upstream removed it.
-line | tests/support/ztc_extract_lr_rx.py | lr11xx | ZTC-LRRX-002 retired: upstream writes the boost in rx_prepare.
-line | tests/unit/ztc_lr_rx_tests.cpp | - | Same.
 line | tests/unit/client_acl_tests.cpp | UNIT-ACL-006 | Fork case is ZTC-ACL-001 now (upstream took the ID).
 line | tests/unit/helper_tests.cpp | UNIT-STRING-007 | Fork case is ZTC-STRING-001 now.
 line | tests/unit/contention_tests.cpp | lbtBackoffSlots | Upstream adopted the 16-slot floor.
@@ -46,7 +44,7 @@ line | zephcore/zephtacore.cmake | SharedSecretCache.cpp | Upstream cache is hea
 line | zephcore/CMakeLists.txt | set(ZEPHCORE_FIRMWARE_VERSION | New fork version.
 line | zephcore/adapters/datastore/ZephyrDataStore.* | - | Upstream's stepped contacts save and load sink; fork unread guard kept.
 line | zephcore/adapters/radio/* | - | TX abort and bool recalibrate replaced by upstream's watchdog and int result; AGC reset removed.
-line | zephcore/patches/zephyr-new/* | - | Same, plus the LR11xx boost written in rx_prepare.
+line | zephcore/patches/zephyr-new/* | - | Same, plus the LR11xx boost, written by the fork's checked helper.
 line | zephcore/patches/zephyr/0003-lora-sx126x-native.patch | index  | Patch regenerated on the new Zephyr.
 line | zephcore/patches/zephyr/0003-lora-sx126x-native.patch | @@  | Same.
 line | zephcore/patches/zephyr/0021-lora-radio-hooks.patch | index  | Same.
@@ -88,8 +86,10 @@ test | - | A transmit the driver gives up on before its expiry arms a w | ZTC-DI
 test | - | Enabling RX delivers a packet that arrived before, with inte | ZTC-ESPUSB-001: Patch 0023 is in Zephyr.
 test | - | Nothing waiting, or no callback set: only the interrupt is e | ZTC-ESPUSB-002: Patch 0023 is in Zephyr.
 test | - | A callback that turns RX off again (its buffer is full) leav | ZTC-ESPUSB-003: Patch 0023 is in Zephyr.
-test | - | LR11xx: RX boost changed outside a reception, off included,  | ZTC-LRRX-002: Upstream's UNIT-RXGAIN-002 covers it.
 test | - | Lines are separated by one line break, with none before the  | ZTC-UITEXT-001: Dropped text_line.h.
 test | - | A neighbour that does not fit is left out whole, and nothing | ZTC-UITEXT-002: Dropped text_line.h.
 test | - | A line that fills the text to its last byte fits; one more c | ZTC-UITEXT-003: Dropped text_line.h.
 line | zephcore/patches/zephyr/0021-lora-radio-hooks.patch | ret = ops->irq_get(dev, &irq_status); | A context line of the regenerated patch now.
+upline | zephcore/patches/zephyr-new/drivers/lora/lr11xx/lr11xx_lora.c | rx_boost_applied != data->rx_boost_enabled | lr11xx_rx_boost_sync() does it, and checks the write.
+upline | zephcore/patches/zephyr-new/drivers/lora/lr11xx/lr11xx_lora.c | lr11xx_radio_cfg_rx_boosted(&data->hal_ctx, data->rx_boost_enabled) | Same.
+upline | tests/CMakeLists.txt | op_is_rx lr11xx_rx_prepare lr11xx_set_rx_boost | The extraction takes lr11xx_rx_boost_sync too.

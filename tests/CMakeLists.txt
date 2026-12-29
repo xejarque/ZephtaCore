@@ -27,7 +27,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${LR11XX_LORA}")
 execute_process(COMMAND "${Python3_EXECUTABLE}"
   "${CMAKE_CURRENT_LIST_DIR}/support/extract_functions.py"
   "${LR11XX_LORA}" "${CMAKE_CURRENT_BINARY_DIR}/lr11xx_rx_boost.inc"
-  op_is_rx lr11xx_rx_prepare lr11xx_set_rx_boost
+  op_is_rx lr11xx_rx_boost_sync lr11xx_rx_prepare lr11xx_set_rx_boost  # ZTC: boost_sync
   COMMAND_ERROR_IS_FATAL ANY)
 set(COMPANION_MESH "${PRODUCTION}/app/CompanionMesh.cpp")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
