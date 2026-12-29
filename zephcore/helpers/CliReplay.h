@@ -17,7 +17,7 @@ public:
 	static const uint32_t BOOT_SLACK_S = 10;  /* REPLAY_BOOT_SLACK of the servers */
 
 	/* At boot: nothing stamped before now, less the slack, is taken. */
-	void begin(uint32_t now) { _floor = now > BOOT_SLACK_S ? now - BOOT_SLACK_S : 0; }
+	void begin(uint32_t now) { _floor = _boot = now > BOOT_SLACK_S ? now - BOOT_SLACK_S : 0; }
 
 	/* True once for each newer timestamp of a sender. */
 	bool accept(const uint8_t *key, uint32_t timestamp)
@@ -48,8 +48,8 @@ public:
 		return true;
 	}
 
-	/* A sender not taken since boot whose command is not newer than the floor: its clock may be
-	 * behind ours, which it cannot tell from silence. */
+	/* A sender not taken since boot whose command is not newer than the boot floor: its clock may
+	 * be behind ours, which it cannot tell from silence. */
 	bool behind(const uint8_t *key, uint32_t timestamp) const
 	{
 		for (const Slot &s : _slots) {
@@ -57,7 +57,7 @@ public:
 				return false;
 			}
 		}
-		return timestamp <= _floor;
+		return timestamp <= _boot;
 	}
 
 private:
@@ -66,5 +66,6 @@ private:
 		uint32_t mark;  /* 0 = free */
 	};
 	Slot _slots[SLOTS] = {};
-	uint32_t _floor = 0;
+	uint32_t _floor = 0;  /* the boot's, then the newest mark forgotten */
+	uint32_t _boot = 0;
 };

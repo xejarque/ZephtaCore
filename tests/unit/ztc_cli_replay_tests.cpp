@@ -44,6 +44,22 @@ TEST(cli_replay_behind, "ZTC-CLIREPLAY-004", "A sender stuck behind the boot flo
 	CHECK(r.behind(ANN, BOOT - 10));
 }
 
+TEST(cli_replay_behind_evicted, "ZTC-CLIREPLAY-005", "A sender that lost its place, or one behind the mark it left, is not told its command is older than the boot") {
+	CliReplay r;
+	r.begin(BOOT);
+	uint8_t key[6] = {0, 9, 9, 9, 9, 9};
+	for (int i = 0; i <= CliReplay::SLOTS; i++) {
+		key[0] = uint8_t(i);
+		CHECK(r.accept(key, BOOT + 100 + uint32_t(i)));
+	}
+	key[0] = 0;
+	CHECK(!r.accept(key, BOOT + 100));                                 // the retry of a command that ran
+	CHECK(!r.behind(key, BOOT + 100));
+	CHECK(!r.accept(BOB, BOOT + 50));
+	CHECK(!r.behind(BOB, BOOT + 50));
+	CHECK(r.behind(BOB, BOOT - 10));
+}
+
 TEST(cli_replay_full, "ZTC-CLIREPLAY-003", "A sender that lost its place in a full table cannot be replayed") {
 	CliReplay r;
 	r.begin(BOOT);
