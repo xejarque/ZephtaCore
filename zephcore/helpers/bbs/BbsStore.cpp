@@ -3151,6 +3151,7 @@ uint32_t BbsStore::commitMediaUpload(int slot, const uint8_t* author_pub, uint32
 		err_code = MEDIA_ERR_IO;
 		return 0;
 	}
+	keepUser(findUserByPubKey(author_pub));
 	if (evicted.valid) {
 		char old_path[32];
 		mediaPath(evicted.id, old_path, sizeof(old_path));

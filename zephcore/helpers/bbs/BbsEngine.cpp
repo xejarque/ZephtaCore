@@ -737,6 +737,16 @@ static const char* roomAccessShort(uint8_t access)
 	return "open";
 }
 
+RoomPostResult BbsEngine::postToRoom(const UserRecord& u, const char* text, uint32_t& out_ts)
+{
+	const RoomPostResult res = _room_bridge->post(u.pubkey, u.handle, text, out_ts);
+
+	if (res == RoomPostResult::Ok) {
+		_store->keepUser(_store->findUserByPubKey(u.pubkey));
+	}
+	return res;
+}
+
 void BbsEngine::renderRoom(Session& s, const UserRecord& u, bool is_sysop, uint16_t page,
 			   char* reply, size_t cap)
 {
@@ -1299,7 +1309,7 @@ void BbsEngine::handleText(Session& s, UserRecord& u, int user_idx, uint32_t now
 			return;
 		}
 		uint32_t out_ts = 0;
-		switch (_room_bridge->post(u.pubkey, u.handle, text, out_ts)) {
+		switch (postToRoom(u, text, out_ts)) {
 		case RoomPostResult::Ok:
 			safeFormat(reply, cap, tr(u.lang, STR_ROOM_POST_OK));
 			break;
@@ -1364,7 +1374,7 @@ void BbsEngine::handleText(Session& s, UserRecord& u, int user_idx, uint32_t now
 				return;
 			}
 			uint32_t out_ts = 0;
-			safeFormat(reply, cap, _room_bridge->post(u.pubkey, u.handle, text, out_ts) == RoomPostResult::Ok
+			safeFormat(reply, cap, postToRoom(u, text, out_ts) == RoomPostResult::Ok
 					       ? tr(u.lang, STR_ROOM_POST_OK) : tr(u.lang, STR_BAD_CMD));
 			return;
 		}
@@ -2921,7 +2931,7 @@ void BbsEngine::handleClientB1(Session& s, UserRecord& u, int user_idx, uint32_t
 			return;
 		}
 		uint32_t out_ts = 0;
-		const RoomPostResult res = _room_bridge->post(u.pubkey, u.handle, p, out_ts);
+		const RoomPostResult res = postToRoom(u, p, out_ts);
 		if (res == RoomPostResult::Ok) {
 			char payload[24];
 			snprintf(payload, sizeof(payload), "ts=%u", (unsigned)out_ts);

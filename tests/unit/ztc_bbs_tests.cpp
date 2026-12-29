@@ -5074,6 +5074,57 @@ TEST(bbs_users_keep, "ZTC-BBS-100", "A vote, a match started or a move in one is
 	CHECK(!store.getUser(idx[2])->isAuto() && store.getUser(idx[3])->isAuto());
 }
 
+TEST(bbs_users_keep_media, "ZTC-BBS-KEEP-001", "A finished media upload is something of the user's own; one that fails is not")
+{
+	MemBackend backend;
+	bbs::BbsStore store;
+	CHECK(store.begin(&backend, bbs::LANG_EN));
+	uint8_t key[32];
+	makePub(0x90, key);
+	const int idx = store.upsertUser(key, nullptr, bbs::LANG_EN, 100);
+	CHECK(idx >= 0 && store.getUser(idx)->isAuto());
+
+	const uint8_t data[] = {1, 2, 3, 4};
+	int ec = 0;
+	const int slot = store.beginMediaUpload(key, "user", bbs::MEDIA_IMAGE, sizeof(data),
+						bbs::crc16Ccitt(data, sizeof(data)), "Item", 101, false);
+	CHECK(slot >= 0 && store.commitMediaUpload(slot, key, 102, ec) == 0);
+	CHECK(store.getUser(idx)->isAuto());
+	CHECK(putMedia(store, key, data, sizeof(data), 103, ec) != 0);
+	CHECK(!store.getUser(idx)->isAuto());
+}
+
+TEST(bbs_users_keep_room, "ZTC-BBS-KEEP-002", "A post in the Virtual Room is something of the user's own, by /say, /room post or @B1; a refused one is not")
+{
+	MemBackend backend;
+	bbs::BbsStore store;
+	CHECK(store.begin(&backend, bbs::LANG_EN));
+	bbs::Config cfg;
+	bbs::init(cfg);
+	cfg.default_lang = bbs::LANG_EN;
+	bbs::BbsEngine eng;
+	eng.begin(&store, &cfg);
+	FakeRoomBridge bridge;
+	eng.setRoomBridge(&bridge);
+	bbs::NodeSnapshot snap{};
+	snap.clear();
+	char reply[bbs::MAX_REPLY_BYTES + 1]{};
+	bbs::NotifyEvent nev{};
+
+	const char* post[] = {"/say hi", "/room post hi", "@B1:ROOM_POST:1:hi"};
+	for (int i = 0; i < 3; i++) {
+		uint8_t key[32];
+		makePub((uint8_t)(0x90 + i), key);
+		bridge.access = bbs::ACCESS_READ_ONLY;
+		eng.handleMessage(key, "", 100 + i, post[i], snap, false, reply, sizeof(reply), nev);
+		const int idx = store.findUserByPubKey(key);
+		CHECK(idx >= 0 && store.getUser(idx)->isAuto());
+		bridge.access = bbs::ACCESS_OPEN;
+		eng.handleMessage(key, "", 110 + i, post[i], snap, false, reply, sizeof(reply), nev);
+		CHECK(!store.getUser(idx)->isAuto());
+	}
+}
+
 TEST(bbs_match_list_newest, "ZTC-BBS-099", "The match list gives the best ones of all the slots, not the first that fit: the player's turn first, then active, then newest")
 {
 	MemBackend backend;
