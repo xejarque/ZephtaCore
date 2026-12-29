@@ -426,6 +426,8 @@ class RepeaterMesh : public mesh::Mesh, public CommonCLICallbacks {
   unsigned _bbs_repaired = 0;
   bool _bbs_ota = false;
   bool _bbs_resume = false;
+  // A pause for flash work does not take the BBS away from its users: it comes back, or the node restarts.
+  bool bbsOffered() const { return _bbs_running || (_bbs_ota && _bbs_resume); }
   void bbsStop(bool unmount = true);
   bool pauseBbsForFlash() override;
   void resumeBbsAfterOta() override;

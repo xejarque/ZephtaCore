@@ -658,7 +658,7 @@ void RepeaterMesh::bbsStop(bool unmount)
 #if IS_ENABLED(CONFIG_ZEPHTACORE_MESHTASTIC)
 	_bbs_mt_in.pending = false;
 	_bbs_mt.clear();
-	mtRefreshName();
+	if (!_bbs_ota) mtRefreshName();
 #endif
 	_bbs_retry.clear();
 	_bbs_announcements = {};
@@ -691,8 +691,11 @@ void RepeaterMesh::resumeBbsAfterOta()
 	if (!_bbs_ota) return;
 	_bbs_ota = false;
 	_bbs_state = "off";
-	if (_bbs_resume) bbsBegin();
+	[[maybe_unused]] const bool back = !_bbs_resume || bbsBegin();
 	_bbs_resume = false;
+#if IS_ENABLED(CONFIG_ZEPHTACORE_MESHTASTIC)
+	if (!back) mtRefreshName();
+#endif
 }
 
 void RepeaterMesh::bbsResetStep()
