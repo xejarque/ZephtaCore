@@ -36,12 +36,12 @@ TEST(cli_replay_behind, "ZTC-CLIREPLAY-004", "A sender stuck behind the boot flo
 	CliReplay r;
 	r.begin(BOOT);
 	CHECK(!r.accept(BOB, BOOT - 3600));
-	CHECK(r.behind(BOB, BOOT - 3600));
-	CHECK(!r.behind(BOB, BOOT + 1));
+	CHECK(r.tellBehind(BOB, BOOT - 3600));
+	CHECK(!r.tellBehind(BOB, BOOT + 1));
 	CHECK(r.accept(BOB, BOOT + 5));
-	CHECK(!r.behind(BOB, BOOT + 5));
-	CHECK(!r.behind(BOB, BOOT - 3600));
-	CHECK(r.behind(ANN, BOOT - 10));
+	CHECK(!r.tellBehind(BOB, BOOT + 5));
+	CHECK(!r.tellBehind(BOB, BOOT - 3600));
+	CHECK(r.tellBehind(ANN, BOOT - 10));
 }
 
 TEST(cli_replay_behind_evicted, "ZTC-CLIREPLAY-005", "A sender that lost its place, or one behind the mark it left, is not told its command is older than the boot") {
@@ -54,10 +54,28 @@ TEST(cli_replay_behind_evicted, "ZTC-CLIREPLAY-005", "A sender that lost its pla
 	}
 	key[0] = 0;
 	CHECK(!r.accept(key, BOOT + 100));                                 // the retry of a command that ran
-	CHECK(!r.behind(key, BOOT + 100));
+	CHECK(!r.tellBehind(key, BOOT + 100));
 	CHECK(!r.accept(BOB, BOOT + 50));
-	CHECK(!r.behind(BOB, BOOT + 50));
-	CHECK(r.behind(BOB, BOOT - 10));
+	CHECK(!r.tellBehind(BOB, BOOT + 50));
+	CHECK(r.tellBehind(BOB, BOOT - 10));
+}
+
+TEST(cli_replay_told_once, "ZTC-CLIREPLAY-006", "A recorded command from before the boot is answered once, also after its sender lost its place; the sender's next one is answered") {
+	CliReplay r;
+	r.begin(BOOT);
+	CHECK(r.tellBehind(BOB, BOOT - 3600));
+	CHECK(!r.tellBehind(BOB, BOOT - 3600));
+	CHECK(!r.tellBehind(BOB, BOOT - 3700));
+	CHECK(r.tellBehind(BOB, BOOT - 3590));
+	CHECK(r.tellBehind(ANN, BOOT - 3600));                             // another sender has its own turn
+	uint8_t key[6] = {0, 9, 9, 9, 9, 9};
+	for (int i = 0; i < CliReplay::SLOTS; i++) {
+		key[0] = uint8_t(i);
+		CHECK(r.tellBehind(key, BOOT - 100 + uint32_t(i)));
+	}
+	CHECK(!r.tellBehind(BOB, BOOT - 3590));
+	CHECK(!r.tellBehind(ANN, BOOT - 3600));
+	CHECK(r.accept(BOB, BOOT + 5));                                    // none of it holds back a command that runs
 }
 
 TEST(cli_replay_full, "ZTC-CLIREPLAY-003", "A sender that lost its place in a full table cannot be replayed") {
