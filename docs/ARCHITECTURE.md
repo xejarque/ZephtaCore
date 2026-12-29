@@ -1162,7 +1162,8 @@ starts at `CONFIG_ZEPHCORE_LED_DEFAULT_BRIGHTNESS` (100; `sensecap_solar` 10).
   session.
   TLS is used without certificate verification, but the chain still has to be parsed: the uplink and observer
   builds carry P-256 and P-384 with SHA-256 and SHA-384 for that.
-- **`adapters/ota/wifi_ota.c`**: WiFi SoftAP + HTTP firmware upload to MCUboot slot1 (ESP32 repeaters, requires `--sysbuild`)
+- **`adapters/ota/wifi_ota.c`**: WiFi SoftAP + HTTP firmware upload to MCUboot slot1 (ESP32 repeaters, requires `--sysbuild`).
+  After an error response the rest of that upload is discarded
 - **`adapters/ota/ble_ota.c`**: MCUmgr SMP over BLE into MCUboot slot1 (ESP32 companions built with `--sysbuild`, `boards/common/ble_ota.conf`
   auto-included; a board opts out with `ble_ota: false` in `zephcore.yml`). The SMP service is registered only while an OTA
   window is open (`start ota` or the UI's DFU entry, 600 s, held open while an upload runs; `stop ota` closes it), so the boot

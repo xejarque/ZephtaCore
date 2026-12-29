@@ -11,6 +11,10 @@ set(ZTC_BLE_OTA "${PRODUCTION}/adapters/ota/ble_ota.c")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ZTC_BLE_OTA}")
 execute_process(COMMAND "${Python3_EXECUTABLE}" "${ZTC_C_EXTRACT}"
   "${ZTC_BLE_OTA}" "${CMAKE_CURRENT_BINARY_DIR}/ztc_ble_ota.inc" img_event_cb COMMAND_ERROR_IS_FATAL ANY)
+set(ZTC_WIFI_OTA "${PRODUCTION}/adapters/ota/wifi_ota.c")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ZTC_WIFI_OTA}")
+execute_process(COMMAND "${Python3_EXECUTABLE}" "${ZTC_C_EXTRACT}"
+  "${ZTC_WIFI_OTA}" "${CMAKE_CURRENT_BINARY_DIR}/ztc_wifi_ota.inc" upload_handler COMMAND_ERROR_IS_FATAL ANY)
 
 set(ZTC_SYNC_OPS "${PRODUCTION}/adapters/radio/radio_ops_sx126x.cpp")
 set(ZTC_SYNC_EXTRACT "${CMAKE_CURRENT_LIST_DIR}/support/ztc_extract_sync.py")
@@ -66,6 +70,7 @@ target_sources(zephcore_unit PRIVATE
   unit/ztc_kiss_tests.cpp
   unit/ztc_ota_tests.cpp
   support/ztc_ble_ota.c
+  support/ztc_wifi_ota.c
   unit/ztc_mt_contact_key_tests.cpp
   unit/ztc_policy_tests.cpp
   unit/ztc_prefs_json_tests.cpp

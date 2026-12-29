@@ -48,6 +48,7 @@ static bool ota_active;
 static struct flash_img_context flash_ctx;
 static size_t total_bytes_received;
 static bool flash_ctx_initialized;
+static bool upload_failed;  /* ZTC: until the end of the transaction */
 
 #if IS_ENABLED(CONFIG_BOOTLOADER_MCUBOOT)
 /* ZTC: refuses an image built for another board or slot map (OtaCompat.h). */
@@ -215,6 +216,14 @@ static int upload_handler(struct http_client_ctx *client,
 	static const char fail_resp[] = "FAIL";
 	int ret;
 
+	/* ZTC: the server hands over the rest of the body after an error
+	 * response; it must not start a new image. */
+	if (status == HTTP_SERVER_TRANSACTION_COMPLETE || status == HTTP_SERVER_TRANSACTION_ABORTED) {
+		upload_failed = false;
+	} else if (upload_failed) {
+		return 0;
+	}
+
 	if (status == HTTP_SERVER_REQUEST_DATA_MORE ||
 	    status == HTTP_SERVER_REQUEST_DATA_FINAL) {
 
@@ -226,6 +235,7 @@ static int upload_handler(struct http_client_ctx *client,
 			ret = flash_img_init(&flash_ctx);
 			if (ret) {
 				LOG_ERR("flash_img_init failed: %d", ret);
+				upload_failed = true;  /* ZTC */
 				response_ctx->status = HTTP_500_INTERNAL_SERVER_ERROR;
 				response_ctx->body = (const uint8_t *)fail_resp;
 				response_ctx->body_len = sizeof(fail_resp) - 1;
@@ -252,6 +262,7 @@ static int upload_handler(struct http_client_ctx *client,
 			flash_area_close(flash_ctx.flash_area);
 			flash_ctx.flash_area = NULL;
 			flash_ctx_initialized = false;
+			upload_failed = true;
 			response_ctx->status = HTTP_400_BAD_REQUEST;
 			response_ctx->body = (const uint8_t *)fail_resp;
 			response_ctx->body_len = sizeof(fail_resp) - 1;
@@ -268,6 +279,7 @@ static int upload_handler(struct http_client_ctx *client,
 				LOG_ERR("Flash write failed at %u bytes: %d",
 					(unsigned)total_bytes_received, ret);
 				flash_ctx_initialized = false;
+				upload_failed = true;  /* ZTC */
 				response_ctx->status = HTTP_500_INTERNAL_SERVER_ERROR;
 				response_ctx->body = (const uint8_t *)fail_resp;
 				response_ctx->body_len = sizeof(fail_resp) - 1;

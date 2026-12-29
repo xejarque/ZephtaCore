@@ -1,5 +1,6 @@
 // The upload handlers of adapters/ota/, run over the fakes of support/ztc_*_ota.c.
 #include "test.h"
+#include "ztc_wifi_ota.h"
 #include <bbs/OtaCompat.h>
 #include <algorithm>
 #include <cstring>
@@ -39,4 +40,24 @@ TEST(ble_ota_board, "ZTC-OTA-002", "BLE OTA refuses the image of another board o
     CHECK(ble_upload(image("this_board")) == 3000);  // a refusal does not outlive its upload
     CHECK(ble_upload(image("this_board", 0x200000)) == 1024);
     CHECK(ble_upload(image("")) == 3000);
+}
+TEST(wifi_ota_failed_upload, "ZTC-OTA-003", "WiFi OTA discards the rest of a failed upload: no upgrade, no reboot, and the next one starts clean") {
+    auto &fake = ztc_wifi_ota_fake;
+    fake.fail_write = 3;
+    ztc_wifi_ota_upload(10, 0);
+    CHECK(fake.status == 500);
+    CHECK(std::string(fake.body) == "FAIL");
+    CHECK(fake.writes == 3);
+    CHECK(fake.upgrades == 0 && fake.reboots == 0);
+
+    fake.fail_write = 5;           // fails again, and the client leaves
+    ztc_wifi_ota_upload(10, 6);
+    CHECK(fake.status == 500 && fake.writes == 5);
+
+    fake.fail_write = 0;
+    ztc_wifi_ota_upload(10, 0);
+    CHECK(fake.status == 200);
+    CHECK(std::string(fake.body) == "OK");
+    CHECK(fake.written == 10240);
+    CHECK(fake.upgrades == 1 && fake.reboots == 1);
 }
