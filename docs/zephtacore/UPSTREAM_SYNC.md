@@ -108,6 +108,7 @@ Every upstream-owned file modified by ZephtaCore is listed here with its reason.
 | `tests/CMakeLists.txt`, `tests/support/dispatcher_fixture.h`, `tests/support/lfs/host_fs.*` | Include `CMakeLists.ztc.cmake`; failing flash reads; foreign-frame fixture hooks (all 7 modified upstream test suites split into `ztc_*_tests.cpp`; obsolete `test_flashsize_choice.py` dropped on Zephyr `add26c03`) | `tests/CMakeLists.ztc.cmake`, `tests/unit/ztc_*_tests.cpp`, standalone `tests/unit/*.cpp`, `tests/harness_tests/test_oled_gate.py` |
 | `build.sh`, `gen_provider_catalog.py`, `.github/workflows/{build,tests,pages}.yml` | Separate BBS lab downloads, per-target layout fixtures, build failure exit, `published_variants` & SHA-256 catalog digests, `zephtacore` prerelease/Pages deploy, informational MeshBench jobs (`schedule`/`workflow_dispatch` `soak`, ELF `memory.json` capture) in `tests.yml`, `host-tests` release gate in `build.yml`, web & harness CI jobs alongside `forwarder`, `bbs_modem` and `bbs_feeds` compile checks | `custom_builder_web/`, `tests/web/`, `tests/meshbench/`, `.github/workflows/pages.yml` |
 | `zephcore/app/ForwarderMesh.{h,cpp}`, `SensorMesh.{h,cpp}` | `bool savePrefs()` and `formatNeighborsReply(reply, cap)` to match the fork's `CommonCLICallbacks`; `SensorMesh` looks the sender up again after a remote command | `CommonCLI.h` |
+| `zephcore/helpers/sensors/LPPDataHelpers.h` | Humidity read in 0.5 % steps, as it is sent | `ztc_sensor_tests.cpp` (`ZTC-SENSOR-002`) |
 | `README.md`, `SECURITY.md`, `LICENSE`, `.gitignore` | Fork identity, licence split (Apache-2.0 Zephyr code), ignores | `README.es.md`, `LICENSE-Apache-2.0.txt` |
 | `docs/{ARCHITECTURE,BUILDING,CLI_commands,DESIGN,PROVIDER_CATALOG}.md` | Pointers and CLI reference for behaviour the fork changes | `docs/zephtacore/` |
 
@@ -144,6 +145,7 @@ Generic improvements currently carried in ZephtaCore that do not depend on Mesht
    - `RoomServerMesh::onAnonDataRecv()`: count a wrong non-blank password under `allow_read_only`, and with the limit spent give guest access without comparing passwords.
    - `RepeaterMesh`, `RoomServerMesh`, `SensorMesh::onPeerDataRecv()`: look the sender up again after `handleCommand()`; a `setperm` that removes a client shifts the ACL and the reply went to another one.
    - `RepeaterUplink`: bound `handleUplinkCommand()` replies with `cap` instead of `CLI_REPLY_SIZE`.
+   - `LPPData::getMultiplier()`: humidity is 2, not 10 (`LPP_RELATIVE_HUMIDITY_MULT`); a sensor alert compared a fifth of the reading. MeshCore has the same 10.
 8. **Build, DTS & board ergonomics:**
    - `cmake/zephyr_patches.cmake`: `file(LOCK ...)` guard so concurrent `west build` invocations sharing one Zephyr checkout do not race on patch application.
    - `boards/common/sensors-i2c.dtsi` (+ `lilygo_techo.dts`): do not auto-probe `bosch,bmp388` at `0x77` because its Zephyr driver soft-resets `0x7E` before reading chip ID.

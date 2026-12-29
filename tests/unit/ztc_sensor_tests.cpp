@@ -121,3 +121,34 @@ TEST(ztc_sensor_subscribe_bounds, "ZTC-SENSOR-001", "A subscription whose record
 	CHECK(!node.telemHasChanged(c));
 	CHECK(std::vector<uint8_t>(next->id.pub_key, next->id.pub_key + PUB_KEY_SIZE) == key);
 }
+
+TEST(ztc_sensor_humidity, "ZTC-SENSOR-002", "Humidity reads back as it was sent, and keeps its bytes in the min/max/avg reply and the minimum change") {
+	SensorMesh node;
+	ClientInfo *c = node.acl.getClientByIdx(0);
+	c->permissions = PERM_ACL_READ_ONLY;
+	const auto read = [&](float sent) {
+		float v = -1;
+		node.telemetry.reset();
+		node.telemetry.addRelativeHumidity(2, sent);
+		CHECK(node.findTelemValueIf(2, LPP_RELATIVE_HUMIDITY, v));
+		return v;
+	};
+	for (int half = 0; half <= 200; half++) {
+		CHECK(read(half / 2.0f) == half / 2.0f);
+	}
+
+	/* The app divides by 2, as for the telemetry itself. */
+	node.series.push_back({read(40.5f), read(85.0f), read(60.0f), LPP_RELATIVE_HUMIDITY, 2});
+	uint8_t window[10] = {0x10, 0x0E};
+	CHECK(node.handleRequest(c, NOW, 0x04, window, sizeof(window)) == 13);
+	CHECK(std::vector<uint8_t>(&node.reply_data[8], &node.reply_data[13]) ==
+	      std::vector<uint8_t>({2, LPP_RELATIVE_HUMIDITY, 81, 170, 120}));
+
+	CHECK(node.subscribe(c, {2, LPP_RELATIVE_HUMIDITY, 10}));   // 5 %
+	read(50.0f);
+	CHECK(node.telemHasChanged(c));
+	read(55.0f);
+	CHECK(!node.telemHasChanged(c));
+	read(55.5f);
+	CHECK(node.telemHasChanged(c));
+}

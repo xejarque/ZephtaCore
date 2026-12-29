@@ -931,6 +931,7 @@ fenced; `src/main_sensor.cpp` is its application layer (`MyMesh`, where upstream
   from one static pool (`CONFIG_ZEPHCORE_SENSOR_SERIES_SLOTS`, 576 readings), the read interval; CLI `alert`,
   `series`, `sensor.interval`; kept in `/lfs/repeater/sensor` (one versioned blob, atomic replace). Defaults are
   upstream's battery demo (critical < 3.4 V, low < 3.6 V, each clearing 0.1 V higher; the battery every 5 min for a day).
+  Rules compare the value as telemetry carries it (humidity in 0.5 % steps; upstream's helper reads a fifth of it).
 - **Series** (`helpers/sensors/TimeSeriesData`, upstream text, fenced): readings on a grid of the interval from the
   first one; an interval without a reading is an empty (NaN) slot, skipped by min/max/avg, so a gap or the first time
   sync does not shift older readings; a series with no reading in the window is left out of the reply.
