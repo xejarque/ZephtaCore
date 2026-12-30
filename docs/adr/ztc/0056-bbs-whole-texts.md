@@ -21,7 +21,8 @@ made reading a list cost one request after another.
 - Without `full` the replies are as before, but a poll cuts its options instead of leaving some out.
 - TEXT mode still lists previews; reading a post, a mail or a bulletin, and the poll, sends it whole, in plain
   messages when one is not enough.
-- `HELLO` says `v=2`: a client asks by item, and offers the longer texts, only to such a node.
+- `HELLO` says `v=2`, so a client can tell this node from an older one. The apps of this release do not check it:
+  nodes and apps are updated together.
 
 No BBS was in public use, so nothing stored or synced by an earlier build is kept compatible.
 

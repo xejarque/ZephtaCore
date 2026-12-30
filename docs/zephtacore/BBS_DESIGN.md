@@ -220,7 +220,7 @@ with explicit sequence numbers and pagination cursors so the client can render r
     item wanted (1 is the first in the list's order) and the answer is `<FIRST>/<TOTAL ITEMS>:<ITEMS>`, with whole
     items until four messages are full, one at least. The next request asks from `<FIRST>` plus the items received.
     Without `full` these keep two items per page, as `ROOM_READ` since a time (`s=<TS>`) does even with it.
-  - `HELLO` answers `v=2` on a node that takes `<FIRST>`; a client keeps page numbers and the shorter limits with `v=1`.
+  - `HELLO` answers `v=2` on a node that takes `<FIRST>` and stores 154 bytes.
   - **Parts:** an answer that does not fit one message comes as `@B1:PART:<SEQ>:<I>/<N>:<CHUNK>` messages, sent two
     airtimes apart; the chunks joined in order are what follows `@B1:OK:<SEQ>:`. Each part after the first takes a token of the shared
     reply bucket, and the answer is `ERR` `RATE_LIMIT` when there are too few. A part that is not acknowledged is sent
