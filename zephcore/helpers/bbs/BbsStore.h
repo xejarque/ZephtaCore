@@ -409,6 +409,8 @@ private:
 	template <typename T>
 	bool loadOrCreate(const char* path, T* arr, int cap, uint32_t& next_id, bool create);
 	bool saveUsers();
+	/* The slot of a new empty board, with its record file written but not boards.dat; -1 on failure. */
+	int placeBoard(const char* name);
 	bool saveBoards();
 	bool savePolls();
 	bool saveBulletins();

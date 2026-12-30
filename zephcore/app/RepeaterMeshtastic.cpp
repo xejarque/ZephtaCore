@@ -67,7 +67,7 @@ static constexpr size_t kMtBbsNameCap = 27;
 const char *RepeaterMesh::mtNodeName(char *buf, size_t cap) const
 {
 #if IS_ENABLED(CONFIG_ZEPHCORE_REPEATER_BBS)
-	if (_bbs_running) {
+	if (bbsOffered()) {
 		bbs::formatBbsName(_prefs.node_name, _prefs.bbs.access, buf, cap);
 		return buf;
 	}
@@ -80,7 +80,7 @@ const char *RepeaterMesh::mtNodeName(char *buf, size_t cap) const
 bool RepeaterMesh::mtTakesMessages() const
 {
 #if IS_ENABLED(CONFIG_ZEPHCORE_REPEATER_BBS)
-	return _bbs_running;
+	return bbsOffered();
 #else
 	return false;
 #endif
@@ -247,6 +247,8 @@ void RepeaterMesh::MtSink::onAck(uint32_t from, uint32_t request_id, uint32_t er
 #if IS_ENABLED(CONFIG_ZEPHCORE_REPEATER_BBS)
 	if (error_reason == 0) {
 		m._bbs_retry.ackMt(from, request_id);
+	} else if (error_reason == mt::ROUTING_PKI_UNKNOWN_PUBKEY) {
+		m._bbs_retry.unopenedMt(from, request_id);
 	}
 #else
 	(void)request_id;

@@ -426,6 +426,8 @@ class RepeaterMesh : public mesh::Mesh, public CommonCLICallbacks {
   unsigned _bbs_repaired = 0;
   bool _bbs_ota = false;
   bool _bbs_resume = false;
+  // A pause for flash work does not take the BBS away from its users: it comes back, or the node restarts.
+  bool bbsOffered() const { return _bbs_running || (_bbs_ota && _bbs_resume); }
   void bbsStop(bool unmount = true);
   bool pauseBbsForFlash() override;
   void resumeBbsAfterOta() override;
@@ -437,7 +439,8 @@ class RepeaterMesh : public mesh::Mesh, public CommonCLICallbacks {
   int bbsFindPeer(const uint8_t* pubkey) const;
   void bbsLoop();
   void bbsScheduleFlush();
-  void bbsSubmitBot(const bbs::PendingBotTask& task, uint8_t path_hash_size);
+  // scope: of the packet that asked for the move, which a flooded answer goes out in.
+  void bbsSubmitBot(const bbs::PendingBotTask& task, uint8_t path_hash_size, const TransportKey& scope);
   void bbsKickBot();
   uint32_t bbsMsUntilNextMaintenance();
   mesh::Packet* bbsCreateSelfAdvert();

@@ -21,7 +21,7 @@ public:
 
 	struct Entry {
 		uint32_t node;       /* Meshtastic node number, 0 for a MeshCore user */
-		uint32_t id;         /* Meshtastic packet id, or the MeshCore timestamp */
+		uint32_t id;         /* Meshtastic packet id (0: the next try takes a new one), or the MeshCore timestamp */
 		uint32_t ack[TRIES]; /* MeshCore: the ACK each try asks for */
 		uint32_t due;
 		uint32_t order;
@@ -76,13 +76,20 @@ public:
 
 	bool ackMt(uint32_t node, uint32_t id)
 	{
-		for (Entry& e : _entries) {
-			if (e.tries != 0 && e.node == node && e.node != 0 && e.id == id) {
-				e.tries = 0;
-				return true;
-			}
+		Entry* e = findMt(node, id);
+
+		if (e != nullptr) {
+			e->tries = 0;
 		}
-		return false;
+		return e != nullptr;
+	}
+
+	/* The node could not open id, but remembers it: it would drop a try with that id and still ACK it. */
+	void unopenedMt(uint32_t node, uint32_t id)
+	{
+		if (Entry* e = findMt(node, id)) {
+			e->id = 0;
+		}
 	}
 
 	/* The user wrote something new: an answer to what came before is of no use now. */
@@ -134,6 +141,16 @@ public:
 	}
 
 private:
+	Entry* findMt(uint32_t node, uint32_t id)
+	{
+		for (Entry& e : _entries) {
+			if (e.tries != 0 && e.node == node && e.node != 0 && e.id == id && id != 0) {
+				return &e;
+			}
+		}
+		return nullptr;
+	}
+
 	Entry _entries[SLOTS] = {};
 	uint32_t _order = 0;
 };

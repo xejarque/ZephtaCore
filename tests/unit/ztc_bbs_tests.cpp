@@ -25,6 +25,7 @@
 #include <mesh/LbtBackoff.h>
 #include <mesh/Mesh.h>
 #include <algorithm>
+#include <climits>
 #include <cstring>
 #include <map>
 #include <string>
@@ -5163,6 +5164,43 @@ TEST(bbs_match_list_newest, "ZTC-BBS-099", "The match list gives the best ones o
 	for (int i = 0; i < 4; i++) CHECK(got[i].id == ids[4 - i]);
 }
 
+TEST(bbs_match_list_challenges, "ZTC-BBS-102", "Challenges a player never answered are listed after the matches the player is in, whoever has to move")
+{
+	MemBackend backend;
+	bbs::BbsStore store;
+	CHECK(store.begin(&backend, bbs::LANG_EN));
+	uint8_t player[32], friendly[32], foe[32];
+	makePub(0x42, player);
+	makePub(0x43, friendly);
+	makePub(0x66, foe);
+	const uint32_t t0 = 1700000000u;
+
+	// One where it is the player's turn and one where it is not; then four newer challenges, player on White.
+	const uint32_t mine = store.createChessMatch(player, "p", friendly, "f", false, false, t0);
+	const uint32_t theirs = store.createChessMatch(player, "p", friendly, "f", false, false, t0 + 1);
+	bbs::ChessMatch m;
+	CHECK(store.getChessMatch(theirs, m));
+	m.turn = 1;
+	CHECK(store.saveChessMatch(m));
+	uint32_t challenge[4];
+	for (int i = 0; i < 4; i++) {
+		challenge[i] = store.createChessMatch(player, "p", foe, "x", false, true, t0 + 10 + (uint32_t)i);
+		CHECK(challenge[i] != 0);
+	}
+	bbs::ChessMatch got[4];
+	CHECK(store.listChessMatches(player, got, 4) == 4);
+	CHECK(got[0].id == mine && got[1].id == theirs);
+	CHECK(got[2].id == challenge[3] && got[3].id == challenge[2]);
+
+	// They are matches of the one who sent them, and one the player answers is the player's too.
+	CHECK(store.listChessMatches(foe, got, 4) == 4 && got[0].id == challenge[3]);
+	CHECK(store.getChessMatch(challenge[0], m));
+	m.turn = 1;
+	CHECK(store.saveChessMatch(m));
+	CHECK(store.listChessMatches(player, got, 4) == 4);
+	CHECK(got[0].id == mine && got[1].id == challenge[0] && got[2].id == theirs && got[3].id == challenge[3]);
+}
+
 TEST(bbs_mailbox_quota, "ZTC-BBS-089", "One mailbox holds at most a quarter of the store in recent unread mail, so filling it leaves room for the others")
 {
 	MemBackend backend;
@@ -5218,6 +5256,48 @@ TEST(bbs_first_start_cut, "ZTC-BBS-088", "A power cut while the first start crea
 				CHECK(!b.exists((order[cut] + ".tmp").c_str()));
 				CHECK(store.countBoards() == 4 && store.bulletinCount() == 2);
 				if (len == whole.size()) CHECK(b.files.at(order[cut]) == whole);
+			}
+		}
+	}
+}
+
+namespace {
+/* Fails every write from the given one on, as when the power goes. */
+class CutBackend : public MemBackend {
+public:
+	int left = INT_MAX;
+	bool replaceFile(const char *path, const void *head, size_t head_len, const void *body, size_t body_len) override
+	{
+		return left-- > 0 && MemBackend::replaceFile(path, head, head_len, body, body_len);
+	}
+};
+}  // namespace
+
+TEST(bbs_first_start_cut_between, "ZTC-BBS-103", "A power cut between any two writes of the first start still ends with the four boards and the two bulletins")
+{
+	for (int lang : {(int)bbs::LANG_EN, (int)bbs::LANG_ES}) {
+		int writes;
+		{
+			CutBackend b;
+			bbs::BbsStore store;
+			CHECK(store.begin(&b, (uint8_t)lang));
+			writes = INT_MAX - b.left;
+		}
+		const uint8_t user[32] = {5};
+		for (int cut = 0; cut < writes; cut++) {
+			CutBackend b;
+			b.left = cut;
+			{
+				bbs::BbsStore store;
+				(void)store.begin(&b, (uint8_t)lang);
+			}
+			b.left = INT_MAX;
+			bbs::BbsStore store;
+			CHECK(store.begin(&b, (uint8_t)lang));
+			CHECK(store.countBoards() == 4 && store.bulletinCount() == 2);
+			for (int i = 0; i < 4; i++) {
+				CHECK(store.getBoard(i)->id == i + 1);
+				CHECK(store.addPost((uint8_t)(i + 1), user, "a", "x", 100) == 1);
 			}
 		}
 	}
@@ -5423,7 +5503,71 @@ TEST(bbs_sync_peer_route, "ZTC-BBS-SYNC-014", "A Discover gives a first route, n
 	CHECK(!r.lost() && !r.known());
 
 	/* A direct neighbour has an empty path, which is a route. */
-	CHECK(r.offer(heard, 0x40) && r.known() && r.len == 0x40);
+	PeerRoute direct;
+	CHECK(direct.offer(heard, 0x40) && direct.known() && direct.len == 0x40);
+}
+
+TEST(bbs_sync_route_recordings, "ZTC-BBS-SYNC-015", "Recorded Discovers sent again and again hold a round on false routes once, then our own Discover goes out")
+{
+	using bbs::sync::PeerRoute;
+	const uint8_t one = 0x01;
+	const uint8_t good[] = {0xAA}, fake1[] = {0x11}, fake2[] = {0x22};
+
+	/* The first one is taken, for lack of anything better. Another comes while it is tried. */
+	PeerRoute r;
+	CHECK(r.offer(fake1, one) && r.trusted());
+	CHECK(!r.offer(fake2, one));
+	CHECK(!r.lost() && !r.known());
+
+	/* From here one can still answer the peer, but neither starts a round nor stops our Discover. */
+	CHECK(!r.offer(fake1, one) && r.known() && !r.trusted());
+	CHECK(!r.offer(fake2, one) && !r.trusted());
+	r.proven();
+	r.set(good, one);
+	CHECK(r.trusted() && r.path[0] == 0xAA);
+
+	/* A route that worked and fails gives way to the one kept, once. */
+	CHECK(!r.offer(fake1, one));
+	CHECK(r.lost() && r.trusted() && r.path[0] == 0x11);
+	CHECK(!r.offer(fake2, one));
+	CHECK(!r.lost() && !r.known());
+
+	/* Our Discover got no answer either: the way heard meanwhile stays, to answer the peer and for the next round. */
+	CHECK(!r.offer(fake1, one));
+	CHECK(!r.lost() && r.trusted() && r.path[0] == 0x11);
+	CHECK(!r.lost() && !r.known());
+	/* With nothing heard while our Discover waits, the next one offered is taken. */
+	CHECK(!r.lost() && !r.known());
+	CHECK(r.offer(fake2, one) && r.trusted());
+	r.proven();
+	CHECK(!r.lost() && r.offer(fake1, one));
+}
+
+TEST(bbs_reply_retry_unopened, "ZTC-BBS-101", "A Meshtastic text its node could not open is sent again with a new packet id, and no ACK of the old one clears it")
+{
+	bbs::ReplyRetry r;
+	uint8_t a[32];
+	makePub(0xA1, a);
+	r.add(a, 0x11, 500, 3, true, "aviso", 1000);
+	r.add(a, 0, 500, 1, true, "meshcore", 9000).ack[0] = 77;
+
+	/* Another node, or another text, refuses nothing. */
+	r.unopenedMt(0x12, 500);
+	r.unopenedMt(0x11, 501);
+	bbs::ReplyRetry::Entry* e = r.due(1000);
+	CHECK(e && e->id == 500);
+
+	r.unopenedMt(0x11, 500);
+	e = r.due(1000);
+	CHECK(e && e->node == 0x11 && e->id == 0 && e->tries == 1 && std::string(e->text) == "aviso");
+	CHECK(!r.ackMt(0x11, 500) && !r.ackMt(0x11, 0));
+
+	/* The try made with a new id is the one an ACK answers; the MeshCore entry was left alone. */
+	e->id = 600;
+	r.resent(*e, 2000);
+	CHECK(!r.ackMt(0x11, 500) && r.ackMt(0x11, 600));
+	e = r.due(9000);
+	CHECK(e && e->node == 0 && e->id == 500);
 }
 
 TEST(bbs_mt_outbox, "ZTC-BBS-095", "The Meshtastic outbox remembers who wrote, paces one message at a time and drops what is refused")

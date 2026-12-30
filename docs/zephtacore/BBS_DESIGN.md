@@ -130,7 +130,9 @@ record, widened with zeroed new fields and saved at once as version 3.
 (temporary file, sync, rename). While `boards.dat`, the last file the first start writes, does not exist, a start
 puts the complete temporary files in place and removes the half-written ones; afterwards a missing file with a
 temporary copy needs `mc.bbs.repair`. New posts, mail and game matches stream a replacement so the record and
-next-ID header commit together. The board catalogue derives post counts from the record file at boot.
+next-ID header commit together. The first start writes its boards
+into `boards.dat` in one replace, and its two bulletins likewise: a cut leaves all of them or none, and the next start
+writes the ones missing. The board catalogue derives post counts from the record file at boot.
 A user record is written
 5 s after it is created or edited; `last_seen` alone at most every 10 minutes. Adverts write nothing.
 
@@ -138,7 +140,9 @@ A user record is written
   place. A key may have `MAX_ACTIVE_MATCHES_PER_KEY` (4) active matches of each game, counting those it started or has
   moved in: challenges it never answered do not use up its places. A new match takes a free or finished slot; with
   none left it replaces the active match longest without a move, if that is 30 days or more
-  (`MATCH_IDLE_SECS`), and is refused otherwise.
+  (`MATCH_IDLE_SECS`), and is refused otherwise. `LIST:games` gives the best four of each game: the active ones the
+  player is in, then the challenges it never answered, then the finished. Of the active ones, those on the player's turn
+  go first; then the newest.
 
 - `/bbs/feeds/cache.dat` (feeds builds only) — header plus one `FeedCache` (weather, solar, up to 6 RSS items), one
   atomic replace per poll. It is derived data: one that cannot be read back is dropped and refetched, and a loaded one

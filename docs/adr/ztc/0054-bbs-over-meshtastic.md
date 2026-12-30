@@ -19,6 +19,9 @@ contact name at 31 bytes after adding ` (MT)`.
   There is no second Meshtastic identity and no new setting: `mc.bbs.enable` and `mt.enable` decide.
 - While the BBS is on, the NodeInfo carries `is_unmessagable` false. Without it an app goes by the role and takes no
   message for a `router`, `router_late` or `repeater` (Meshtastic-Android `Node.isEffectivelyUnmessageable`).
+- `start ota` pauses the BBS but changes neither the name nor `is_unmessagable`, and sends no NodeInfo (2026-12-29):
+  `stop ota` or the restart brings the BBS back, and a NodeInfo without it would stand until the gate opens again,
+  30 min or more. If the BBS does not come back, the NodeInfo says so then.
 - The BBS user is the node's X25519 public key. A new one is named `mt-<last 4 hex of the node number>`. It never has
   the repeater's admin rights.
 - The receive path only copies the text into one slot and acknowledges it; the BBS runs from the main loop. The BBS on
