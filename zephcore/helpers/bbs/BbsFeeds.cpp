@@ -600,9 +600,9 @@ void formatSolarText(const SolarFeed& s, uint8_t lang, uint32_t now,
 	stripTextBbs(out, cap, n);
 }
 
-static int newsPage(const RssFeed& r, uint32_t page, int& total_pages)
+static int newsPage(const RssFeed& r, uint32_t page, int& total_pages, int per = 2)
 {
-	total_pages = (r.count + 1) / 2;
+	total_pages = (r.count + per - 1) / per;
 	if (total_pages < 1) total_pages = 1;
 	if (page < 1) return 1;
 	return page > (uint32_t)total_pages ? total_pages : (int)page;
@@ -688,7 +688,7 @@ void formatSolarB1(const SolarFeed& s, uint32_t now, char* out, size_t cap)
 }
 
 int formatNewsB1(const RssFeed& r, uint32_t now, uint32_t req_page,
-		 char* out, size_t cap, int& total_pages)
+		 char* out, size_t cap, int& total_pages, bool full)
 {
 	total_pages = 1;
 	if (!out || cap == 0) return 1;
@@ -696,17 +696,18 @@ int formatNewsB1(const RssFeed& r, uint32_t now, uint32_t req_page,
 		snprintf(out, cap, "empty");
 		return 1;
 	}
-	const int page = newsPage(r, req_page, total_pages);
+	const int per = full ? 6 : 2;
+	const int page = newsPage(r, req_page, total_pages, per);
 
-	int start = (page - 1) * 2;
+	int start = (page - 1) * per;
 	size_t used = 0;
 	int n = snprintf(out, cap, "src=%s;old=%u;",
 			 r.source[0] ? r.source : "RSS",
 			 (unsigned)isStale(r.updated_at, now));
 	if (n > 0) used = (size_t)n;
-	for (int i = 0; i < 2 && (start + i) < r.count; i++) {
-		char item[64], title[41];
-		copyText(r.items[start + i].title, title, sizeof(title));
+	for (int i = 0; i < per && (start + i) < r.count; i++) {
+		char title[sizeof(r.items[0].title)], item[sizeof(title) + 16];
+		copyText(r.items[start + i].title, title, full ? sizeof(title) : 41);
 		int l = snprintf(item, sizeof(item), "%s%d:%s", i ? "|" : "", start + i + 1, title);
 		if (l > 0 && used + (size_t)l < cap) {
 			memcpy(out + used, item, (size_t)l);

@@ -61,7 +61,6 @@ public:
 	static constexpr uint8_t GLOBAL_REPLY_BURST = 16;
 	static constexpr uint32_t GLOBAL_REPLY_REFILL_SECS = 4;
 	static constexpr uint8_t GLOBAL_FAIL_MAX = 16;
-	static constexpr int FULL_POSTS_PER_PAGE = 4;
 
 	BbsEngine();
 
@@ -111,10 +110,28 @@ private:
 #endif
 	ReplyBurst _burst;
 
-	void sendBoardPage(const char* seq, uint8_t board, int page, uint32_t now_secs,
-			   char* reply, size_t cap);
-	/* Sends _burst.body() in parts, each one taken from the global reply bucket. */
-	void sendInParts(const char* seq, uint32_t now_secs, char* reply, size_t cap);
+	/* Lists asked whole: from item `first` (1 is the first), what fills PAGE_PARTS messages. */
+	void b1BoardFrom(const char* seq, uint8_t board, uint32_t first, uint32_t now_secs, char* reply, size_t cap);
+	void b1MailFrom(const uint8_t* pubkey, const char* seq, uint32_t first, uint32_t now_secs, char* reply,
+			size_t cap);
+#ifndef CONFIG_ZEPHCORE_BBS_LITE
+	void b1WallFrom(const char* seq, uint32_t first, uint32_t now_secs, char* reply, size_t cap);
+#endif
+	void b1RoomFrom(const char* seq, uint32_t first, uint32_t now_secs, char* reply, size_t cap);
+	/* The request being answered came from an admin, whose replies take no token. */
+	bool _exempt = false;
+	/* Sends _burst.body() in parts, each one taken from the global reply bucket; false when it has too few. */
+	bool sendInParts(const char* seq, uint32_t now_secs, char* reply, size_t cap);
+	/* The same for TEXT mode: as one message, or as plain ones that follow each other. */
+	bool sendText(uint8_t lang, uint32_t now_secs, char* reply, size_t cap);
+	/* Takes the tokens of the messages after the first, which was paid for when the request was admitted. */
+	bool payParts(unsigned parts, uint32_t now_secs);
+
+	/* What a list may take of a single reply, and of the burst body next to its "<page>/<total>:". */
+	static constexpr size_t BRIEF_CAP = 136;
+	static constexpr size_t FULL_CAP = ReplyBurst::BODY_CAP - 16;
+	/* Sends what is in _burst.body(): as one reply, or with full in parts. */
+	void sendList(const char* seq, int page, int total, bool full, uint32_t now_secs, char* reply, size_t cap);
 
 	Session* getOrCreateSession(const uint8_t* pubkey, uint32_t now_secs);
 	bool checkRateLimit(Session& s, uint32_t now_secs);
@@ -131,9 +148,10 @@ private:
 			    PendingBotTask* bot_task_out);
 
 #ifndef CONFIG_ZEPHCORE_BBS_LITE
-	void b1ListGames(const UserRecord& u, const char* seq, char* reply, size_t cap);
+	void b1ListGames(const UserRecord& u, const char* seq, bool full, uint32_t now_secs, char* reply,
+			 size_t cap);
 #endif
-	void b1ListRooms(const char* seq, uint32_t pg, uint32_t now_secs, char* reply, size_t cap);
+	void b1ListRooms(const char* seq, uint32_t pg, bool full, uint32_t now_secs, char* reply, size_t cap);
 
 	bool handleSysOpText(UserRecord& u, uint32_t now_secs, const char* args,
 			     char* reply, size_t cap);
@@ -150,7 +168,7 @@ private:
 	void renderInbox(Session& s, const UserRecord& u, uint16_t page, char* reply, size_t cap);
 	void renderNode(const UserRecord& u, const NodeSnapshot& node, char* reply, size_t cap);
 	void renderWall(Session& s, const UserRecord& u, uint16_t page, char* reply, size_t cap);
-	void renderPolls(Session& s, const UserRecord& u, char* reply, size_t cap);
+	void renderPolls(Session& s, const UserRecord& u, uint32_t now_secs, char* reply, size_t cap);
 	void renderBulletins(Session& s, const UserRecord& u, char* reply, size_t cap);
 	void renderWho(Session& s, const UserRecord& u, uint16_t page, char* reply, size_t cap);
 	void renderRoom(Session& s, const UserRecord& u, bool is_sysop, uint16_t page,

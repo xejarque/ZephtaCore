@@ -24,6 +24,7 @@ HISTORICAL = {
     "meshtracker_x1": 0x27000,
     "muziworks_r1neo": 0x26000,
     "promicro_lr2021": 0x26000,
+    "promicro_nicerf_f33": 0x26000,
     "promicro_sx1262": 0x26000,
     "rak3401_1watt": 0x26000,
     "rak4631": 0x26000,
@@ -160,7 +161,7 @@ def main(argv=None):
     if args.experimental:
         require("bbs_data" in layout, "unexpected internal BBS profile")
     elif "bbs_data" in layout:
-        # Only validated 16 MiB internal BBS (0x7C6000 slots) may ship in release builds.
+        # Outside the experimental images, only the validated 16 MiB internal BBS (0x7C6000 slots) ships.
         require(args.platform == "esp32" and board == "heltec_wifi_lora32_v43",
                 "unexpected internal BBS profile")
     if args.platform == "nrf":

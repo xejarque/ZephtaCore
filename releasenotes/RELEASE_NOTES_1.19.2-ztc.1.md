@@ -15,6 +15,10 @@ Everything in [ZephCore 1.19.2](RELEASE_NOTES_1.19.2-zephcore.md), plus what Zep
   instead of after up to 5 minutes, and a quote in the node name no longer breaks the WiFi OTA `/identity` reply.
 - **Low-battery eco on a repeater also stops repeating Meshtastic** (`set lowbatt on`, `set eco on`). The mode is apart
   from ZephtaCore's low-battery auto-shutdown, and both are off by default on repeaters.
+- **BBS shows texts whole.** The wall, room, poll, bulletins and message of the day were cut, and some poll options,
+  bulletins and matches were left out. Posts, mail and wall now keep up to 154 bytes, replies use the whole 160 byte
+  message, and a request brings as many messages as fit in four. This needs a BBS app of the same date or later, and
+  a shared board needs every BBS that carries it on this release.
 - **BBS:** a Meshtastic notice the node could not open is sent again properly; a bot move goes out in the region of
   whoever asked for it; `start ota` keeps the `ZBBS` name; unanswered challenges no longer hide your own matches; a
   power cut on the first start no longer leaves fewer boards; recorded sync packets cannot hold a node on false routes.
@@ -30,6 +34,10 @@ Everything in [ZephCore 1.19.2](RELEASE_NOTES_1.19.2-zephcore.md), plus what Zep
 - **New board, experimental: ProMicro with the NiceRF LoRa2021 F33** (`promicro_nicerf_f33`, companion and repeater). Starts at
   `tx 12` (about 500 mW at the antenna port, estimated), maximum 18. Do not use the ProMicro LR2021 image on it. See
   [the board notes](../docs/zephtacore/README.md#promicro-with-nicerf-lora2021-f33).
+- **BBS on more boards, experimental:** a second repeater download, `zephtacore-bbs`, for the RAK4631, T1000-E,
+  ProMicro SX1262, XIAO ESP32-S3 and C3 (boards and private mail only, 8 users, no sync) and the Heltec V3 (full BBS).
+  Not tested on hardware. The BBS starts off: `mc.bbs.reset confirm` once, then `mc.bbs.enable on`. Flashing the normal
+  image, or updating, can lose what the BBS holds. The normal images do not change.
 - **Updates:** BLE OTA refuses the image of another board, as WiFi OTA already did, and a WiFi upload that fails no
   longer restarts halfway. **KISS modem:** a negative TX power from the host is no longer taken as the maximum.
 

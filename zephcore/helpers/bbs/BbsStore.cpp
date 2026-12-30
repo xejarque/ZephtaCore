@@ -44,7 +44,7 @@ uint16_t packedRecordLimit(uint32_t total, uint32_t block, size_t max_record, ui
 
 uint16_t localPostLimit(uint32_t total, uint32_t block)
 {
-	return packedRecordLimit(total, block, sizeof(BoardPost), UINT16_MAX);
+	return packedRecordLimit(total, block, sizeof(PackedMessage<BoardPost>), UINT16_MAX);
 }
 
 int dynamicPackedLimit(Backend* backend, size_t max_record, uint16_t hard_cap)
@@ -1861,7 +1861,7 @@ uint32_t BbsStore::sendMail(const uint8_t* from_pub, const char* from_name,
 	FileHeader hdr{};
 	if (!ensureMailHeader(hdr)) return 0;
 
-	const int cap = dynamicPackedLimit(_backend, sizeof(MailRecord), MAX_MAIL);
+	const int cap = dynamicPackedLimit(_backend, sizeof(PackedMessage<MailRecord>), MAX_MAIL);
 	const int sender_quota = (cap / 8 > MAIL_UNREAD_PER_SENDER) ? MAIL_UNREAD_PER_SENDER :
 				 (cap / 8 > 0 ? cap / 8 : 1);
 	const int box_quota = cap > MAIL_BOX_SHARE ? cap / MAIL_BOX_SHARE : 1;
@@ -2033,7 +2033,7 @@ int BbsStore::listInboxPage(const uint8_t* to_pub, int page, int per_page, MailR
 	return out_n;
 }
 
-bool BbsStore::readMail(const uint8_t* to_pub, uint32_t mail_id, MailRecord& out)
+bool BbsStore::readMail(const uint8_t* to_pub, uint32_t mail_id, MailRecord& out, bool mark_read)
 {
 	if (!to_pub || !_backend) return false;
 	FileHeader hdr{};
@@ -2047,7 +2047,7 @@ bool BbsStore::readMail(const uint8_t* to_pub, uint32_t mail_id, MailRecord& out
 		cursor += len;
 		if (out.valid && out.id == mail_id &&
 		    memcmp(out.to_pub, to_pub, PUBKEY_LEN) == 0) {
-			if (out.unread) {
+			if (out.unread && mark_read) {
 				out.unread = 0;
 				_backend->writeFileAt("mail.dat", ofs, &out, 2);
 			}
@@ -2110,7 +2110,7 @@ uint32_t BbsStore::addWall(const uint8_t* author_pub, const char* author_name,
 	FileHeader hdr{};
 	if (!ensureWallHeader(hdr)) return 0;
 
-	const int cap = dynamicPackedLimit(_backend, sizeof(WallEntry), MAX_WALL);
+	const int cap = dynamicPackedLimit(_backend, sizeof(PackedMessage<WallEntry>), MAX_WALL);
 	const int slots = (hdr.count < MAX_WALL) ? (int)hdr.count : MAX_WALL;
 	int free_slot = -1;
 	uint32_t free_ofs = 0, oldest_ofs = 0;

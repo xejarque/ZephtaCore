@@ -12,6 +12,7 @@
 #include <adapters/sensors/ZephyrEnvSensors.h>
 #include <adapters/sensors/ZephyrSensorManager.h>
 #include <helpers/AdvertDataHelpers.h>
+#include <helpers/BaseChatMesh.h>
 #include <helpers/PublicChannel.h>
 #include <helpers/TxtDataHelpers.h>
 #include <helpers/bbs/BbsLocation.h>
@@ -564,6 +565,8 @@ public:
 };
 
 ZephyrBbsRoomBridge s_room_bridge;
+
+static_assert(bbs::MAX_REPLY_BYTES == MAX_TEXT_LEN, "BBS replies fill a MeshCore message");
 
 }  // namespace
 

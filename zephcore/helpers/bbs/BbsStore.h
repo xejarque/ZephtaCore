@@ -109,7 +109,7 @@ union BoardScratch {
 };
 
 /* Local posts one new post can take the place of: enough of the shortest for the longest one. */
-static constexpr unsigned POST_VICTIMS = 4;
+static constexpr unsigned POST_VICTIMS = 5;
 static_assert(POST_VICTIMS * (PackedMessage<BoardPost>::prefix + 4) >= sizeof(PackedMessage<BoardPost>),
 	      "the longest post must fit in the place of POST_VICTIMS short ones");
 
@@ -258,7 +258,7 @@ public:
 	uint16_t countUnreadMail(const uint8_t* to_pub);
 	int listInboxPage(const uint8_t* to_pub, int page, int per_page, MailRecord* out_mail,
 			  int& total_mail, int& total_pages);
-	bool readMail(const uint8_t* to_pub, uint32_t mail_id, MailRecord& out);
+	bool readMail(const uint8_t* to_pub, uint32_t mail_id, MailRecord& out, bool mark_read = true);
 	bool deleteMail(const uint8_t* to_pub, uint32_t mail_id);
 
 	/* Wall */

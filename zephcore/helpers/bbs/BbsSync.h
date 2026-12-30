@@ -18,6 +18,7 @@ constexpr size_t MAX_BODY = 96;
 constexpr size_t FRAME = HEADER + MAX_BODY + TAG;
 constexpr size_t KEY = 8 + PUBKEY_LEN;
 constexpr size_t POST = 6 + HANDLE_MAX + POST_TEXT_MAX;
+static_assert(POST <= 255, "a post's size is sent in one byte");
 constexpr unsigned PAGE_KEYS = 2;
 
 enum Op : uint8_t { Discover = 1, Route, Summary, Page, Post };

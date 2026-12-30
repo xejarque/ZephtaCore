@@ -114,6 +114,6 @@ void formatFeedsSummaryB1(const FeedCache& c, uint32_t now, char* out, size_t ca
 void formatWeatherB1(const WeatherFeed& w, uint32_t now, char* out, size_t cap);
 void formatSolarB1(const SolarFeed& s, uint32_t now, char* out, size_t cap);
 int formatNewsB1(const RssFeed& r, uint32_t now, uint32_t page,
-		 char* out, size_t cap, int& total_pages);
+		 char* out, size_t cap, int& total_pages, bool full = false);
 
 }  // namespace bbs

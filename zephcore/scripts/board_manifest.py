@@ -22,7 +22,8 @@ native-Linux preset boards/linux_native/<preset>.conf carries a sibling
                                      # inside slot0 (repeater-only)
     release:                         # absent = not published (bring-up)
       roles: [companion, repeater]   # REQUIRED in release
-      variants:                      # extra builds; only `zephtacore` is published (ZTC)
+      variants:                      # extra builds; only `zephtacore` and, for the
+                                     # repeater, `zephtacore-bbs` are published (ZTC)
         - id: noscreen               # artifact infix
           conf: no_display.conf      # relative to the board dir
           subtitle: No screen        # catalog role-row subtitle
@@ -175,13 +176,17 @@ def check(boards, makers=None):
     return errors
 
 
-# ZTC: fork release builds only ship the `zephtacore` variant
+# ZTC: fork release builds only ship the `zephtacore` variant, plus the experimental
+# repeater image with the BBS where the board declares it
 PUBLISHED_VARIANT = "zephtacore"
+BBS_VARIANT = "zephtacore-bbs"
 
 
 def published_variants(board):
-    """The only builds this fork publishes: the board's Zephtacore variant, if it has one."""
-    return [v for v in board.release.get("variants") or [] if v.get("id") == PUBLISHED_VARIANT]
+    """The board's Zephtacore variant, if it has one, then its experimental BBS one."""
+    variants = board.release.get("variants") or []
+    base = [v for v in variants if v.get("id") == PUBLISHED_VARIANT]
+    return base + [v for v in variants if base and v.get("id") == BBS_VARIANT]
 
 
 def matrix(boards, group, role_filter=None):
@@ -199,12 +204,17 @@ def matrix(boards, group, role_filter=None):
         builds = []
         for v in published_variants(b):
             rel = os.path.relpath(os.path.join(b.board_dir, v["conf"]), APP_DIR).replace(os.sep, "/")
-            builds.append((v["id"], base_confs + [rel]))
+            if v["id"] == BBS_VARIANT:      # ZTC: the zephtacore build plus the BBS fragment
+                builds.append((v["id"], builds[0][1] + [rel], ("repeater",)))
+            else:
+                builds.append((v["id"], base_confs + [rel], ROLES))
         for role in b.release["roles"]:
             # "repeaters" is every server role, so no released role is skipped.
             if role_filter and (role == "companion") != (role_filter == "companions"):
                 continue
-            for variant, confs in builds:
+            for variant, confs, roles in builds:
+                if role not in roles:
+                    continue
                 c = list(confs)
                 if role != "companion":
                     # Role conf before the variant conf, as build.sh always ordered it.
