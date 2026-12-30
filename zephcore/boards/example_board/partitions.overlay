@@ -73,6 +73,11 @@
 /delete-node/ &slot0_partition;
 /delete-node/ &slot1_partition;
 
+/* ZTC: Zephyr's default boot partition is 120 KB; ours ends where slot0 starts (ADR 0001). */
+&boot_partition {
+	reg = <0x0 0x10000>;
+};
+
 / {
 	chosen {
 		zephyr,settings-partition = &storage_partition;

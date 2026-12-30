@@ -1,0 +1,130 @@
+diff --git a/zephcore/adapters/radio/LoRaRadio.cpp b/zephcore/adapters/radio/LoRaRadio.cpp
+index 736b2632f..7b480be25 100644
+--- a/zephcore/adapters/radio/LoRaRadio.cpp
++++ b/zephcore/adapters/radio/LoRaRadio.cpp
+@@ -46,6 +46,8 @@ static uint16_t rxDutyDetectSymbols(uint8_t sf)
+ /* ZTC: Meshtastic's sub-GHz preamble and dual-protocol sync-word helpers */
+ static constexpr uint16_t kMeshtasticPreambleLen = 16;
+ 
++extern "C" { atomic_t zlab_tx_done; }
++
+ void LoRaRadio::applySyncWords()
+ {
+ 	if (!IS_ENABLED(CONFIG_ZEPHTACORE_MESHTASTIC) || !_ops.set_sync_words) {
+@@ -194,6 +196,7 @@ void LoRaRadio::finishTx(bool done)
+ 	 * pass sees a finished TX as pending; the _tx_active CAS in startSendRaw()
+ 	 * makes publishing this early safe. */
+ 	if (done) {
++		if (_tx_len == 48 && !memcmp(_tx_buf, "ZLRA", 4)) { atomic_set(&zlab_tx_done, _tx_buf[5]); }
+ 		atomic_set(&_tx_complete, 1);
+ 	}
+ 	/* ZTC: startReceive() applies the latest _mt_listen word */
+@@ -907,6 +910,11 @@ bool LoRaRadio::sendRaw(const uint8_t *bytes, int len, bool lbt)
+ 	_lbt_off = false;
+ 	applySyncWords();   /* ZTC: dual-protocol RX/TX sync words */
+ 	applyTxPreamble();  /* ZTC: 16-symbol MT TX preamble when foreign */
++	/* LAB: a probe marked 0x12 goes out as MeshCore would: its sync word and 32 symbols. */
++	if (_tx_foreign && len == 48 && !memcmp(bytes, "ZLRA", 4) && bytes[4] == 0x12) {
++		_ops.set_sync_words(_dev, atomic_get(&_mt_listen) ? SyncKind::HybridRx : SyncKind::MeshCore, SyncKind::MeshCore);
++		_ops.set_tx_preamble_len(_dev, 32);
++	}
+ 
+ 	memcpy(_tx_buf, bytes, len);
+ 	/* Published before the _tx_start_sem handoff below so txWaitBudgetMs()
+diff --git a/zephcore/patches/zephyr-new/drivers/lora/lr11xx/lr11xx_lora.c b/zephcore/patches/zephyr-new/drivers/lora/lr11xx/lr11xx_lora.c
+index 2d3e5294e..3d83d91a3 100644
+--- a/zephcore/patches/zephyr-new/drivers/lora/lr11xx/lr11xx_lora.c
++++ b/zephcore/patches/zephyr-new/drivers/lora/lr11xx/lr11xx_lora.c
+@@ -232,12 +232,16 @@ static inline int lr11xx_status(lr11xx_status_t st)
+ 
+ static void lr11xx_recover(const struct device *dev);
+ 
++/* LAB: mode, rx_us, sleep_us, probe word, probe id, matches, 0x12 writes; [7] chip resets */
++atomic_t zlab[8];
++
+ /* ZTC: sync changes must leave the detector in RX. */
+ #ifdef CONFIG_ZEPHTACORE_MESHTASTIC
+ static int lr11xx_write_sync(const struct device *dev, uint8_t word)
+ {
+ 	struct lr11xx_data *data = dev->data;
+ 
++	if (word == 0x12) { atomic_inc(zlab + 6); }
+ 	bool change = word == 0x12 && data->common.op == LORA_RADIO_OP_RX_DUTY_CYCLE;
+ 	uint32_t failures = data->hal_ctx.busy_timeouts;
+ 
+@@ -651,6 +655,7 @@ static void lr11xx_recover(const struct device *dev)
+ 	const struct lr11xx_config *cfg = dev->config;
+ 
+ 	lr11xx_hardware_reset(data, cfg);
++	atomic_inc(zlab + 7);
+ 
+ 	if (op_is_rx(data->common.op)) {
+ 		if (lr11xx_rx_prepare(dev) < 0) {
+@@ -802,6 +807,7 @@ static int lr11xx_rx_start(const struct device *dev, bool continuous)
+ 	lora_radio_zc_rx_reset(dev);
+ 
+ 	ret = lr11xx_status(lr11xx_radio_set_rx_with_timeout_in_rtc_step(ctx, steps));
++	if (!ret) { atomic_set(zlab, 1); }
+ 	data->in_standby = false;
+ 	if (ret < 0) {
+ 		return ret;
+@@ -869,6 +875,7 @@ static int lr11xx_rx_duty_cycle_start(const struct device *dev, uint32_t rx_us,
+ #endif
+ 	ret = lr11xx_status(lr11xx_radio_set_rx_duty_cycle_with_timings_in_rtc_step(
+ 		ctx, rx_steps, slp_steps, LR11XX_RADIO_RX_DUTY_CYCLE_MODE_RX));
++	if (!ret) { atomic_set(zlab, 2); atomic_set(zlab + 1, rx_us); atomic_set(zlab + 2, sleep_us); }
+ 	data->in_standby = false;
+ 	return ret;
+ }
+@@ -905,6 +912,11 @@ static int lr11xx_rx_read(const struct device *dev, uint32_t irq, uint8_t *buf,
+ 				*snr = (int8_t)(((int8_t)pkt_raw[1] + 2) >> 2);
+ 				data->last_snr_x4 = (int8_t)pkt_raw[1];
+ 				len = pld_len;
++				if (pld_len == 48 && !memcmp(buf, "ZLRA", 4)) {
++					int i = 6;
++					while (i < 48 && buf[i] == (uint8_t)(buf[5] * 73 + i * 37 + i * i)) { i++; }
++					if (i == 48) { atomic_set(zlab + 3, buf[4]); atomic_set(zlab + 4, buf[5]); atomic_inc(zlab + 5); }
++				}
+ 			} else {
+ 				LOG_ERR("RX: packet read failed");
+ 			}
+diff --git a/zephcore/src/main_companion.cpp b/zephcore/src/main_companion.cpp
+index 1c99a6950..312f60351 100644
+--- a/zephcore/src/main_companion.cpp
++++ b/zephcore/src/main_companion.cpp
+@@ -903,9 +903,35 @@ static void companion_cli_exec(const char *line, uint32_t sender_timestamp,
+ #if ZEPHCORE_USB_STACK
+ /* A USB text-CLI line. The reply is framed like the repeater's serial CLI
+  * ("\r\n  -> <reply>\r\n") so web serial consoles render it the same. */
++/* LAB instrumentation, never committed */
++extern "C" atomic_t zlab[8];
++extern "C" atomic_t zlab_tx_done;
++
+ static void companion_cli_run(const char *line)
+ {
+ 	char reply[COMPANION_CLI_PREFIX_ROOM + CLI_REPLY_SIZE];
++#ifdef CONFIG_ZEPHCORE_RADIO_LR1110
++	if (!strcmp(line, "bank")) {
++		snprintf(reply, sizeof(reply), "RX %d %d %d %d %d %d %d", (int)atomic_get(zlab), (int)atomic_get(zlab + 1),
++			 (int)atomic_get(zlab + 2), (int)atomic_get(zlab + 3), (int)atomic_get(zlab + 4),
++			 (int)atomic_get(zlab + 5), (int)atomic_get(zlab + 6));
++	} else if (!strcmp(line, "resets")) {
++		snprintf(reply, sizeof(reply), "RES %d %u", (int)atomic_get(zlab + 7), (unsigned)(k_uptime_get() / 1000));
++	} else
++#else
++	if (!strcmp(line, "lab")) {
++		snprintf(reply, sizeof(reply), "LAB TX %d", (int)atomic_get(&zlab_tx_done));
++	} else if (!strncmp(line, "lab ", 4) && strlen(line) == 8 && (line[4] == 'M' || line[4] == 'T')) {
++		int id = atoi(line + 5);
++		uint8_t p[48] = {'Z', 'L', 'R', 'A', (uint8_t)(line[4] == 'M' ? 0x12 : 0x2b), (uint8_t)id};
++
++		for (int i = 6; i < 48; i++) {
++			p[i] = (uint8_t)(id * 73 + i * 37 + i * i);
++		}
++		atomic_set(&zlab_tx_done, 0);
++		strcpy(reply, companion_mesh.sendForeign(p, 48, 1) ? "QUEUED" : "BUSY");
++	} else
++#endif
+ 	companion_mesh.handleCommand(line, 0, reply);
+ 	if (reply[0] != '\0') {
+ 		zephcore_usb_companion_write_text("\r\n  -> ", 7);

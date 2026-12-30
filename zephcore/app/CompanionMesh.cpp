@@ -276,8 +276,13 @@ void CompanionMesh::loop()
 
 	/* Check for pending lazy contact/channel writes */
 	int64_t now = _ms->getMillis();
-	if (_dirty_contacts_expiry && now >= _dirty_contacts_expiry) {
-		flushDirtyContacts();
+	if (contactsSaveDue()) {
+		/* One chunk file per pass: the mesh runs in between (docs/lld/09-storage-prefs.md §29). */
+		if (!_store->saveContacts(this, &_contacts_step)) {  /* ZTC: still dirty */
+			_dirty_contacts_expiry = now + LAZY_WRITE_LIVENESS_MS;
+		} else if (!_contacts_step.idx) {
+			_dirty_contacts_expiry = 0;
+		}
 	}
 	if (_dirty_channels_expiry && now >= _dirty_channels_expiry) {
 		flushDirtyChannels();
@@ -303,6 +308,8 @@ void CompanionMesh::timeSyncTick()
 void CompanionMesh::markContactsDirty(bool substantive)
 {
 	int64_t now = _ms->getMillis();
+
+	_contacts_step = {};  /* a save under way compares from the first file again */
 
 	/* A substantive change restarts the short delay, as upstream: a burst
 	 * (a contacts import) is written once, after its last change. */
@@ -330,17 +337,18 @@ void CompanionMesh::markChannelsDirty()
 #endif
 }
 
-bool CompanionMesh::flushDirtyContacts()
+bool CompanionMesh::contactsSaveDue() const
+{
+	return _dirty_contacts_expiry && _ms->getMillis() >= _dirty_contacts_expiry;
+}
+
+void CompanionMesh::flushDirtyContacts()
 {
 	if (_dirty_contacts_expiry) {
 		LOG_INF("flushDirtyContacts: saving contacts (lazy write)");
-		if (!_store->saveContacts(this)) {  /* ZTC: still dirty */
-			_dirty_contacts_expiry = _ms->getMillis() + LAZY_WRITE_LIVENESS_MS;
-			return false;
-		}
-		_dirty_contacts_expiry = 0;
+		/* ZTC: still dirty after a failed save */
+		_dirty_contacts_expiry = _store->saveContacts(this) ? 0 : _ms->getMillis() + LAZY_WRITE_LIVENESS_MS;
 	}
-	return true;
 }
 
 void CompanionMesh::flushDirtyChannels()
@@ -432,10 +440,9 @@ size_t CompanionMesh::serializeContact(uint8_t *buf, const ContactInfo &c, uint8
 	return i;
 }
 
-static bool isChannelMessage(const uint8_t *buf)
+static bool isChannelMessage(uint8_t type)
 {
-	// Channel messages have PACKET_CHANNEL_MSG_V3 (0x11) or PACKET_CHANNEL_MSG_RECV (0x08) or PACKET_CHANNEL_DATA_RECV (0x1B)
-	return buf[0] == PACKET_CHANNEL_MSG_V3 || buf[0] == PACKET_CHANNEL_MSG_RECV || buf[0] == PACKET_CHANNEL_DATA_RECV;
+	return type == PACKET_CHANNEL_MSG_V3 || type == PACKET_CHANNEL_MSG_RECV || type == PACKET_CHANNEL_DATA_RECV;
 }
 
 bool CompanionMesh::enqueuePendingChannelInfo(uint8_t idx)
@@ -480,31 +487,18 @@ void CompanionMesh::drainPendingChannelInfos()
 
 void CompanionMesh::addToOfflineQueue(const uint8_t *data, size_t len)
 {
-	/* ZTC: byte-sized offline queue */
-	bool head_dropped;
-
-	LOG_DBG("addToOfflineQueue: len=%u type=0x%02x count_before=%d", (unsigned)len, data[0],
-		_offline_queue.count());
-	/* Full: the oldest channel messages make room, as upstream. When they cannot,
-	 * the new frame is dropped, never one the app has not been sent yet. */
-	switch (_offline_queue.push(data, len, isChannelMessage, &head_dropped)) {
-	case OfflineQueue<OFFLINE_QUEUE_BYTES, MAX_FRAME_SIZE>::Push::DROPPED_NEW:
-		LOG_WRN("offline queue full, dropped new frame type=0x%02x", data[0]);
-		return;
-	default:
-		break;
-	}
-	if (head_dropped) {
-		/* The frame the app is receiving left: the confirm the next sync request
-		 * would send has nothing left to advance. */
+	/* A full queue drops its oldest channel message, else its oldest one.
+	 * _sync_pending means the head: it ends when the head is dropped, or the
+	 * app's next request would confirm a message it never got. */
+	if (_offline_queue.add(data, len, isChannelMessage)) {
 		_sync_pending = false;
 	}
-	LOG_DBG("addToOfflineQueue: count_after=%d", _offline_queue.count());
+	LOG_DBG("addToOfflineQueue: len=%u type=0x%02x count=%d", (unsigned)len, data[0], _offline_queue.count());
 }
 
 bool CompanionMesh::peekOfflineMessage(uint8_t *dest, size_t &len)
 {
-	return _offline_queue.peek(dest, len);  /* the frame stays queued until confirmed */
+	return _offline_queue.peek(dest, len);  /* the message stays in the queue */
 }
 
 void CompanionMesh::confirmOfflineMessage()
@@ -649,19 +643,19 @@ int CompanionMesh::sendCompanionText(ContactInfo &contact, uint32_t timestamp, u
 	return result;
 }
 
-void CompanionMesh::addPendingAck(uint32_t expected, const ContactInfo &peer, bool direct,  /* ZTC */
+void CompanionMesh::addPendingAck(uint32_t expected, const ContactInfo &to, bool direct,
 				 uint32_t wait_ms)
 {
 	uint32_t now_ms = (uint32_t)_ms->getMillis();
 	AckEntry e = {};
 
 	e.expected_ack = expected;
-	memcpy(e.peer_key, peer.id.pub_key, sizeof(e.peer_key));  /* ZTC */
+	memcpy(e.pub_key, to.id.pub_key, sizeof(e.pub_key));
 	e.sent_time = now_ms;
 	e.active = true;
 	if (direct) {
 		e.direct = true;
-		e.route_fp = routeFingerprint(peer.out_path, peer.out_path_len, MAX_PATH_SIZE);
+		e.route_fp = routeFingerprint(to.out_path, to.out_path_len, MAX_PATH_SIZE);
 		e.wait_ms = wait_ms;
 	}
 	for (int i = 0; i < ACK_TABLE_SIZE; i++) {
@@ -685,11 +679,11 @@ void CompanionMesh::addPendingAck(uint32_t expected, const ContactInfo &peer, bo
 	_ack_table[idx] = e;
 }
 
-bool CompanionMesh::findAndRemoveAck(uint32_t ack, AckEntry &out)  /* ZTC */
+bool CompanionMesh::findAndRemoveAck(uint32_t ack, AckEntry *out)
 {
 	for (int i = 0; i < ACK_TABLE_SIZE; i++) {
 		if (_ack_table[i].active && _ack_table[i].expected_ack == ack) {
-			out = _ack_table[i];
+			*out = _ack_table[i];
 			_ack_table[i].active = false;
 			return true;
 		}
@@ -710,7 +704,10 @@ void CompanionMesh::countMissedAcks()
 			continue;
 		}
 		e.missed = true;
-		_route_hold.missed(e.peer_key, e.route_fp);  /* ZTC */
+		const ContactInfo *c = lookupContactByPubKey(e.pub_key, sizeof(e.pub_key));
+		if (c) {
+			_route_hold.missed(c->id.pub_key, e.route_fp);
+		}
 	}
 }
 
@@ -721,8 +718,8 @@ bool CompanionMesh::onContactLoaded(const ContactInfo &c)
 	if (lookupContactByPubKey(c.id.pub_key, PUB_KEY_SIZE)) {
 		return true;
 	}
-	/* ZTC: restoring a saved table must never evict a contact. */
-	return getNumContacts() < MAX_CONTACTS && addContact(c);
+	addStoredContact(c);
+	return true;
 }
 
 bool CompanionMesh::getContactForSave(uint32_t idx, ContactInfo &c)
@@ -889,26 +886,26 @@ ContactInfo *CompanionMesh::processAck(const uint8_t *data)
 	memcpy(&ack_crc, data, 4);
 
 	AckEntry e = {};
-	const bool pending = findAndRemoveAck(ack_crc, e);  /* ZTC */
+	const bool pending = findAndRemoveAck(ack_crc, &e);
 	_bbs_direct.confirmed(ack_crc);  /* ZTC */
 #if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_BBS_BLE)  /* ZTC */
 	_bbs_resend.delivered(ack_crc);
 #endif
 	if (pending) {
-		ContactInfo *ci = lookupContactByPubKey(e.peer_key, sizeof(e.peer_key));  /* ZTC */
-		if (ci != nullptr) {
+		ContactInfo *c = lookupContactByPubKey(e.pub_key, sizeof(e.pub_key));
+		if (c) {
 			uint8_t ack_push[8];
 			memcpy(ack_push, data, 4);
 			uint32_t now = (uint32_t)_ms->getMillis();
 			uint32_t trip_time = now - e.sent_time;
 			/* A direct text acknowledged over the route still stored: it delivered */
 			if (e.direct &&
-			    routeFingerprint(ci->out_path, ci->out_path_len, MAX_PATH_SIZE) == e.route_fp) {
-				_route_hold.delivered(ci->id.pub_key, e.route_fp, now);
+			    routeFingerprint(c->out_path, c->out_path_len, MAX_PATH_SIZE) == e.route_fp) {
+				_route_hold.delivered(c->id.pub_key, e.route_fp, now);
 			}
 			put_le32(&ack_push[4], trip_time);
 			sendPush(PUSH_CODE_SEND_CONFIRMED, ack_push, 8);
-			return ci;
+			return c;
 		}
 	}
 	{
@@ -1134,6 +1131,14 @@ void CompanionMesh::onCLICommandRecv(const ContactInfo &contact, mesh::Packet *p
 		/* ZTC: a recorded command heard again does not run again */
 		if (!_cli_replay.accept(contact.id.pub_key, sender_timestamp)) {
 			LOG_WRN("remote CLI: possible replay from '%s'", contact.name);
+			if (_cli_replay.tellBehind(contact.id.pub_key, sender_timestamp)) {
+				const char *cmd = text;
+
+				while (*cmd == ' ') cmd++;
+				/* with the client's prefix, as handleCommand reflects it */
+				snprintf(reply, 64, "%.*sErr - older than this node's boot, check both clocks",
+					 strlen(cmd) > 4 && cmd[2] == '|' ? 3 : 0, cmd);
+			}
 			return;
 		}
 		if (!handleCommand(text, sender_timestamp, reply)) {
@@ -1602,7 +1607,7 @@ void CompanionMesh::onContactResponse(const ContactInfo &contact, const uint8_t 
 	if (_pending_status && len > 4 && memcmp(&_pending_status, contact.id.pub_key, 4) == 0) {
 		_pending_status = 0;
 
-		uint8_t rsp[128];
+		uint8_t rsp[MAX_FRAME_SIZE];
 		int i = 0;
 		rsp[i++] = PUSH_CODE_STATUS_RESPONSE;
 		rsp[i++] = 0;  // reserved
@@ -1877,7 +1882,7 @@ void CompanionMesh::onContactOverwrite(const uint8_t *pub_key)
 {
 	/* ZTC: pending ACKs must not follow the recycled slot. */
 	for (auto &entry : _ack_table) {
-		if (entry.active && memcmp(entry.peer_key, pub_key, PUB_KEY_SIZE) == 0) {
+		if (entry.active && memcmp(entry.pub_key, pub_key, sizeof(entry.pub_key)) == 0) {
 			entry.active = false;
 		}
 	}
@@ -2078,7 +2083,7 @@ bool CompanionMesh::handleCmdAppStart(const uint8_t *data, size_t len)
 		writeErrFrame(ERR_ILLEGAL_ARG);
 		return true;
 	}
-	LOG_INF("CMD_APP_START: session reset, %d queued", _offline_queue.count());  /* ZTC */
+	LOG_INF("CMD_APP_START: session reset, %d queued", _offline_queue.count());
 	// Reset per-session state: APP_START is the session reset for a transport
 	// with no disconnect event. Drops a stale contact iteration, a half-finished
 	// message sync and an abandoned sign buffer. Idempotent.
@@ -2241,8 +2246,8 @@ bool CompanionMesh::handleCmdSendTxtMsg(const uint8_t *data, size_t len)
 			if (result != MSG_SEND_FAILED) {
 				if (expected_ack) {
 					// Track ACK
-					addPendingAck(expected_ack, *contact, result == MSG_SEND_SENT_DIRECT,  /* ZTC */
-						      est_timeout);
+					addPendingAck(expected_ack, *contact,
+						      result == MSG_SEND_SENT_DIRECT, est_timeout);
 				}
 
 				// Response: RESP_CODE_SENT + is_flood(1) + expected_ack(4) + est_timeout(4)
@@ -2408,23 +2413,32 @@ bool CompanionMesh::handleCmdGetContacts(const uint8_t *data, size_t len)
 	return true;
 }
 
+void CompanionMesh::setNodeName(const char *name, size_t nlen)
+{
+	if (nlen >= sizeof(prefs.node_name)) nlen = sizeof(prefs.node_name) - 1;
+	memcpy(prefs.node_name, name, nlen);
+	prefs.node_name[nlen] = '\0';
+	_store->savePrefs(prefs);
+	publishNodeName();
+}
+
+void CompanionMesh::publishNodeName()
+{
+#if IS_ENABLED(CONFIG_BT)
+	/* Push the new name to BLE so scanners see it without a reboot. */
+	zephcore_ble_update_name(prefs.node_name);
+#endif
+	/* v-contact name tracks the node name — update the app's copy. */
+	vcontactPushAdvert();
+#if IS_ENABLED(CONFIG_ZEPHTACORE_MESHTASTIC)
+	mtPrefsChanged();  /* ZTC */
+#endif
+}
+
 bool CompanionMesh::handleCmdSetAdvertName(const uint8_t *data, size_t len)
 {
 	if (len >= 2) {
-		size_t nlen = len - 1;
-		if (nlen >= sizeof(prefs.node_name)) nlen = sizeof(prefs.node_name) - 1;
-		memcpy(prefs.node_name, &data[1], nlen);
-		prefs.node_name[nlen] = '\0';
-		_store->savePrefs(prefs);
-#if IS_ENABLED(CONFIG_BT)
-		/* Push the new name to BLE so scanners see it without a reboot. */
-		zephcore_ble_update_name(prefs.node_name);
-#endif
-		/* v-contact name tracks the node name — update the app's copy. */
-		vcontactPushAdvert();
-#if IS_ENABLED(CONFIG_ZEPHTACORE_MESHTASTIC)
-		mtPrefsChanged();  /* ZTC */
-#endif
+		setNodeName((const char *)&data[1], len - 1);
 	}
 	writeOKFrame();
 	return true;
@@ -2640,7 +2654,7 @@ bool CompanionMesh::deleteContact(const uint8_t *pub_key)
 bool CompanionMesh::handleCmdRemoveContact(const uint8_t *data, size_t len)
 {
 	if (len >= 1 + PUB_KEY_SIZE) {
-		if (deleteContact(&data[1])) {  /* ZTC */
+		if (deleteContact(&data[1])) {
 			writeOKFrame();
 		} else {
 			writeErrFrame(ERR_NOT_FOUND);
@@ -2695,8 +2709,7 @@ bool CompanionMesh::handleCmdExportContact(const uint8_t *data, size_t len)
 		}
 		if (pkt) {
 			pkt->header |= ROUTE_TYPE_FLOOD;
-			/* ZTC: Self advert has 0 path bytes <= 135 B <= MAX_FRAME_SIZE (176). */
-			uint8_t rsp[MAX_FRAME_SIZE + 1];
+			uint8_t rsp[MAX_FRAME_SIZE];
 			rsp[0] = PACKET_EXPORT_CONTACT;
 			uint8_t out_len = pkt->writeTo(&rsp[1]);
 			releasePacket(pkt);
@@ -2708,8 +2721,7 @@ bool CompanionMesh::handleCmdExportContact(const uint8_t *data, size_t len)
 		// Export specific contact by pubkey
 		ContactInfo *c = lookupContactByPubKey(&data[1], PUB_KEY_SIZE);
 		if (c) {
-			/* ZTC: getBlobByKey() caps stored adverts at 166 B <= MAX_FRAME_SIZE (176). */
-			uint8_t rsp[MAX_FRAME_SIZE + 1];
+			uint8_t rsp[MAX_FRAME_SIZE];
 			rsp[0] = PACKET_EXPORT_CONTACT;
 			uint8_t export_len = exportContact(*c, &rsp[1]);
 			if (export_len > 0) {
@@ -2900,10 +2912,10 @@ bool CompanionMesh::handleCmdSetOtherParams(const uint8_t *data, size_t len)
 			prefs.telemetry_mode_loc = (data[2] >> 2) & 0x03;
 			prefs.telemetry_mode_env = (data[2] >> 4) & 0x03;
 			if (len >= 4) {
-				prefs.advert_loc_policy = data[3];
+				prefs.advert_loc_policy = data[3] <= ADVERT_LOC_PREFS ? data[3] : ADVERT_LOC_NONE;
 				LOG_INF("SET_OTHER_PARAMS: advert_loc_policy=%d", prefs.advert_loc_policy);
 				if (len >= 5) {
-					prefs.multi_acks = data[4];
+					prefs.multi_acks = saneBool<uint8_t>(data[4], 0);
 				}
 			}
 		}
@@ -2988,6 +3000,9 @@ bool CompanionMesh::handleCmdImportPrivateKey(const uint8_t *data, size_t len)
 				deriveVContactKey();
 #if IS_ENABLED(CONFIG_ZEPHTACORE_MESHTASTIC)
 				mtRekeyContacts();  /* ZTC */
+				/* ZTC: at once: with the old keys on flash and the new identity, a
+				 * reboot would no longer know them as Meshtastic contacts. */
+				flushDirtyContacts();
 				_mt_ready = false;  /* set up again as the new node */
 #endif
 				/* New identity → old advert timestamp is meaningless. Clear
@@ -3004,11 +3019,6 @@ bool CompanionMesh::handleCmdImportPrivateKey(const uint8_t *data, size_t len)
 					_store->savePrefs(prefs);
 				}
 				if (vc_was_enabled) vcontactPushAdvert();
-				/* Reload contacts to invalidate ECDH shared secrets */
-				if (flushDirtyContacts()) {  /* ZTC: else the reload would drop what is only in RAM */
-					resetContacts();
-					_store->loadContacts(this);
-				}
 				writeOKFrame();
 			} else {
 				writeErrFrame(ERR_BAD_STATE);

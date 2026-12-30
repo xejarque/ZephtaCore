@@ -503,7 +503,7 @@ bool zephcore_usb_companion_is_write_busy(void)
 	       !zephcore_usb_companion_tx_has_space(MAX_FRAME_SIZE);
 }
 
-bool zephcore_usb_companion_is_text_session(void)
+bool zephcore_usb_companion_is_text_session(void)  /* ZTC */
 {
 	return usb_session_is_text;
 }

@@ -75,6 +75,7 @@ struct lr20xx_config {
 	uint8_t rfswitch_rx_hf;
 	uint8_t rfswitch_tx;
 	uint8_t rfswitch_tx_hp;
+	int8_t max_tx_power_hf;  /* ZTC: max-tx-power-hf-dbm */
 	k_thread_stack_t *dio1_wq_stack;  /* one per instance: a node can carry two radios */
 };
 
@@ -96,7 +97,7 @@ struct lr20xx_data {
 	struct k_work_q dio1_wq;
 
 	bool rx_boost_enabled;
-	bool rx_boost_applied;  /* the chip's RX path holds rx_boost_enabled */
+	bool rx_boost_applied;  /* ZTC: the chip's RX path holds rx_boost_enabled */
 
 	/* Deferred hardware init */
 	bool hw_initialized;
@@ -469,9 +470,8 @@ BUILD_ASSERT(ARRAY_SIZE(pa_hf_table) ==
  * set the parameter to 16 (default)."  Semtech's BSP writes 16 here too. */
 #define LR20XX_PA_HF_DUTY_CYCLE_UNUSED 16
 
-/* Unused-LF defaults, for when the HF PA is the one driving.  Same source. */
+/* Unused-LF default, for when the HF PA is the one driving.  Same source. */
 #define LR20XX_PA_LF_DUTY_CYCLE_UNUSED 6
-#define LR20XX_PA_LF_SLICES_UNUSED     7
 
 /* LF or HF path. 1.5 GHz is Semtech's split (ral_lr20xx_bsp.c), in the dead
  * zone between the LF (150-960 MHz) and HF (1.9-2.5 GHz) paths. */
@@ -480,6 +480,12 @@ BUILD_ASSERT(ARRAY_SIZE(pa_hf_table) ==
 static inline bool lr20xx_freq_is_hf(uint32_t freq_hz)
 {
 	return freq_hz >= LR20XX_HF_BAND_THRESHOLD_HZ;
+}
+
+/* ZTC: a board's 2.4 GHz front end may take less drive than the chip gives. */
+static inline int8_t lr20xx_limit_power(int8_t power_dbm, uint32_t freq_hz, int8_t max_hf_dbm)
+{
+	return lr20xx_freq_is_hf(freq_hz) && power_dbm > max_hf_dbm ? max_hf_dbm : power_dbm;
 }
 
 static inline lr20xx_radio_common_rx_path_t lr20xx_rx_path_for(uint32_t freq_hz)
@@ -645,7 +651,7 @@ static void lr20xx_hardware_reset(struct lr20xx_data *data,
 		lr20xx_calibrate_front_end(ctx, data->modem_cfg.frequency);
 	}
 
-	data->rx_boost_applied = false;
+	data->rx_boost_applied = false;  /* ZTC: a reset turns it off */
 
 	lr20xx_hal_enable_dio1_irq(&data->hal_ctx);
 
@@ -868,7 +874,7 @@ static uint16_t lr20xx_tx_preamble(const struct lr20xx_data *data)
 	return data->tx_preamble_len ? data->tx_preamble_len : data->modem_cfg.preamble_len;
 }
 
-/* The RX path and its boost, one command.
+/* ZTC: the RX path and its boost, one command.
  *
  * The path follows the frequency: ral_lr20xx_bsp_get_rx_cfg() picks HF
  * at or above 1.5 GHz and LF below.  Getting this wrong is not subtle —
@@ -971,8 +977,10 @@ static void lr20xx_apply_modem_config(struct lr20xx_data *data,
 		lr20xx_radio_common_pa_cfg_t pa;
 		int8_t half_power;
 
-		lr20xx_get_pa_cfg_for_power(mc->tx_power, mc->frequency,
-					    &pa, &half_power);
+		lr20xx_get_pa_cfg_for_power(
+			lr20xx_limit_power(mc->tx_power, mc->frequency,
+					   cfg->max_tx_power_hf), /* ZTC */
+			mc->frequency, &pa, &half_power);
 		rc = lr20xx_radio_common_set_pa_cfg(ctx, &pa);
 		LOG_DBG("modem_cfg: set_pa_cfg(sel=%d mode=%d duty=%d slices=%d hf_duty=%d)=%d",
 			pa.pa_sel, pa.pa_lf_mode, pa.pa_lf_duty_cycle,
@@ -1061,7 +1069,7 @@ static void lr20xx_set_pkt_params(struct lr20xx_data *data, uint8_t pld_len, boo
 
 	lr20xx_radio_lora_set_packet_params(&data->hal_ctx, &pkt);
 }
-/* Warm sleep + Calibrate (Semtech's AGC remedy shape). No CalibFE after it:
+/* Warm sleep + Calibrate. No CalibFE after it:
  * Calibrate here excludes image/front end (DS Table 6-28) and CalibFE
  * survives retention. No post-Calibrate delay: BUSY covers it. Caller
  * holds spi_mutex. */
@@ -1094,9 +1102,7 @@ static void lr20xx_recalibrate_locked(struct lr20xx_data *data)
 	/* Front end only on the drift path.  Image/FE calibration is valid for a
 	 * temperature range rather than forever (DS: "necessary if there is a
 	 * frequency change > 10MHz, or a temperature change > 10 C"), so it is
-	 * exactly what a temperature swing invalidates.  (This used to be
-	 * conditional, skipped by an "AGC reset" caller that no longer exists —
-	 * that fault belongs to the SX126x, not to this part.) */
+	 * exactly what a temperature swing invalidates. */
 	if (data->common.configured) {
 		lr20xx_calibrate_front_end(ctx, data->modem_cfg.frequency);
 	}
@@ -1105,8 +1111,8 @@ static void lr20xx_recalibrate_locked(struct lr20xx_data *data)
 /* ── Duty-cycle ownership ─────────────────────────────────────────────
  *
  * As on the LR11xx (DS §6.3.8 is word for word UM §7.2.6): any NSS edge in
- * the sleep phase ends the loop, and BUSY is high in sleep and in Rx alike.
- * So nothing talks to a duty-cycling chip without standing the cycle down
+ * the sleep phase ends the loop, and a BUSY read cannot tell sleep from a
+ * command still running. So nothing talks to a duty-cycling chip without standing the cycle down
  * with SetStandby first (never an NSS poke: that caused the X1's CMD_PERR
  * storm), and the re-arm is explicit. The chip answers SetRxDutyCycle with
  * CMD_FAIL while in Rx (measured; DS §6.3.5 says it of SetRx), so every arm
@@ -1145,27 +1151,26 @@ static bool lr20xx_dc_rx_in_flight(const struct device *dev)
 }
 
 /* Redo the frequency-dependent calibrations after temperature drift (warm
- * sleep, Calibrate, RX-boost re-apply, CalibFE). Not an AGC reset. Ends the
- * reception; the caller re-enters it with startReceive().
- * ZTC: RADIO-6 — returns whether calibration actually ran. */
-bool lr20xx_recalibrate(const struct device *dev)
+ * sleep, Calibrate, RX-boost re-apply, CalibFE). Ends the reception; the
+ * caller re-enters it with startReceive(). */
+int lr20xx_recalibrate(const struct device *dev)
 {
 	struct lr20xx_data *data = dev->data;
 
 	if (!data->common.configured) {
-		return false;
+		return -EBUSY;
 	}
 
 	/* Bounded: a long packet holds this lock for its full airtime, and
 	 * K_FOREVER would stall the dispatcher thread for all of it. */
 	if (k_mutex_lock(&data->common.lock, K_MSEC(50)) != 0) {
 		LOG_DBG("recalibrate: lock busy, deferring");
-		return false;
+		return -EBUSY;
 	}
 	if (lr20xx_dc_rx_in_flight(dev)) {
 		LOG_DBG("recalibrate: reception in flight, deferring");
 		k_mutex_unlock(&data->common.lock);
-		return false;
+		return -EBUSY;
 	}
 
 	lora_radio_zc_recv_async(dev, NULL, NULL);
@@ -1173,17 +1178,17 @@ bool lr20xx_recalibrate(const struct device *dev)
 	if (lora_radio_op_begin(dev, LORA_RADIO_OP_CONFIG) < 0) {
 		LOG_DBG("recalibrate: radio busy, deferring");
 		k_mutex_unlock(&data->common.lock);
-		return false;
+		return -EBUSY;
 	}
 
 	lr20xx_recalibrate_locked(data);
 
 	lora_radio_op_end(dev, 0);
 	k_mutex_unlock(&data->common.lock);
-	return true;
+	return 0;
 }
 
-/* ZTC: dual-protocol RX/TX sync words, per-frame TX preamble, TX abort */
+/* ZTC: dual-protocol RX/TX sync words and per-frame TX preamble */
 void lr20xx_set_sync_words(const struct device *dev, uint8_t rx, uint8_t tx)
 {
 	struct lr20xx_data *data = dev->data;
@@ -1201,11 +1206,6 @@ void lr20xx_set_tx_preamble_len(const struct device *dev, uint16_t len)
 	k_mutex_lock(&data->common.lock, K_FOREVER);
 	data->tx_preamble_len = len;
 	k_mutex_unlock(&data->common.lock);
-}
-
-int lr20xx_abort_tx(const struct device *dev)
-{
-	return lora_radio_zc_abort_tx(dev);
 }
 
 /* Is the receiver still live?  Conservative: true (leave it alone) whenever it
@@ -1384,14 +1384,32 @@ static void lr20xx_dio1_callback(void *user_data)
 	lora_radio_irq((const struct device *)user_data);
 }
 
-/* Standby wakes the chip from any state and is the sanctioned end of a duty
- * cycle (DS §6.3.8). A chip that will not take it gets a hardware reset. */
+/* Standby from any state. One that meets a duty cycle falling asleep is lost
+ * and the cycle goes on, so the mode is checked and the standby sent once
+ * more. LLD 05 §24. */
+static lr20xx_status_t lr20xx_standby(struct lr20xx_data *data)
+{
+	void *ctx = &data->hal_ctx;
+	lr20xx_system_stat2_t s2;
+
+	for (int i = 0; i < 2; i++) {
+		if (lr20xx_system_set_standby_mode(ctx, LR20XX_SYSTEM_STANDBY_MODE_RC) ==
+			    LR20XX_STATUS_OK &&
+		    lr20xx_system_get_status(ctx, NULL, &s2, NULL) == LR20XX_STATUS_OK &&
+		    s2.chip_mode == LR20XX_SYSTEM_CHIP_MODE_STBY_RC) {
+			return LR20XX_STATUS_OK;
+		}
+	}
+	return LR20XX_STATUS_ERROR;
+}
+
+/* Standby is the sanctioned end of a duty cycle (DS §6.3.8). A chip that will
+ * not take it gets a hardware reset. */
 static int lr20xx_wake(const struct device *dev)
 {
 	struct lr20xx_data *data = dev->data;
 
-	if (lr20xx_system_set_standby_mode(&data->hal_ctx, LR20XX_SYSTEM_STANDBY_MODE_RC) !=
-	    LR20XX_STATUS_OK) {
+	if (lr20xx_standby(data) != LR20XX_STATUS_OK) {
 		LOG_ERR("standby failed — triggering HW reset");
 		lr20xx_hardware_reset(data, dev->config);
 	}
@@ -1399,10 +1417,9 @@ static int lr20xx_wake(const struct device *dev)
 }
 
 /* At rest the chip stays in STDBY_RC, where every operation leaves it */
-static int lr20xx_sleep(const struct device *dev)
+static void lr20xx_idle(const struct device *dev)
 {
 	ARG_UNUSED(dev);
-	return 0;
 }
 
 /* Standby ends any operation. Out of a duty cycle, also clear the CMD_PERR the
@@ -1410,8 +1427,7 @@ static int lr20xx_sleep(const struct device *dev)
 static int lr20xx_stop(const struct device *dev, enum lora_radio_op op)
 {
 	struct lr20xx_data *data = dev->data;
-	int ret = lr20xx_status(lr20xx_system_set_standby_mode(&data->hal_ctx,
-							       LR20XX_SYSTEM_STANDBY_MODE_RC));
+	int ret = lr20xx_status(lr20xx_standby(data));
 
 	if (op == LORA_RADIO_OP_RX_DUTY_CYCLE) {
 		lr20xx_system_clear_errors(&data->hal_ctx);
@@ -1568,6 +1584,9 @@ static int lr20xx_rx_prepare(const struct device *dev)
 {
 	struct lr20xx_data *data = dev->data;
 
+	/* A reception from rest: nothing else resets a chip that stopped answering */
+	lr20xx_wake(dev);
+
 	lr20xx_system_clear_irq_status(&data->hal_ctx, LR20XX_SYSTEM_IRQ_ALL_MASK);
 	lr20xx_radio_fifo_clear_rx(&data->hal_ctx);
 	lr20xx_apply_modem_config(data, dev->config, false);
@@ -1678,18 +1697,12 @@ static int lr20xx_rx_duty_cycle_start(const struct device *dev, uint32_t rx_us,
 	void *ctx = &data->hal_ctx;
 	uint32_t rx_steps = (uint32_t)(((uint64_t)rx_us * 32768U + 999999U) / 1000000U);
 	uint32_t slp_steps = (uint32_t)(((uint64_t)sleep_us * 32768U) / 1000000U);
-	lr20xx_system_stat1_t s1 = { 0 };
 
 	rx_steps = CLAMP(rx_steps, 1U, 0x007FFFFFU);
 	slp_steps = CLAMP(slp_steps, 1U, 0x007FFFFFU);
 
-	lr20xx_system_set_standby_mode(ctx, LR20XX_SYSTEM_STANDBY_MODE_RC);
-
-	/* Safe to poll: the standby ended any live cycle */
-	if (lr20xx_system_get_status(ctx, &s1, NULL, NULL) == LR20XX_STATUS_OK &&
-	    s1.command_status != 2 && s1.command_status != 3) {
-		LOG_WRN("standby rejected (cmd=%d) before duty-cycle arm — full re-entry",
-			s1.command_status);
+	if (lr20xx_standby(data) != LR20XX_STATUS_OK) {
+		LOG_WRN("no standby before duty-cycle arm — full re-entry");
 		lr20xx_rx_prepare(dev);
 	}
 
@@ -1919,7 +1932,7 @@ static bool lr20xx_rssi_begin(const struct device *dev)
 	/* The stand-down leaves the chip in standby: enter continuous Rx for the
 	 * reading (after the front-end settle); lr20xx_rssi_end() re-arms the
 	 * cycle, from standby again. */
-	lr20xx_system_set_standby_mode(&data->hal_ctx, LR20XX_SYSTEM_STANDBY_MODE_RC);
+	lr20xx_standby(data);
 	lr20xx_radio_common_set_rx_with_timeout_in_rtc_step(&data->hal_ctx, 0xFFFFFF);
 	return true;
 }
@@ -2057,7 +2070,7 @@ int lr20xx_get_rssi_burst(const struct device *dev, int16_t *out, int n,
 }
 
 /* Payload phase from the DIO1-stamped latch; with a duty cycle armed that is
- * the only answer (no bus access, and BUSY is high in sleep and in Rx). */
+ * the only answer (no bus access). */
 bool lr20xx_is_receiving(const struct device *dev)
 {
 	return lora_radio_zc_is_receiving(dev);
@@ -2223,15 +2236,14 @@ void lr20xx_set_rx_boost(const struct device *dev, bool enable)
 		bool dc = data->common.op == LORA_RADIO_OP_RX_DUTY_CYCLE;
 
 		if (dc) {
-			lr20xx_system_set_standby_mode(&data->hal_ctx,
-						       LR20XX_SYSTEM_STANDBY_MODE_RC);
+			lr20xx_standby(data);
 		}
 		lr20xx_set_rx_path(data);
 		if (dc) {
 			lora_radio_rx_restart(dev);
 		}
 	} else {
-		/* Applied at the next RX entry, with the radio configured */
+		/* ZTC: applied at the next RX entry, with the radio configured */
 		data->rx_boost_applied = false;
 	}
 	k_mutex_unlock(&data->common.lock);
@@ -2460,11 +2472,10 @@ static const struct lora_radio_ops lr20xx_radio_ops = {
 	.irq_rx_done = LR20XX_SYSTEM_IRQ_RX_DONE | LR20XX_SYSTEM_IRQ_CRC_ERROR |
 		       LR20XX_SYSTEM_IRQ_LORA_HEADER_ERROR,
 	.irq_timeout = LR20XX_SYSTEM_IRQ_TIMEOUT,
-	.sleeps = false,
 	.rx_rearm_before_callback = true,
 	.rx_errors = true,
 	.wake = lr20xx_wake,
-	.sleep = lr20xx_sleep,
+	.idle = lr20xx_idle,
 	.stop = lr20xx_stop,
 	.irq_get = lr20xx_irq_get,
 	.irq_rearm = lr20xx_irq_rearm,
@@ -2686,7 +2697,6 @@ static int lr20xx_hw_init(struct lr20xx_data *data,
 	lr20xx_hal_enable_dio1_irq(&data->hal_ctx);
 
 	data->rx_boost_enabled = cfg->rx_boosted;
-	data->rx_boost_applied = false;
 
 	data->hw_initialized = true;
 	LOG_INF("LR20xx driver ready");
@@ -2796,6 +2806,7 @@ static DEVICE_API(lora, lr20xx_lora_api) = {
 				    DT_INST_PROP_OR(n, rfsw_rx, 0)),    \
 		.rfswitch_tx      = DT_INST_PROP_OR(n, rfsw_tx, 0),     \
 		.rfswitch_tx_hp   = DT_INST_PROP_OR(n, rfsw_tx_hp, 0),  \
+		.max_tx_power_hf  = DT_INST_PROP(n, max_tx_power_hf_dbm),  \
 		.dio1_wq_stack    = lr20xx_dio1_wq_stack_##n,                \
 	};                                                                   \
 	DEVICE_DT_INST_DEFINE(n, lr20xx_lora_init, NULL,                     \

@@ -63,8 +63,8 @@ public:
 		return true;
 	}
 
-	/* A notification or bot move for key; false when there is no room. A known writer takes the
-	 * place of one who may not be on Meshtastic. */
+	/* A notification or bot move for a Meshtastic user; false when there is no room. A known
+	 * writer takes the place of one that has not written since boot. */
 	bool queue(const uint8_t key[PUBKEY_LEN], const char* text)
 	{
 		if (_count >= WAITING && !(find(key) >= 0 && dropStranger())) {

@@ -88,7 +88,7 @@ public:
   virtual void triggerNoiseFloorCalibrate(int threshold) { }
 
   // ZEPHCORE: no setCADEnabled() (CAD is always LBT inside the driver) and no
-  // resetAGC() (the AGC unstick is part of radioMaintenance()). Left out so a
+  // resetAGC() (the 0x08B5 fix prevents the lockup, LLD 03 §36). Left out so a
   // port calling them fails to compile instead of silently doing nothing.
 
   virtual bool isInRecvMode() const = 0;
@@ -152,9 +152,12 @@ public:
   // (0 = unknown): the retry counts from here, not from when the mesh
   // thread got round to noticing it.
   virtual uint32_t getLastRxEndMillis() { return 0; }
+  // ZEPHCORE: when the last decoded reception began (its end less its
+  // airtime), same time base; 0 = unknown (a CRC/header error, or none).
+  virtual uint32_t getLastRxStartMillis() { return 0; }
 
-  // Receiver hygiene (deaf-aware AGC unstick, temperature-drift recal). Both
-  // sleep the radio, so called only from the maintenance tick.
+  // Receiver hygiene (temperature-drift recal). It sleeps the radio, so
+  // called only from the maintenance tick.
   virtual void radioMaintenance() { }
   // Milliseconds until this radio's periodic work next needs a call, or
   // MAINTENANCE_IDLE when nothing is pending.
@@ -186,6 +189,7 @@ public:
   // score-based RX delay. Instead, schedule access:
   virtual uint32_t getOutboundSchedule(int i) const = 0;
   virtual bool rescheduleOutbound(int i, uint32_t new_scheduled_for) { (void)i; (void)new_scheduled_for; return false; }  // ZTC
+  virtual uint8_t getOutboundPriority(int i) const = 0;
   virtual uint8_t peekNextOutboundPriority(uint32_t now) const = 0;
   // ZEPHCORE: puts back a packet just taken by getNextOutbound() that could not
   // be sent (LBT refusal, final RX gate), ahead of its equal-priority peers so it
@@ -253,18 +257,21 @@ class Dispatcher {
   bool tx_hold;              // next_tx_time is a live hold (a stale stamp must not hold)
   bool wait_rx_end;           // deferred: retry once a reception ends
   uint32_t rx_end_seq_seen;   // getRxEndSeq() when the deferral began
+  // ZEPHCORE: frozen backoff (LLD 02 §35).
+  uint32_t bo_busy_at;        // when a busy channel stopped the count; 0 = none
+  uint32_t bo_count_start;    // the reception end that count ran from; 0 = unknown
   int8_t cad_offset_shadow;
   bool cad_offset_shadow_valid;
   tx_queued_callback_t _tx_queued_cb;
   void* _tx_queued_user_data;
   wake_callback_t _wake_cb;
   void* _wake_user_data;
-  uint32_t tx_wake_at;  // ZTC: when the armed TX wake fires
-  bool tx_wake_armed;
   ForeignTail _foreign_tail;  // ZTC: bytes of a foreign frame past MAX_PACKET_PAYLOAD
 
   void processRecvPacket(Packet* pkt);
   void updateTxBudget();
+  void noteBusyAt(uint32_t now);  // ZEPHCORE: frozen backoff
+  uint32_t frozenRetry();
 
 protected:
   Radio* _radio;
@@ -297,7 +304,7 @@ protected:
   virtual uint32_t getDutyCycleWindowMs() const { return 3600000; }
 
   // ZEPHCORE: duty cycle as a percentage (upstream: getAirtimeBudgetFactor);
-  // admin packets are exempt from the budget gate.
+  // the node's own admin packets are exempt from the budget gate.
   virtual uint8_t getDutyCyclePercent() const;
   virtual bool isAdminPacket(const Packet* pkt) const;  // ZTC: locally originated BBS sync obeys the duty budget.
   // How long the driver's LBT may refuse every transmit before we conclude the
@@ -309,6 +316,8 @@ protected:
   // ZEPHCORE: `cad.ceiling`: a packet deferred this long since its first LBT
   // refusal is sent without LBT CAD. 0 = never (no ceiling).
   virtual uint32_t getLbtCeilingMs() const { return 0; }
+  // ZEPHCORE: the LBT slot window in ms, the cap on a frozen remainder; 0 = no cap.
+  virtual uint32_t getLbtWindowMs() const { return 0; }
   // Adaptive CAD moved the operating detPeak offset; subclasses persist it.
   virtual void onCadOffsetChanged(int8_t offset) { }
   // LBT refusals since the last transmit that got out (saturating); logged as
@@ -327,8 +336,10 @@ protected:
   // this one should not transmit over it (forwarder role); checked before the
   // own-radio RX gate, so it never counts toward the stuck-radio recovery.
   virtual bool holdTxForOtherRadio(uint32_t /*now*/) { return false; }
-  // ZTC: asks for a wake in delay_ms without letting a later schedule push back a sooner one.
-  void notifyTxQueued(uint32_t delay_ms);
+  void notifyTxQueued(uint32_t delay_ms) {
+    if (_tx_queued_cb) _tx_queued_cb(delay_ms, _tx_queued_user_data);
+  }
+  void notifyNextDue();
 
 public:
   void begin();
@@ -398,12 +409,11 @@ private:
   // ZEPHCORE: percentage budget and checkSend() helpers (duty-cycle gate, LBT
   // refusal escalation).
   uint32_t getMaxTxBudgetMs() const;
-  bool txBudgetAllowsSend(uint32_t now);
+  bool txBudgetAllowsSend(uint32_t now, int& only_idx);
   void onLbtRefused(uint32_t now, int len, uint32_t rx_seq);
   void waitForRxEnd(uint32_t rx_seq) { wait_rx_end = true; rx_end_seq_seen = rx_seq; }
   // Hold every transmit until t. The only writer of next_tx_time after begin().
-  void holdTxUntil(uint32_t t) { next_tx_time = t; tx_hold = true; tx_wake_armed = false; }  // ZTC: a hold drops the wake armed before it
-  void armNextScheduledTx(uint32_t now);  // ZTC
+  void holdTxUntil(uint32_t t) { next_tx_time = t; tx_hold = true; }
   void recontendForeign(uint32_t now);    // ZTC: ADR 0019 hybrid (Meshtastic only)
   void noteTxAttempt(const Packet* pkt, const char* outcome, uint32_t retry_ms);
   bool checkRecv();  // ZTC: true when a frame was heard

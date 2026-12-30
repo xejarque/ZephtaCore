@@ -741,27 +741,43 @@ void BbsStore::seedDefaults(uint8_t default_lang)
 		}
 	}
 	if (!has_bulletin) {
+		/* Both in one write: a start cut between them would never add the second. */
+		auto place = [this](int i, const char* key, const char* title, const char* body) {
+			BulletinRecord& b = _bulletins[i];
+			b.clear();
+			b.valid = 1;
+			b.id = (uint8_t)(i + 1);
+			safeCopy(b.key, sizeof(b.key), key);
+			safeCopy(b.title, sizeof(b.title), title);
+			safeCopy(b.body, sizeof(b.body), body);
+		};
 		if (default_lang == LANG_EN) {
-			setBulletin("rules", "BBS Rules",
-				    "Be respectful, keep posts concise, and avoid flooding.", 0);
-			setBulletin("emerg", "Emergency Info",
-				    "Use #emerg or Board 2 for urgent off-grid traffic.", 0);
+			place(0, "rules", "BBS Rules", "Be respectful, keep posts concise, and avoid flooding.");
+			place(1, "emerg", "Emergency Info", "Use #emerg or Board 2 for urgent off-grid traffic.");
 		} else {
-			setBulletin("normas", "Normas BBS",
-				    "Respeto en tablones, mensajes breves y sin spam en la red.", 0);
-			setBulletin("emerg", "Emergencias",
-				    "Usa #emerg o el Tablon 2 para trafico off-grid prioritario.", 0);
+			place(0, "normas", "Normas BBS",
+			      "Respeto en tablones, mensajes breves y sin spam en la red.");
+			place(1, "emerg", "Emergencias",
+			      "Usa #emerg o el Tablon 2 para trafico off-grid prioritario.");
+		}
+		if (!saveBulletins()) {
+			_bulletins[0].clear();
+			_bulletins[1].clear();
 		}
 	}
 #endif
 
-	/* Last: settleFirstStart() takes boards.dat as the end of the first start. */
+	/* Last, and boards.dat once with all of them: settleFirstStart() takes it as the end of the
+	 * first start. */
 	if (countBoards() == 0) {
-		addBoard("General");
-		addBoard(default_lang == LANG_EN ? "Emergency" : "Emergencias");
-		if (MAX_BOARDS > 3) {
-			addBoard(default_lang == LANG_EN ? "Tech" : "RadioTech");
-			addBoard(default_lang == LANG_EN ? "Market" : "Mercadillo");
+		const bool en = default_lang == LANG_EN;
+		const char* const names[] = {"General", en ? "Emergency" : "Emergencias",
+					     en ? "Tech" : "RadioTech", en ? "Market" : "Mercadillo"};
+		const int wanted = MAX_BOARDS > 3 ? 4 : 2;
+		int placed = 0;
+		while (placed < wanted && placeBoard(names[placed]) >= 0) placed++;
+		if (placed < wanted || !saveBoards()) {
+			for (auto& board : _boards) board.clear();
 		}
 	}
 }
@@ -1117,6 +1133,21 @@ int BbsStore::findBoardIndex(uint8_t board_id) const
 
 int BbsStore::addBoard(const char* name)
 {
+	const int slot = placeBoard(name);
+	if (slot < 0) return -1;
+	BoardMeta& b = _boards[slot];
+	if (!saveBoards()) {
+		char path[32];
+		boardPath(b.id, path, sizeof(path));
+		b.clear();
+		_backend->removeFile(path);
+		return -1;
+	}
+	return b.id;
+}
+
+int BbsStore::placeBoard(const char* name)
+{
 	if (!name || !name[0] || !_backend) return -1;
 	uint8_t max_id = 0;
 	int free_slot = -1;
@@ -1145,12 +1176,7 @@ int BbsStore::addBoard(const char* name)
 		b.clear();
 		return -1;
 	}
-	if (!saveBoards()) {
-		b.clear();
-		_backend->removeFile(path);
-		return -1;
-	}
-	return b.id;
+	return free_slot;
 }
 
 static constexpr uint32_t SHARED_MAGIC = 0x5a425331;
@@ -2279,6 +2305,7 @@ int BbsStore::votePoll(uint32_t poll_id, uint8_t option_1based, const uint8_t* v
 			p = previous;
 			return -4;
 		}
+		keepUser(findUserByPubKey(voter_pub));
 		return 0;
 	}
 	return -1;
@@ -2549,14 +2576,18 @@ static bool findMatchFile(Backend* b, const char* path, uint32_t id, MatchT& out
 	return false;
 }
 
-/* Waiting on the player's move, then the other active ones, then the finished. */
+/* The active ones the player is in, the challenges the player never answered, then the finished.
+ * In the first two, what waits on the player's move goes first. */
 template <typename MatchT>
 static int matchRank(const MatchT& m, const uint8_t* pubkey)
 {
 	if (m.status != GAME_ACTIVE) {
 		return 0;
 	}
-	return pubkey && matchSideOf(m, pubkey) == m.turn ? 2 : 1;
+	if (!pubkey) {
+		return 1;
+	}
+	return 1 + (matchSideOf(m, pubkey) == m.turn ? 1 : 0) + (matchCountsFor(m, pubkey) ? 2 : 0);
 }
 
 template <typename MatchT>
@@ -2606,15 +2637,29 @@ uint32_t BbsStore::createChessMatch(const uint8_t* white_pub, const char* white_
 {
 	FileHeader hdr{};
 	if (!ensureGameHeader("games/chess.dat", sizeof(ChessMatch), hdr)) return 0;
-	return createMatchFile<ChessMatch, MAX_CHESS_MATCHES>(
+	const uint32_t id = createMatchFile<ChessMatch, MAX_CHESS_MATCHES>(
 		_backend, "games/chess.dat", hdr, white_pub, white_name, black_pub, black_name,
 		vs_bot, bot_white, now, chessInit);
+	if (id != 0) {
+		keepUser(findUserByPubKey(bot_white ? black_pub : white_pub));
+	}
+	return id;
 }
 
 bool BbsStore::getChessMatch(uint32_t match_id, ChessMatch& out)
 {
 	if (!_backend) return false;
 	return findMatchFile<ChessMatch, MAX_CHESS_MATCHES>(_backend, "games/chess.dat", match_id, out);
+}
+
+template <typename MatchT> void BbsStore::keepPlayers(const MatchT& m)
+{
+	if (matchCountsFor(m, m.white_pub)) {
+		keepUser(findUserByPubKey(m.white_pub));
+	}
+	if (matchCountsFor(m, m.black_pub)) {
+		keepUser(findUserByPubKey(m.black_pub));
+	}
 }
 
 bool BbsStore::saveChessMatch(const ChessMatch& m)
@@ -2625,7 +2670,11 @@ bool BbsStore::saveChessMatch(const ChessMatch& m)
 	if (!findMatchFile<ChessMatch, MAX_CHESS_MATCHES>(_backend, "games/chess.dat", m.id, dummy, &ofs)) {
 		return false;
 	}
-	return _backend->writeFileAt("games/chess.dat", ofs, &m, sizeof(m));
+	if (!_backend->writeFileAt("games/chess.dat", ofs, &m, sizeof(m))) {
+		return false;
+	}
+	keepPlayers(m);
+	return true;
 }
 
 int BbsStore::listChessMatches(const uint8_t* pubkey, ChessMatch* out, int max_out)
@@ -2640,9 +2689,13 @@ uint32_t BbsStore::createCheckersMatch(const uint8_t* white_pub, const char* whi
 {
 	FileHeader hdr{};
 	if (!ensureGameHeader("games/checkers.dat", sizeof(CheckersMatch), hdr)) return 0;
-	return createMatchFile<CheckersMatch, MAX_CHECKERS_MATCHES>(
+	const uint32_t id = createMatchFile<CheckersMatch, MAX_CHECKERS_MATCHES>(
 		_backend, "games/checkers.dat", hdr, white_pub, white_name, black_pub, black_name,
 		vs_bot, bot_white, now, checkersInit);
+	if (id != 0) {
+		keepUser(findUserByPubKey(bot_white ? black_pub : white_pub));
+	}
+	return id;
 }
 
 bool BbsStore::getCheckersMatch(uint32_t match_id, CheckersMatch& out)
@@ -2659,7 +2712,11 @@ bool BbsStore::saveCheckersMatch(const CheckersMatch& m)
 	if (!findMatchFile<CheckersMatch, MAX_CHECKERS_MATCHES>(_backend, "games/checkers.dat", m.id, dummy, &ofs)) {
 		return false;
 	}
-	return _backend->writeFileAt("games/checkers.dat", ofs, &m, sizeof(m));
+	if (!_backend->writeFileAt("games/checkers.dat", ofs, &m, sizeof(m))) {
+		return false;
+	}
+	keepPlayers(m);
+	return true;
 }
 
 int BbsStore::listCheckersMatches(const uint8_t* pubkey, CheckersMatch* out, int max_out)
@@ -3124,6 +3181,7 @@ uint32_t BbsStore::commitMediaUpload(int slot, const uint8_t* author_pub, uint32
 		err_code = MEDIA_ERR_IO;
 		return 0;
 	}
+	keepUser(findUserByPubKey(author_pub));
 	if (evicted.valid) {
 		char old_path[32];
 		mediaPath(evicted.id, old_path, sizeof(old_path));

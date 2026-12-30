@@ -235,9 +235,3 @@ uint32_t sx126x_cad_rx_timeout_ms(const struct device *dev)
 	/* The figure the probe's Rx is bounded by */
 	return sx126x_max_payload_ms(dev->data);
 }
-
-/* ZTC: RADIO-1 */
-int sx126x_abort_tx(const struct device *dev)
-{
-	return lora_radio_zc_abort_tx(dev);
-}

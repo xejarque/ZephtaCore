@@ -30,7 +30,7 @@ bool RepeaterMesh::saveUplinkCreds()
 	return observer_creds_save(&_uplink_creds, _store->getBasePath());
 }
 
-bool RepeaterMesh::handleUplinkCommand(const char *command, char *reply, size_t cap)  // ZTC: cap
+bool RepeaterMesh::handleUplinkCommand(const char *command, char *reply, size_t cap)
 {
 	if (memcmp(command, "get uplink.", 11) == 0) {
 		const char *key = command + 11;
@@ -55,7 +55,7 @@ bool RepeaterMesh::handleUplinkCommand(const char *command, char *reply, size_t 
 				 mqtt_publisher_is_connected() ? "up" : "down",
 				 _uplink_reboot_required ? "yes" : "no");
 		} else {
-			snprintf(reply, cap, "unknown config: uplink.%.*s", (int)strlen(key), key);
+			snprintf(reply, cap, "unknown config: uplink.%s", key);
 		}
 		return true;
 	}
@@ -80,8 +80,16 @@ bool RepeaterMesh::handleUplinkCommand(const char *command, char *reply, size_t 
 				return true;
 			}
 		} else if (key_len == 9 && memcmp(cfg, "wifi.ssid", 9) == 0) {
+			if (!zc_wifi_ssid_valid(val)) {
+				strcpy(reply, "Error: " ZC_WIFI_SSID_RANGE);
+				return true;
+			}
 			StrHelper::strncpy(_uplink_creds.wifi_ssid, val, sizeof(_uplink_creds.wifi_ssid));
 		} else if (key_len == 8 && memcmp(cfg, "wifi.psk", 8) == 0) {
+			if (!zc_wifi_psk_valid(val)) {
+				strcpy(reply, "Error: " ZC_WIFI_PSK_RANGE);
+				return true;
+			}
 			StrHelper::strncpy(_uplink_creds.wifi_psk, val, sizeof(_uplink_creds.wifi_psk));
 		} else if (key_len == 9 && memcmp(cfg, "mqtt.host", 9) == 0) {
 			StrHelper::strncpy(_uplink_creds.mqtt_host, val, sizeof(_uplink_creds.mqtt_host));
@@ -198,7 +206,7 @@ void RepeaterMesh::publishUplinkStatus(const char *status)
 		(unsigned)radio_driver.getPacketsRecvErrors(),
 		(unsigned)radio_driver.getPacketsRecv(),
 		(unsigned)radio_driver.getPacketsSent(),
-		_prefs.disable_fwd == 0,                         /* repeat */
+		!repeatOff(),                         /* repeat */
 	};
 	int json_len = meshcore_build_status_json(json_buf, json_cap, &sj);
 

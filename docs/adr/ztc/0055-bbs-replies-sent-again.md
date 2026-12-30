@@ -16,7 +16,8 @@ ACK, since the BBS does not run a repeated timestamp twice.
   2 s per hop over a route, as the room server waits. The last try of an answer floods, in case the route is dead. A
   notification is never flooded.
 - Meshtastic: `want_ack`, and the same packet id on every try, so a node that has it drops the copy. 8 s plus four
-  airtimes.
+  airtimes. After a `PKI_UNKNOWN_PUBKEY` NAK from the node the next try takes a new id (2026-12-29, as ADR 0012 does
+  for the companion): the node remembers the frame it could not open, drops a copy and still ACKs it.
 - A new request from a user drops the answers still waiting for that user, not the notifications. A repeated one does
   not.
 - Nothing waits behind a text that has not been acknowledged: each slot has its own timer.

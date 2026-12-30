@@ -12,6 +12,8 @@ ROLES = (
     ("app/RepeaterMesh.cpp", "ztc_role_repeater.inc", ("onPeerDataRecv", "handleCommand")),
     ("app/RoomServerMesh.cpp", "ztc_role_room_server.inc", ("onAnonDataRecv", "onPeerDataRecv", "handleCommand")),
     ("app/SensorMesh.cpp", "ztc_role_sensor.inc", ("onPeerDataRecv", "handleCommand")),
+    ("app/SensorMesh.cpp", "ztc_role_sensor_requests.inc", (
+        "findTelemValueRaw", "hasGPSDelta", "findTelemValue", "telemHasChanged", "handleRequest", "findTelemValueIf")),
     ("app/RepeaterRoom.cpp", "ztc_role_room.inc", (
         "roomSaveFilter", "roomLoadAcl", "roomSaveAcl", "roomOpenAcl", "roomRemoveClient", "roomDropMembers", "roomOnAccessChanged", "roomAddPost",
         "roomPushPostToClient", "roomProcessAck", "onSecondaryAnonDataRecv", "roomLoop",
@@ -22,6 +24,9 @@ ROLES = (
 # The `password` branch of CommonCLI::handleCommand(), as a function of its own.
 PASSWORD = ("helpers/CommonCLI.cpp", "ztc_role_password.inc",
             '\t} else if (memcmp(command, "password ", 9) == 0) {', '\t} else if (memcmp(command, "clear stats"')
+
+# The sensor application's own CLI hook, a member defined in its class.
+SENSOR_CLI = ("src/main_sensor.cpp", "ztc_role_sensor_cli.inc", "\tbool handleCustomCommand(")
 
 
 def body(source, start, name):
@@ -51,6 +56,9 @@ if __name__ == "__main__":
     for source, target, names in ROLES:
         (output / target).write_text(extract((production / source).read_text(encoding="utf-8"), names),
                                      encoding="utf-8")
+    source, target, first = SENSOR_CLI
+    text = (production / source).read_text(encoding="utf-8")
+    (output / target).write_text(body(text, text.index(first), first) + "\n", encoding="utf-8")
     source, target, first, last = PASSWORD
     text = (production / source).read_text(encoding="utf-8")
     begin = text.index(first)

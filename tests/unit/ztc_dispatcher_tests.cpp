@@ -109,7 +109,7 @@ TEST(dispatch_tx_wake, "ZTC-DISPATCH-008", "A later packet never delays the wake
     Fixture f; f.begin();
     f.dispatcher.sendPacket(f.packet(), 2, 100);
     f.dispatcher.sendPacket(f.packet(), 2, 600);
-    CHECK(f.dispatcher.wakes == std::vector<uint32_t>({100}));   // the 600 ms packet left the armed wake alone
+    CHECK(f.dispatcher.wakes == std::vector<uint32_t>({100, 100}));   // every ask is for the sooner one
     f.clock.now = 200; f.dispatcher.loop();
     CHECK(f.radio.sent.size() == 1);
     f.complete();
@@ -206,7 +206,14 @@ TEST(dispatch_foreign_expiry, "ZTC-DISPATCH-014", "A foreign TX is given 1.5 x i
     f.clock.now = start + 1500; f.dispatcher.loop();               // past MeshCore's 300 ms, within its own 1500
     CHECK(f.dispatcher.failures == 0 && f.radio.finished == 0);
     f.clock.now = start + 1501; f.dispatcher.loop();
-    CHECK(f.dispatcher.failures == 1 && f.radio.finished == 1 && f.pool.getFreeCount() == 32);
+    CHECK(f.dispatcher.failures == 1 && f.radio.finished == 1);
+    // Back in the queue once (upstream 1.19.2), behind its own window, still a foreign frame.
+    CHECK(f.dispatcher.getForeignQueued() == 1 && f.radio.sent.size() == 1);
+    f.clock.now += 100; f.dispatcher.loop();
+    CHECK(f.radio.sent.size() == 2 && f.radio.sent_foreign[1] && f.radio.sent[1] == f.radio.sent[0]);
+    f.radio.active = false;
+    f.clock.now += 1501; f.dispatcher.loop();                      // the second failure drops it
+    CHECK(f.dispatcher.failures == 2 && f.pool.getFreeCount() == 32 && f.dispatcher.getForeignQueued() == 0);
 }
 
 TEST(dispatch_foreign_residual, "ZTC-DISPATCH-015", "Releasing a slot that carries another use's transport codes never hands back a foreign tail") {
@@ -240,7 +247,7 @@ TEST(dispatch_foreign_residual, "ZTC-DISPATCH-015", "Releasing a slot that carri
     CHECK(taken == mesh::ForeignTail::SLOTS - 1);
 }
 
-TEST(dispatch_tx_abandoned, "ZTC-DISPATCH-016", "A transmit the driver gives up on before its expiry arms a wake for it, and a packet queued behind goes out then") {
+TEST(dispatch_tx_abandoned, "ZTC-DISPATCH-016", "A transmit the driver gives up on before its expiry arms a wake for it, and goes out again then, ahead of a packet queued behind") {
     Fixture f; f.begin();
     f.dispatcher.sendPacket(f.packet(), 2, 0);
     f.dispatcher.loop(); f.radio.active = false;                       // concluded with an error, no completion
@@ -255,7 +262,20 @@ TEST(dispatch_tx_abandoned, "ZTC-DISPATCH-016", "A transmit the driver gives up 
     CHECK(f.dispatcher.msUntilNextMaintenance() == 0);                 // already past expiry: wake at once
     f.dispatcher.loop();
     CHECK(f.dispatcher.failures == 1 && f.radio.finished == 1 && f.radio.sent.size() == 2);
+    f.complete();                                                      // the retried one; then the one behind
+    CHECK(f.radio.sent.size() == 3);
     f.complete(); CHECK(f.pool.getFreeCount() == 32);
+}
+
+TEST(dispatch_budget_admin_wake, "ZTC-DISPATCH-020", "Over budget the wake is for the next own admin packet, if it is due before the refill") {
+    Fixture f; f.begin(10);
+    f.dispatcher.sendPacket(f.packet(), 0); f.dispatcher.loop(); f.complete();
+    f.dispatcher.sendPacket(f.packet(PAYLOAD_TYPE_CONTROL), 0, 80);
+    f.dispatcher.sendPacket(f.packet(), 0); f.dispatcher.loop();   // held by the budget
+    CHECK(f.radio.attempts == 1 && f.dispatcher.wakes.back() == 80);
+    f.clock.now += 80; f.dispatcher.loop(); CHECK(f.radio.attempts == 2);
+    f.complete(); f.dispatcher.loop();
+    CHECK(f.radio.attempts == 2 && f.dispatcher.wakes.back() > 400);   // the other waits for the refill
 }
 
 TEST(dispatch_foreign_lbt_hold, "ZTC-DISPATCH-017", "A refused foreign frame waits out its own window, and holds a MeshCore packet for one LBT slot only") {

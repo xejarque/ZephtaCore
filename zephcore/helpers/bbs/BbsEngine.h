@@ -155,6 +155,7 @@ private:
 	void renderWho(Session& s, const UserRecord& u, uint16_t page, char* reply, size_t cap);
 	void renderRoom(Session& s, const UserRecord& u, bool is_sysop, uint16_t page,
 			char* reply, size_t cap);
+	RoomPostResult postToRoom(const UserRecord& u, const char* text, uint32_t& out_ts);
 	void renderRooms(const UserRecord& u, uint32_t now_secs, char* reply, size_t cap);
 
 	void maybeQueueMailNotify(const UserRecord& sender, int recipient_idx, uint32_t now_secs,

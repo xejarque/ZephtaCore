@@ -3,38 +3,25 @@
  */
 
 #include "ZephyrFS.h"
+#include <adapters/datastore/ZephyrFsUtil.h>
 #include <stdio.h>
 #include <string.h>
-#include <zephyr/logging/log.h>  /* ZTC */
 
-LOG_MODULE_REGISTER(zephcore_fs_compat, CONFIG_ZEPHCORE_DATASTORE_LOG_LEVEL);
-
-bool File::openPath(const char *path, fs_mode_t flags)
+bool File::openRead(const char *path)
 {
 	close();
 	fs_file_t_init(&_file);
-	_ok = true;  /* ZTC */
-	_open = fs_open(&_file, path, flags) == 0;
+	_open = fs_open(&_file, path, FS_O_READ) == 0;
 	return _open;
 }
 
-/* ZTC: open tmp_path for writing; close() renames it over path. */
-bool File::openCommit(const char *tmp_path, const char *path)
+bool File::openReplace(const char *path)
 {
-	struct fs_dirent entry;
-
 	close();
-	strcpy(_tmp, tmp_path);
-	strcpy(_target, path);
-	_ok = true;
-	fs_file_t_init(&_file);
-	if (fs_stat(tmp_path, &entry) == 0) {
-		fs_unlink(tmp_path);
-	}
-	_open = fs_open(&_file, tmp_path, FS_O_CREATE | FS_O_WRITE) == 0;
-	if (!_open) {
-		_tmp[0] = '\0';
-		_target[0] = '\0';
+	_open = zephcore_fs_atomic_begin(&_file, path, "file");
+	if (_open) {
+		_write_ok = true;
+		snprintf(_replaces, sizeof(_replaces), "%s", path);
 	}
 	return _open;
 }
@@ -54,8 +41,8 @@ size_t File::write(const uint8_t *buf, size_t size)
 		return 0;
 	}
 	ssize_t n = fs_write(&_file, buf, size);
-	if (n < 0 || (size_t)n != size) {  /* ZTC */
-		_ok = false;
+	if (n < 0 || (size_t)n != size) {
+		_write_ok = false;
 	}
 	return n > 0 ? (size_t)n : 0;
 }
@@ -94,18 +81,13 @@ void File::close()
 	if (!_open) {
 		return;
 	}
-	int sync_rc = _tmp[0] != '\0' ? fs_sync(&_file) : 0;  /* ZTC */
-
-	fs_close(&_file);
 	_open = false;
-	if (_tmp[0] == '\0') {
-		return;
+	if (_replaces[0]) {
+		zephcore_fs_atomic_commit(&_file, _replaces, _write_ok, "file");
+		_replaces[0] = '\0';
+	} else {
+		fs_close(&_file);
 	}
-	if (!_ok || sync_rc < 0 || fs_rename(_tmp, _target) < 0) {
-		LOG_ERR("%s: not replaced, previous content kept", _target);
-		fs_unlink(_tmp);
-	}
-	_tmp[0] = '\0';
 }
 
 void ZephyrFS::fullPath(char *dest, size_t dest_len, const char *path) const
@@ -124,18 +106,12 @@ bool ZephyrFS::exists(const char *path)
 File ZephyrFS::open(const char *path, const char *mode, bool create)
 {
 	char full[64];
-	char tmp[File::PATH_LEN];  /* ZTC */
-	File file;
-
 	fullPath(full, sizeof(full), path);
+	File file;
 	if (mode[0] == 'w') {
-		/* ZTC: write through a temp file so a failed write keeps the previous file. */
-		int len = snprintf(tmp, sizeof(tmp), "%s.tmp", full);
-		if (len > 0 && len < (int)sizeof(tmp)) {
-			file.openCommit(tmp, full);
-		}
+		file.openReplace(full);
 	} else {
-		file.openPath(full, FS_O_READ);
+		file.openRead(full);
 	}
 	(void)create;
 	return file;

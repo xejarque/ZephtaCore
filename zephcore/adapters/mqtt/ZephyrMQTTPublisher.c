@@ -62,6 +62,12 @@ static char s_client_id[64];
 static char s_status_topic[PUB_TOPIC_MAX];
 static char s_packets_topic[PUB_TOPIC_MAX];
 
+/* ZTC: topics for the next session, set from the mesh thread. The running one
+ * keeps its copy, so its "offline" goes where its "online" went. */
+static K_MUTEX_DEFINE(s_topics_lock);
+static char s_next_status_topic[PUB_TOPIC_MAX];
+static char s_next_packets_topic[PUB_TOPIC_MAX];
+
 static volatile bool s_connected;
 static void (*s_connect_cb)(void);
 
@@ -326,7 +332,7 @@ static void run_poll_loop(void)
 		/* Keepalive ping, a quarter of the keepalive early. mqtt_live()
 		 * pings only once the keepalive has fully elapsed, and a broker
 		 * that enforces it without grace closes the session first
-		 * (devdocs/lld/13-power-management.md, section 12). */
+		 * (docs/lld/13-power-management.md, section 12). */
 		int left_ms = mqtt_keepalive_time_left(&s_client);
 
 		if (left_ms >= 0 && left_ms <= (int)s_client.keepalive * 250) {
@@ -361,8 +367,21 @@ static uint32_t s_retry_backoff_s = RETRY_BACKOFF_MIN_S;
 static void backoff_sleep(void)
 {
 	LOG_INF("MQTT retry in %u s", s_retry_backoff_s);
-	k_sleep(K_SECONDS(s_retry_backoff_s));
+	/* ZTC: a reconnect request means new settings: try them now. */
+	if (k_event_wait(&s_pub_events, PUB_RECONNECT_BIT, false, K_SECONDS(s_retry_backoff_s))) {
+		s_retry_backoff_s = RETRY_BACKOFF_MIN_S;
+		return;
+	}
 	s_retry_backoff_s = MIN(s_retry_backoff_s * 2, RETRY_BACKOFF_MAX_S);
+}
+
+/* ZTC: after the reconnect flag is cleared, so a later change reconnects again. */
+static void load_topics(void)
+{
+	k_mutex_lock(&s_topics_lock, K_FOREVER);
+	memcpy(s_status_topic, s_next_status_topic, sizeof(s_status_topic));
+	memcpy(s_packets_topic, s_next_packets_topic, sizeof(s_packets_topic));
+	k_mutex_unlock(&s_topics_lock);
 }
 
 static void mqtt_thread_fn(void *p1, void *p2, void *p3);
@@ -391,6 +410,7 @@ static void mqtt_thread_fn(void *p1, void *p2, void *p3)
 
 		/* Clear reconnect flag before connecting */
 		k_event_clear(&s_pub_events, PUB_RECONNECT_BIT);
+		load_topics();  /* ZTC */
 
 		/* Resolve broker hostname */
 		int rc = resolve_host(s_creds->mqtt_host, s_creds->mqtt_port,
@@ -478,14 +498,20 @@ void mqtt_publisher_start(const struct ObserverCreds *creds,
 {
 	s_creds = creds;
 	strncpy(s_client_id,     client_id,     sizeof(s_client_id) - 1);
-	strncpy(s_status_topic,  status_topic,  sizeof(s_status_topic) - 1);
-	strncpy(s_packets_topic, packets_topic, sizeof(s_packets_topic) - 1);
 	s_client_id[sizeof(s_client_id) - 1]         = '\0';
-	s_status_topic[sizeof(s_status_topic) - 1]   = '\0';
-	s_packets_topic[sizeof(s_packets_topic) - 1] = '\0';
+	mqtt_publisher_set_topics(status_topic, packets_topic);  /* ZTC */
 
 	/* Thread is already created by K_THREAD_DEFINE — nothing more to do. */
 	LOG_INF("MQTT publisher ready (client_id=%s)", s_client_id);
+}
+
+/* ZTC */
+void mqtt_publisher_set_topics(const char *status_topic, const char *packets_topic)
+{
+	k_mutex_lock(&s_topics_lock, K_FOREVER);
+	strncpy(s_next_status_topic, status_topic, sizeof(s_next_status_topic) - 1);
+	strncpy(s_next_packets_topic, packets_topic, sizeof(s_next_packets_topic) - 1);
+	k_mutex_unlock(&s_topics_lock);
 }
 
 char *mqtt_publisher_stage(size_t *size)

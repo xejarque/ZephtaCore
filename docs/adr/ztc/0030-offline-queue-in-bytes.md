@@ -1,6 +1,6 @@
 # ADR 0030 — The companion's offline queue is sized in bytes
 
-Status: accepted (2026-12-01).
+Status: accepted (2026-12-01); amended 2026-12-29 (sync 1.19.2).
 
 ## Context
 
@@ -30,3 +30,11 @@ The 1.18.2-ztc.3 build did not link on two ESP32 companions without spare DRAM (
 - About 22 KB of RAM back on every companion with the default, and more messages held in normal use.
 - A run of maximum-length frames is held 128 deep instead of 256 (95 on the T-Beam).
 - Not tried on hardware.
+
+## Amendment (1.19.2)
+
+ZephCore 1.19.2 keeps its queue in bytes too (`helpers/OfflineQueue.h`). The fork takes that class and keeps only two
+things: the byte budget (`CONFIG_ZEPHCORE_OFFLINE_QUEUE_BYTES`, turned into full frames of 177 B) and frames of up to
+`MAX_FRAME_SIZE` (176) where upstream cuts at 172. A full queue now behaves as upstream: the oldest channel message
+goes, else the oldest message of all; the new one is always stored. `lora_e5_mini` goes from 346 to 354 B so that two
+full frames still fit.

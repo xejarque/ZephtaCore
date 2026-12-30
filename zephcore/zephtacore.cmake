@@ -16,7 +16,6 @@ endif()
 
 if(CONFIG_ZEPHCORE_ROLE_COMPANION)
   target_sources(app PRIVATE
-    helpers/SharedSecretCache.cpp
     adapters/datastore/ChannelFile.c
     adapters/datastore/ContactChunks.c
   )
@@ -25,6 +24,12 @@ endif()
 if(CONFIG_SETTINGS_NVS)
   target_sources(app PRIVATE
     adapters/datastore/SettingsStore.c
+  )
+endif()
+
+if(CONFIG_BOOTLOADER_MCUBOOT AND (CONFIG_ZEPHCORE_WIFI_OTA OR CONFIG_ZEPHCORE_BLE_OTA))
+  target_sources(app PRIVATE
+    adapters/ota/OtaSelfTag.c
   )
 endif()
 

@@ -14,12 +14,13 @@ display started, and shows it on the home page. Without a display it uses 123456
 
 - As MeshCore: no saved PIN and a working screen give a random six-digit PIN, drawn at boot and when the app sets the
   PIN to 0, and not stored (`helpers/BlePasskey.h`, host tested). No screen, or a build with its own
-  `ZEPHCORE_BLE_PASSKEY`, keeps the build's.
+  `ZEPHCORE_BLE_PASSKEY`, keeps the build's. At boot it is drawn when the Bluetooth stack is up and before it
+  advertises: before that the ESP32 hardware RNG has no entropy source (Zephyr `drivers/entropy/entropy_esp32.c`).
 - "Working" is what the display driver reports at boot (`mc_display_ready()`), so a board that supports a screen and has
   none fitted keeps 123456.
 - The PIN is shown on the Bluetooth page and in "BLE Code", not on the home page as in MeshCore, so it is not always
   in view. The button UI opens the Bluetooth page when a phone asks for the PIN: some builds have a screen and no
-  buttons to get there. The page keeps the PIN until the link is encrypted and says "Connected" only then: the phone is
+  buttons to get there. During the splash it ends the splash and opens the page. The page keeps the PIN until the link is encrypted and says "Connected" only then: the phone is
   already linked while it asks. "BLE Code" shows the PIN whatever the link's state, and does not open by itself.
 - The device info frame carries the saved PIN, 0 when there is none, as MeshCore. It carried 123456.
 

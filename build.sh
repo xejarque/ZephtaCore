@@ -3,7 +3,7 @@
 # Release matrix.
 #
 #   ./build.sh nrf | nrf54l | mg24 | stm32wl | linux
-#   ./build.sh esp32 companions | repeaters
+#   ./build.sh esp32 companions | repeaters   (repeaters: every server role)
 #
 # WHICH boards are built, in which roles and variants, lives in the board
 # manifests (zephcore/boards/<platform>/<board>/zephcore.yml and
@@ -83,9 +83,13 @@ package() {
                 # A BBS partition moves MCUboot's second slot. An installed
                 # bootloader with the previous map needs the merged USB image.
                 if grep -Eq '^[[:space:]]*bbs_partition:' "${ZEPHYR_DTS:-build/zephcore/zephyr/zephyr.dts}"; then
-                    rm -f "$out-update.bin" || return 1
+                    rm -f "$out-update.bin" "$out-gdfu.zip" || return 1
                 else
                     cp build/zephcore/zephyr/zephyr.signed.bin "$out-update.bin" || return 1
+                    # The same image as a GDFU package (`start gdfu`), on SX126x boards
+                    if grep -q '^CONFIG_ZEPHCORE_GDFU=y' build/zephcore/zephyr/.config; then
+                        cp build/zephcore/zephyr/zephyr.gdfu.zip "$out-gdfu.zip" || return 1
+                    fi
                 fi
             fi
             ;;

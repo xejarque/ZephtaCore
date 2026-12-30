@@ -24,6 +24,7 @@
 #include <zephyr/mgmt/mcumgr/transport/smp_bt.h>
 
 #include "ble_ota.h"
+#include "../../helpers/bbs/OtaCompat.h"  /* ZTC */
 #include "zephyr_poweroff.h"
 
 LOG_MODULE_REGISTER(ble_ota, LOG_LEVEL_INF);
@@ -34,6 +35,7 @@ LOG_MODULE_REGISTER(ble_ota, LOG_LEVEL_INF);
 static atomic_t ota_active;
 static K_MUTEX_DEFINE(ota_lock);
 static uint8_t last_pct_logged;
+static struct ztc_ota_scan_state ota_scan;  /* ZTC */
 
 static void ota_close_work_fn(struct k_work *work);
 static K_WORK_DELAYABLE_DEFINE(ota_close_work, ota_close_work_fn);
@@ -67,6 +69,18 @@ static enum mgmt_cb_return img_event_cb(uint32_t event, enum mgmt_cb_return prev
 		if (k_work_delayable_remaining_get(&ota_close_work) <
 		    (k_ticks_t)k_ms_to_ticks_ceil32(BLE_OTA_ACTIVITY_HOLD_S * 1000U)) {
 			k_work_reschedule(&ota_close_work, K_SECONDS(BLE_OTA_ACTIVITY_HOLD_S));
+		}
+		/* ZTC: refuse the image of another board or slot map, as WiFi OTA.
+		 * MCUmgr then drops the upload, short of the hash MCUboot checks. */
+		if (chk->req->off == 0) {
+			ztc_ota_scan_begin(&ota_scan);
+		}
+		ztc_ota_scan_feed(&ota_scan, chk->req->img_data.value, chk->req->img_data.len);
+		if (ota_scan.result == ZTC_OTA_TAG_MISMATCH) {
+			LOG_ERR("BLE OTA rejected: image built for another board or partition map");
+			*rc = MGMT_ERR_EINVAL;
+			*group = 0;
+			return MGMT_CB_ERROR_RC;
 		}
 		if (chk->req->off == 0) {
 			last_pct_logged = 0;
@@ -185,11 +199,6 @@ int ble_ota_stop(void)
 	LOG_INF("BLE OTA window closed");
 	k_mutex_unlock(&ota_lock);
 	return 0;
-}
-
-bool ble_ota_is_active(void)
-{
-	return atomic_get(&ota_active) != 0;
 }
 
 uint32_t ble_ota_remaining_s(void)

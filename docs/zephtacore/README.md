@@ -50,6 +50,28 @@ uses the hops its request spent plus two instead, never above this limit, as Mes
 SX127x boards build, but cannot pick the sync word per frame, so Meshtastic is neither heard nor sent there.
 On LR1110 and LR2021, MeshCore transmits with 0x12 and Meshtastic with 0x2B. In continuous dual RX with a 32-symbol MeshCore preamble, the main detector starts on 0x2B and changes to 0x12 after preamble detection. SF and bandwidth scale the interval. Equal preambles, hardware duty cycling and LR2021 side detectors retain the static hybrid word 0x22. The LR1110 bench results and the limits of the LR2021 port are in [Dual LR reception](LR_DUAL_RX.md).
 
+## ProMicro with NiceRF LoRa2021 F33
+
+Board `promicro_nicerf_f33`, companion and repeater. An nRF52840 ProMicro wired as `promicro_lr2021`, with the amplified F33 module
+(LR2021, TCXO 3.3 V, external PA) instead of the plain one. **Do not flash the `promicro_lr2021` image on this module:**
+its RF switch table is wrong for it and it starts at 22 dBm. OTA refuses the image of another board; a USB/UF2 flash
+does not check.
+
+TX power is the chip's output, ahead of the module's PA. The figures at the antenna port are estimates from the
+vendor's data (about +16 dB until the PA compresses near 30 dBm) and **have not been measured**:
+
+| `set tx` | Estimated output | Note |
+|---:|---:|---|
+| 12 (default) | about 27–28 dBm | About the 500 mW ERP limit of 869.4–869.65 MHz with a 0 dBd antenna |
+| 18 (maximum) | about 30 dBm | Near the module's full sub-GHz output; above that limit |
+
+A node updated from an earlier image keeps the power it had saved; set it in the app or with `set tx default`. At
+full output the module can draw about 0.7 A from its 5 V supply. At 2.4 GHz the chip is held to 0 dBm, which already
+gives the PA's full output (`max-tx-power-hf-dbm`). Check the legal output and duty cycle for the frequency in use.
+
+A companion build at −9 dBm (commit `d80721a9`, on 1.18.3) was reported working by a user. The power settings above,
+the port to the current release and the repeater have not run on hardware.
+
 ## Defaults
 
 With `CONFIG_ZEPHTACORE_MESHTASTIC` a fresh device starts on meshtacore's `custom_sfnarrow_default` preset:

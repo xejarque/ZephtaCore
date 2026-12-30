@@ -22,9 +22,8 @@ static void lr11xx_set_sync_word_kinds(const struct device *dev, SyncKind rx, Sy
 	lr11xx_set_sync_words(dev, lr11xx_sync_word(rx), lr11xx_sync_word(tx));
 }
 
-/* No AGC reset: this part has no jammed-AGC fault, and running the SX126x
- * remedy anyway cost packets (LLD 03 §13). Drift recalibration is specified
- * (UM: image cal after > 10 C), with the temperature from the board. */
+/* Drift recalibration is specified (UM: image cal after > 10 C), with the
+ * temperature from the board. */
 const LoRaRadioOps kLoRaRadioOps = {
 	.sx127x = false,
 	.rssi_inst = lr11xx_get_rssi_inst,
@@ -36,7 +35,6 @@ const LoRaRadioOps kLoRaRadioOps = {
 	.wakeup_time_us = lr11xx_get_wakeup_time_us,
 	.dc_restarts = lr11xx_get_dc_timeout_restarts,
 	.reset_dc_restarts = lr11xx_reset_dc_timeout_restarts,
-	.reset_agc = nullptr,
 	.recalibrate = lr11xx_recalibrate,
 	.cad_probe = lr11xx_cad_probe,
 	.cad_rx_outcome = lr11xx_cad_rx_outcome,
@@ -50,8 +48,7 @@ const LoRaRadioOps kLoRaRadioOps = {
 	.format_freq_error = nullptr,
 	.lbt_rx_evidence = nullptr,
 	.last_snr_x4 = lr11xx_get_last_snr_x4,
-	/* ZTC: RADIO-1 & dual-protocol sync words / TX preamble */
-	.abort_tx = lr11xx_abort_tx,
+	/* ZTC: dual-protocol sync words / TX preamble */
 	.set_sync_words = lr11xx_set_sync_word_kinds,
 	.set_tx_preamble_len = lr11xx_set_tx_preamble_len,
 };

@@ -2,6 +2,38 @@
 
 Ensayo físico, Companion dual sobre fork/dev 13ac8642 más los cambios de [recepción LR](../LR_DUAL_RX.md). M1 con SX1262 como emisor y T1000‑E con LR1110 como receptor. Las sondas usan preámbulos y palabras nativos de MeshCore y Meshtastic, sin mensajes de usuario. Ambos nodos comparten 869,618 MHz, SF7, BW 62,5 kHz y CR 4/6.
 
+## Validación tras la sincronización con ZephCore 1.19.2
+
+Ensayo del 2026-12-30 sobre fork/dev a61eb224 (1.19.2-ztc.1). La sincronización trajo el nuevo manejo de standby y de despertar de upstream bajo las correcciones de recepción del fork, así que se repitió el banco con el camino de recepción de producción (D5, cambio a 35 ms). M1 como emisor a +22 dBm, T1000‑E como receptor con `mt.enable on` y `rxduty 1`, 869,618 MHz, SF7, BW 62,5 kHz, CR 4/6.
+
+| Serie | Duración | MeshCore | Meshtastic | Reinicios del chip |
+|---|---:|---:|---:|---:|
+| [Una sonda cada 3 s](1.19.2-probes.csv) | 6 min | 50/50 | 50/50 | 0 |
+| [Una sonda cada 20 s](1.19.2-endurance.csv) | 45 min | 65/65 | 65/65 | 0 |
+
+Las 230 ventanas registraron SetRxDutyCycle con RX 45 502 µs y sueño 3235 µs. `dc.restarts` llegó a 117 en unos 53 minutos: son timeouts tras preámbulos falsos, seguidos de rearme, en un canal con tráfico real.
+
+No se repitió con la versión anterior porque no hubo pérdidas que comparar. Los equipos estaban próximos, así que no se mide sensibilidad ni consumo; las sondas son tramas de 48 bytes, no mensajes de aplicación; no hubo TX local del receptor, y 45 minutos no sustituyen las 24–48 h pendientes.
+
+### Repetir en el código actual
+
+[lab-1.19.2.patch](lab-1.19.2.patch) sólo añade contadores y el emisor de sondas, sin tocar tiempos ni el camino de recepción. Sirve para las dos placas y es exclusivamente para laboratorio. [lab_probe.py](lab_probe.py) necesita pyserial y **transmite en el aire** con cada sonda.
+
+```sh
+git apply docs/zephtacore/lr-rx/lab-1.19.2.patch
+west build --pristine -b t1000_e zephcore -d build-rx -- -DEXTRA_CONF_FILE=boards/common/zephtacore.conf
+west build --pristine -b thinknode_m1 zephcore -d build-tx -- -DEXTRA_CONF_FILE=boards/common/zephtacore.conf
+```
+
+En la T1000‑E, `mt.enable on`, `set rxduty 1` y reiniciar. Comprobar que M1 y T1000‑E comparten frecuencia y modulación, y cerrar cualquier programa que tenga abiertos sus puertos serie.
+
+```sh
+python3 docs/zephtacore/lr-rx/lab_probe.py "$RX" "$TX" 100 probes.csv
+python3 docs/zephtacore/lr-rx/lab_probe.py "$RX" "$TX" 130 endurance.csv 20
+```
+
+Cada línea de estado muestra aciertos por protocolo, los reinicios del chip (`RES n segundos`) y `dc.restarts`. La columna `rx_mode` debe ser 2; con 1 la radio está en RX continua y el ensayo no prueba el ciclo. Al terminar, volver a grabar el firmware normal y restaurar `rxduty`.
+
 ## Cómo se distingue el ciclo real
 
 La preferencia rxduty indica la intención del usuario. En la imagen de banco, el comando USB `bank` lee contadores de RAM sin consultar el transceptor. El modo 1 indica que la última orden de recepción aceptada por el SDK fue SetRx. El 2 indica SetRxDutyCycle con tiempos de escucha y sueño en microsegundos. Los tiempos se registran después del redondeo a ticks de Zephyr (32 768 Hz), antes de convertirlos a pasos RTC del LR1110. Los campos siguientes son la palabra de la última sonda íntegra, su identificador, el total de coincidencias y el número de intentos de escribir 0x12. Los tiempos antiguos pueden permanecer al volver al modo 1.
@@ -37,6 +69,8 @@ En el [último ensayo a +22 dBm](duty-edges.csv) se cambió únicamente el retar
 Incluyendo las pruebas de los extremos, se recibieron 54/56 sondas duales (28/28 MeshCore, 26/28 Meshtastic). A 35 ms fueron 32/32 (16 por protocolo). La consulta final devolvió `RX 2 45502 3235 43 39 54 83` y cero reinicios por timeout. Las 83 escrituras incluyen actividad entre ensayos. El M1 volvió a +22 dBm. La T1000‑E quedó en la imagen experimental en dual con rxduty activado y 35 ms de retardo. Las pruebas no incluyen textos de aplicación durante el ciclo ni recuperación después de TX local.
 
 ## Repetición
+
+Este procedimiento reproduce los ensayos originales: sus parches no aplican al código actual (para eso, [Repetir en el código actual](#repetir-en-el-código-actual)).
 
 Los dos parches son exclusivamente para imágenes de laboratorio. No se incluyen en el proceso de compilación normal. Usar dos árboles separados de esta revisión, aplicar solo el parche indicado en cada uno y compilar desde la raíz con el entorno del proyecto. El M1 usado en el banco ya tenía la instrumentación de 0347b714. El parche de TX conserva los cambios que usa el M1 y omite la captura de otro receptor.
 

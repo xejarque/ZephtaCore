@@ -65,14 +65,13 @@ int lr20xx_configure_side_detectors(const struct device *dev,
 				    const uint8_t *sfs, uint8_t num);
 
 /* Redo the frequency-dependent calibrations after temperature drift. Ends the
- * reception: the caller must restart it. Returns false when deferred.
- * ZTC: RADIO-6 */
-bool lr20xx_recalibrate(const struct device *dev);
+ * reception: the caller must restart it. -EBUSY: not done,
+ * the radio was in use. */
+int lr20xx_recalibrate(const struct device *dev);
 
-/* ZTC: dual-protocol RX/TX sync words, per-frame TX preamble, TX abort */
+/* ZTC: dual-protocol RX/TX sync words, per-frame TX preamble */
 void lr20xx_set_sync_words(const struct device *dev, uint8_t rx, uint8_t tx);
 void lr20xx_set_tx_preamble_len(const struct device *dev, uint16_t len);
-int lr20xx_abort_tx(const struct device *dev);
 
 /* Adaptive CAD. The offset is added to the base detPeak (DS Table 6-19) on
  * every LBT CAD from the next one on, clamped to [lr20xx_cad_peak_min(),

@@ -101,6 +101,15 @@ public:
     return 1;
   }
 
+  // ZEPHCORE: true when every record in buf, at its type's full size, ends within cap bytes
+  static bool recordsFit(const uint8_t* buf, uint8_t len, size_t cap) {
+    for (size_t i = 0; i + 2 < len; ) {
+      i += 2 + getDataSize(buf[i + 1]);
+      if (i > cap) return false;
+    }
+    return true;
+  }
+
   static uint32_t getMultiplier(uint8_t type) {
     switch (type) {
       case LPP_CURRENT:
@@ -113,8 +122,9 @@ public:
         return 100;
       case LPP_TEMPERATURE:
       case LPP_BAROMETRIC_PRESSURE:
-      case LPP_RELATIVE_HUMIDITY:
         return 10;
+      case LPP_RELATIVE_HUMIDITY:  // ZTC: 0.5 % steps, was 10
+        return LPP_RELATIVE_HUMIDITY_MULT;
     }
     return 1;
   }

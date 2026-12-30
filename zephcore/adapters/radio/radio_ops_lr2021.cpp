@@ -37,7 +37,7 @@ static void lr20xx_set_sync_word_kinds(const struct device *dev, SyncKind rx, Sy
 	lr20xx_set_sync_words(dev, lr20xx_sync_word(rx), lr20xx_sync_word(tx));
 }
 
-/* No AGC reset (no such fault on this part). Drift recalibration is specified.
+/* Drift recalibration is specified.
  * Adaptive CAD probing runs CAD_ONLY plus an explicit SetRx in the driver,
  * so the 524 ms cad_timeout never bounds it; not yet hardware-verified on an
  * LR2021 (LLD 05). */
@@ -52,7 +52,6 @@ const LoRaRadioOps kLoRaRadioOps = {
 	.wakeup_time_us = lr20xx_get_wakeup_time_us,
 	.dc_restarts = lr20xx_get_dc_timeout_restarts,
 	.reset_dc_restarts = lr20xx_reset_dc_timeout_restarts,
-	.reset_agc = nullptr,
 	.recalibrate = lr20xx_recalibrate,
 	.cad_probe = lr20xx_cad_probe,
 	.cad_rx_outcome = lr20xx_cad_rx_outcome,
@@ -66,8 +65,7 @@ const LoRaRadioOps kLoRaRadioOps = {
 	.format_freq_error = lr2021_format_freq_error,
 	.lbt_rx_evidence = nullptr,
 	.last_snr_x4 = lr20xx_get_last_snr_x4,
-	/* ZTC: RADIO-1 & dual-protocol sync words / TX preamble */
-	.abort_tx = lr20xx_abort_tx,
+	/* ZTC: dual-protocol sync words / TX preamble */
 	.set_sync_words = lr20xx_set_sync_word_kinds,
 	.set_tx_preamble_len = lr20xx_set_tx_preamble_len,
 };

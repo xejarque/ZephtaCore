@@ -186,48 +186,69 @@ inline uint8_t reversePath(uint8_t* out, const uint8_t* path, uint8_t path_len)
 }
 
 // The route to a peer. A Discover can be a recording and its hop list is not authenticated, so it never replaces
-// a known route: it is kept to try when that one fails.
+// a known route: it is kept to try when that one fails. When a route taken from a Discover fails too, the next
+// round asks the peer with a Discover of our own, whatever is heard meanwhile.
 struct PeerRoute {
 	static constexpr uint8_t NONE = 0xFF;
 	uint8_t path[MAX_PATH_SIZE] = {};
 	uint8_t len = NONE;
 	uint8_t spare[MAX_PATH_SIZE] = {};
 	uint8_t spare_len = NONE;
+	bool heard = false; // the route comes from a Discover and has not worked yet
+	bool doubt = false; // one like that failed, and our own Discover is due
 
 	bool known() const { return len != NONE; }
+	/* Good for a round of ours. One that is only known serves to answer the peer. */
+	bool trusted() const { return known() && !doubt; }
 
-	// The hop list of a Discover from the peer. True when it became the route, for lack of one.
-	bool offer(const uint8_t* heard, uint8_t heard_len)
+	// The hop list of a Discover from the peer. True when it became the route of our rounds, for lack of one.
+	bool offer(const uint8_t* hops, uint8_t hops_len)
 	{
 		if (known()) {
-			spare_len = reversePath(spare, heard, heard_len);
+			spare_len = reversePath(spare, hops, hops_len);
 			return false;
 		}
-		len = reversePath(path, heard, heard_len);
-		return true;
+		len = reversePath(path, hops, hops_len);
+		heard = true;
+		return trusted();
 	}
 
 	// The peer's answer to our own Discover.
 	void set(const uint8_t* hops, uint8_t hops_len)
 	{
 		len = mesh::Packet::copyPath(path, hops, hops_len);
-		spare_len = NONE;
+		proven();
 	}
 
 	// The peer answered a nonce of ours over the route.
-	void proven() { spare_len = NONE; }
+	void proven()
+	{
+		spare_len = NONE;
+		heard = doubt = false;
+	}
 
-	// It did not. True when there is another route to try.
+	// It did not, or our Discover got no answer. True when there is another route to try.
 	bool lost()
 	{
+		if (doubt && known()) {
+			/* Our Discover got no answer: keep the way heard meanwhile, to answer the peer and for the next round. */
+			doubt = false;
+			spare_len = NONE;
+			return false;
+		}
+		if (heard || doubt) {
+			doubt = !doubt;
+			spare_len = NONE;
+		}
 		len = spare_len;
 		memcpy(path, spare, sizeof(path));
 		spare_len = NONE;
+		heard = known();
 		return known();
 	}
 };
 
-// Least wait before Route: SERVER_RESPONSE_DELAY in MeshCore.
+// Least wait before Route.
 constexpr uint32_t ROUTE_DELAY_MS = 300;
 
 // Wait before Route, the only answer to a flood. The asker's neighbours forward that flood meanwhile, and one that

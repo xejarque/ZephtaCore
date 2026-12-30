@@ -55,7 +55,6 @@ BUILD_ASSERT(!IS_ENABLED(CONFIG_UART_CONSOLE) ||
 #include <adapters/transport/ZephyrUartStream.h>
 #include <ZephyrSensorManager.h>
 #include "../adapters/datastore/ZephyrFsFormat.h"
-#include "oled_power.h"
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
 #include "display.h"
 #endif
@@ -179,8 +178,9 @@ static void on_set_radio(float freq, float bw, uint8_t sf, uint8_t cr)
 
 static void on_set_tx_power(uint8_t power)
 {
-	/* The radio clamps to the board's limit when it next configures TX. */
-	prefs.tx_power_dbm = (int8_t)MIN(power, 30);
+	/* The radio clamps to the board's limit when it next configures TX.
+	 * ZTC: the byte is signed, as MeshCore's setTxPower(int8_t) takes it. */
+	prefs.tx_power_dbm = (int8_t)MIN((int8_t)power, 30);
 }
 
 static float on_get_current_rssi(void)
@@ -260,8 +260,6 @@ int main(void)
 	if (mc_display_init() == 0) {
 		mc_display_off();
 	}
-#else
-	oled_sleep();
 #endif
 
 	/* ZTC: changing roles must preserve all volumes (ztc ADR 0042). */
@@ -274,7 +272,7 @@ int main(void)
 	}
 
 	initNodePrefs(&prefs);
-	apply_boot_prefs(&prefs, false);
+	apply_boot_prefs(&prefs, BOOT_GPS_UNUSED);
 	gps_park();
 	env_sensors_init();
 
