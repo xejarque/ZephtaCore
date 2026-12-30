@@ -8,6 +8,8 @@ Everything in [ZephCore 1.19.2](RELEASE_NOTES_1.19.2-zephcore.md), plus what Zep
 
 - **More contacts:** 510 now on Heltec T114, T096 and T1, GAT562 30S, XIAO MG24, Heltec Wireless Tracker V2 (all 350
   before) and XIAO ESP32-C3 (300 before). The XIAO ESP32-C6 and T-LoRa C6 keep 270.
+- **Sensor: humidity is read at its real value** (it read a fifth, so a `hum above` alert never went off). If you divided
+  a threshold by five to work around it, set the rule again.
 - **A full offline message queue drops the oldest message** (channel messages first), no longer the one that arrives.
 - **Low-battery eco on a repeater also stops repeating Meshtastic** (`set lowbatt on`, `set eco on`). The mode is apart
   from ZephtaCore's low-battery auto-shutdown, and both are off by default on repeaters.
