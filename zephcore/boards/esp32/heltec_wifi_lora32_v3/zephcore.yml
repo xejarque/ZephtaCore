@@ -11,6 +11,9 @@ release:
     - id: zephtacore
       conf: ../../common/zephtacore.conf
       subtitle: Zephtacore
+    - id: zephtacore-bbs
+      conf: ../../common/bbs_internal_8.conf
+      subtitle: "Zephtacore + BBS (experimental)"
 catalog:
   device: "Heltec v3"
   maker: heltec

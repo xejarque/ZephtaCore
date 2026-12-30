@@ -31,6 +31,13 @@ promotion. Existing users of the short-lived experimental V4.3 map need a coordi
 USB bootloader and application restore. A header at 0x10000 alone cannot identify
 the loader installed on the device.
 
+## Amendment — experimental images are published
+
+Six boards publish, beside the normal repeater, a `zephtacore-bbs` repeater built with its internal profile
+(rak4631, t1000_e, promicro_sx1262, xiao_esp32s3, xiao_esp32c3, heltec_wifi_lora32_v3), so that people can try it
+without building. The profiles are not bench qualified, which the image name, the catalog and the release notes say.
+The normal images and the flash map outside the reservation do not change.
+
 ## Recovery
 
 Mount on demand without automatic formatting. Startup rebuilds indexes from complete

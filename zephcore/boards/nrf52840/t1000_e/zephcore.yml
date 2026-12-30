@@ -6,6 +6,9 @@ release:
     - id: zephtacore
       conf: ../../common/zephtacore.conf
       subtitle: Zephtacore
+    - id: zephtacore-bbs
+      conf: ../../common/bbs_lite.conf
+      subtitle: "Zephtacore + BBS (experimental)"
 catalog:
   device: "Seeed Studio SenseCAP T1000-E"
   maker: seeed

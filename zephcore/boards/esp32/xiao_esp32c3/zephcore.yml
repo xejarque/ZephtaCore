@@ -6,6 +6,9 @@ release:
     - id: zephtacore
       conf: ../../common/zephtacore.conf
       subtitle: Zephtacore
+    - id: zephtacore-bbs
+      conf: ../../common/bbs_internal_4.conf
+      subtitle: "Zephtacore + BBS (experimental)"
 catalog:
   device: "Seeed Studio Xiao C3"
   maker: seeed

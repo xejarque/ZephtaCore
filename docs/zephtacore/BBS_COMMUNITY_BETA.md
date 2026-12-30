@@ -14,6 +14,20 @@ Usa un repetidor de banco que puedas recuperar por cable. Excluye los nodos de m
 
 Lite ofrece tablones locales y correo sin sincronización. El Companion, incluida la T1000-E de prueba, es cliente. El repetidor arranca con la BBS desactivada por defecto en instalaciones nuevas.
 
+## Imágenes publicadas con la BBS
+
+La release incluye, aparte de la imagen normal, un repetidor `zephtacore-bbs` experimental. No se ha probado en placa.
+
+| Placa | Reserva | Perfil |
+|---|---|---|
+| RAK4631, T1000-E, ProMicro SX1262 | 160 KiB | Lite (`bbs_lite.conf`) |
+| XIAO ESP32-S3 y C3 | 192 KiB | Lite (`bbs_internal_4.conf`) |
+| Heltec V3 | 1728 KiB | Completo (`bbs_internal_8.conf`) |
+
+La BBS arranca apagada. En el primer uso, `mc.bbs.reset confirm` inicializa el volumen (**borra su contenido**) y
+`mc.bbs.enable on` la activa. Identidad, contactos y ajustes no se mueven; lo que guarde la BBS puede perderse al
+actualizar o al volver a la imagen normal. La Room Server (`mc.room.enable on`) va en ambas imágenes.
+
 ## Preparación y vuelta atrás
 
 1. Anota modelo exacto, radio, versión de bootloader y SoftDevice, firmware, rol, identidad pública y configuración. Guarda una copia privada y el firmware anterior. Comprueba que puedes entrar en el modo USB de recuperación antes de instalar. Si no puedes, detente.

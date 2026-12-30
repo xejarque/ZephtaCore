@@ -161,7 +161,7 @@ def main(argv=None):
     if args.experimental:
         require("bbs_data" in layout, "unexpected internal BBS profile")
     elif "bbs_data" in layout:
-        # Only validated 16 MiB internal BBS (0x7C6000 slots) may ship in release builds.
+        # Outside the experimental images, only the validated 16 MiB internal BBS (0x7C6000 slots) ships.
         require(args.platform == "esp32" and board == "heltec_wifi_lora32_v43",
                 "unexpected internal BBS profile")
     if args.platform == "nrf":

@@ -261,6 +261,23 @@ class TestBbsLayout(unittest.TestCase):
                 self.mod.main(["nrf", "--build", str(nrf_lite)])
             self.mod.main(["nrf", "--build", str(nrf_lite), "--experimental"])
 
+    def test_published_boards_are_reviewed(self):
+        # ZTC-BBSIMG-001: the release build rejects a published board this script does not know,
+        # and a BBS image is the repeater's zephtacore build plus one BBS fragment.
+        sys.path.insert(0, str(SCRIPT.parent))
+        import board_manifest
+        boards = board_manifest.load_boards()
+        for group in ("nrf", "esp32"):
+            rows = [row.split("|") for row in board_manifest.matrix(boards, group)]
+            for target, role, variant, confs, _stem, sysbuild, _host, _cross in rows:
+                if group == "nrf" or sysbuild == "sysbuild":
+                    self.assertIn(target.split("/")[0], self.mod.HISTORICAL)
+                if variant == "zephtacore-bbs":
+                    self.assertEqual(role, "repeater")
+                    base = next(r for r in rows if r[0] == target and r[1] == role and r[2] == "zephtacore")
+                    self.assertEqual(confs.split(";")[:-1], base[3].split(";"))
+                    self.assertIn("/bbs_", confs.split(";")[-1])
+
 
 if __name__ == "__main__":
     unittest.main()
