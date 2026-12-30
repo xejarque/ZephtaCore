@@ -213,6 +213,8 @@ public:
 		       uint32_t now, bool* is_new = nullptr);
 	/* Fails for an invalid, taken or reserved ("SysOp") handle. */
 	bool setHandle(int idx, const char* handle);
+	/* The user did something of its own: it is no longer among the first to evict. */
+	void keepUser(int idx);
 	bool setBio(int idx, const char* bio);
 	bool setLang(int idx, uint8_t lang);
 	bool setNotify(int idx, bool enabled);
@@ -378,8 +380,8 @@ private:
 	uint32_t _next_media_id = 1;
 #endif
 
-	/* The user did something of its own: it is no longer among the first to evict. */
-	void keepUser(int idx);
+	/* keepUser() for whoever a match counts for (matchCountsFor). */
+	template <typename MatchT> void keepPlayers(const MatchT& m);
 
 	UserRecord _users[MAX_USERS];
 	BoardMeta _boards[MAX_BOARDS];
