@@ -16,7 +16,8 @@ namespace bbs {
 
 class ReplyRetry {
 public:
-	static constexpr int SLOTS = 8;
+	/* A whole answer may take four. */
+	static constexpr int SLOTS = 16;
 	static constexpr uint8_t TRIES = 3;
 
 	struct Entry {

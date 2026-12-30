@@ -44,3 +44,4 @@ Fork-specific ADRs for ZephtaCore. Upstream ZephCore ADRs live in [../README.md]
 | [0053](0053-random-ble-pin-with-a-screen.md) | Random Bluetooth PIN on a node with a screen |
 | [0054](0054-bbs-over-meshtastic.md) | The repeater BBS answers Meshtastic direct messages; its name ends in `ZBBS` |
 | [0055](0055-bbs-replies-sent-again.md) | The repeater BBS sends again what was not acknowledged |
+| [0056](0056-bbs-whole-texts.md) | The repeater BBS sends every text whole and fills its messages |
