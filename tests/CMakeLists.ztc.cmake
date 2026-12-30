@@ -162,3 +162,9 @@ target_sources(zephcore_unit PRIVATE
   unit/ztc_ota_tests.cpp
   support/ztc_ble_ota.c
   support/ztc_wifi_ota.c)
+
+execute_process(COMMAND "${Python3_EXECUTABLE}" "${ZTC_C_EXTRACT}"
+  "${ZTC_LR20_DRIVER}" "${CMAKE_CURRENT_BINARY_DIR}/ztc_lr20_power.inc"
+  --between "#define LR20XX_HF_BAND_THRESHOLD_HZ" "static inline lr20xx_radio_common_rx_path_t"
+  COMMAND_ERROR_IS_FATAL ANY)
+target_sources(zephcore_unit PRIVATE unit/ztc_lr20_power_tests.cpp)

@@ -18,6 +18,7 @@ lilygo_timpulse_plus
 meshtracker_x1
 muziworks_r1neo
 promicro_lr2021        # source-only, no published firmware
+promicro_nicerf_f33
 promicro_sx1262
 rak3401_1watt
 rak4631

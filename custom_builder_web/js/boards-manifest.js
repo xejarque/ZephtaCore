@@ -461,6 +461,18 @@ window.ZEPHTACORE_BOARDS = [
     defaultOffset: "0x00"
   },
   {
+    id: "promicro_nicerf_f33",
+    name: "ProMicro + NiceRF LoRa2021 F33",
+    mcu: "nRF52840",
+    arch: "nrf52",
+    radio: "LR2021",
+    flashType: "uf2",
+    recommendedRoles: ["companion", "repeater"],
+    desc: "ProMicro con el módulo NiceRF F33 amplificado (hasta 1 W). No uses la imagen LR2021 normal en él.",
+    descEn: "ProMicro with the amplified NiceRF F33 module (up to 1 W). Do not use the plain LR2021 image on it.",
+    defaultOffset: "0x00"
+  },
+  {
     id: "muziworks_r1neo",
     name: "Muzi Works R1 Neo",
     mcu: "nRF52840",

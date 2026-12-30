@@ -1,0 +1,12 @@
+# ZephCore board manifest — schema in zephcore/scripts/board_manifest.py
+target: promicro_nicerf_f33
+release:
+  roles: [companion, repeater]
+  variants:
+    - id: zephtacore
+      conf: ../../common/zephtacore.conf
+      subtitle: Zephtacore
+catalog:
+  device: "ProMicro + NiceRF LoRa2021 F33"
+  maker: promicro
+  subtitle: External PA, up to 1 W

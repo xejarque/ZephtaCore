@@ -1,0 +1,28 @@
+/*
+ * SPDX-License-Identifier: MIT
+ *
+ * ProMicro wired as promicro_lr2021, with the amplified NiceRF LoRa2021 F33
+ * module instead of the plain one.
+ */
+
+#include "../promicro_lr2021/promicro_lr2021.dts"
+
+/ {
+	model = "ProMicro + NiceRF LoRa2021 F33";
+};
+
+&lora {
+	tcxo-voltage = <3300>;
+
+	/* The module drives its PAs, LNA and switches from DIO5..8 (bits 0..3):
+	 * DIO6 sub-GHz TX, DIO5 + DIO7 2.4 GHz RX, DIO7 + DIO8 2.4 GHz TX. */
+	rfsw-enable = <0x0f>;
+	rfsw-standby = <0x00>;
+	rfsw-rx = <0x00>;
+	rfsw-rx-hf = <0x05>;
+	rfsw-tx = <0x02>;
+	rfsw-tx-hp = <0x0c>;
+
+	/* The 2.4 GHz PA gives about 30 dBm at 0 dBm in; more can damage it. */
+	max-tx-power-hf-dbm = <0>;
+};

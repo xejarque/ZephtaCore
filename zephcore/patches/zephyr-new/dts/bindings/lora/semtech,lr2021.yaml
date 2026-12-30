@@ -132,6 +132,13 @@ properties:
       Bitmask of RF switch DIOs that are HIGH in sub-GHz TX mode (LF PA).
       Bit mapping matches rfsw-enable.
 
+  max-tx-power-hf-dbm:
+    type: int
+    default: 12
+    description: |
+      Highest chip power used at 2.4 GHz, in dBm. Lower it for a module whose
+      2.4 GHz PA must not be driven with the chip's full 12 dBm.
+
   rfsw-tx-hp:
     type: int
     default: 0

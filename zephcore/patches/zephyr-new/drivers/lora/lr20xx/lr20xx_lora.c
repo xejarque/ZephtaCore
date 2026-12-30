@@ -75,6 +75,7 @@ struct lr20xx_config {
 	uint8_t rfswitch_rx_hf;
 	uint8_t rfswitch_tx;
 	uint8_t rfswitch_tx_hp;
+	int8_t max_tx_power_hf;  /* ZTC: max-tx-power-hf-dbm */
 	k_thread_stack_t *dio1_wq_stack;  /* one per instance: a node can carry two radios */
 };
 
@@ -479,6 +480,12 @@ BUILD_ASSERT(ARRAY_SIZE(pa_hf_table) ==
 static inline bool lr20xx_freq_is_hf(uint32_t freq_hz)
 {
 	return freq_hz >= LR20XX_HF_BAND_THRESHOLD_HZ;
+}
+
+/* ZTC: a board's 2.4 GHz front end may take less drive than the chip gives. */
+static inline int8_t lr20xx_limit_power(int8_t power_dbm, uint32_t freq_hz, int8_t max_hf_dbm)
+{
+	return lr20xx_freq_is_hf(freq_hz) && power_dbm > max_hf_dbm ? max_hf_dbm : power_dbm;
 }
 
 static inline lr20xx_radio_common_rx_path_t lr20xx_rx_path_for(uint32_t freq_hz)
@@ -970,8 +977,10 @@ static void lr20xx_apply_modem_config(struct lr20xx_data *data,
 		lr20xx_radio_common_pa_cfg_t pa;
 		int8_t half_power;
 
-		lr20xx_get_pa_cfg_for_power(mc->tx_power, mc->frequency,
-					    &pa, &half_power);
+		lr20xx_get_pa_cfg_for_power(
+			lr20xx_limit_power(mc->tx_power, mc->frequency,
+					   cfg->max_tx_power_hf), /* ZTC */
+			mc->frequency, &pa, &half_power);
 		rc = lr20xx_radio_common_set_pa_cfg(ctx, &pa);
 		LOG_DBG("modem_cfg: set_pa_cfg(sel=%d mode=%d duty=%d slices=%d hf_duty=%d)=%d",
 			pa.pa_sel, pa.pa_lf_mode, pa.pa_lf_duty_cycle,
@@ -2797,6 +2806,7 @@ static DEVICE_API(lora, lr20xx_lora_api) = {
 				    DT_INST_PROP_OR(n, rfsw_rx, 0)),    \
 		.rfswitch_tx      = DT_INST_PROP_OR(n, rfsw_tx, 0),     \
 		.rfswitch_tx_hp   = DT_INST_PROP_OR(n, rfsw_tx_hp, 0),  \
+		.max_tx_power_hf  = DT_INST_PROP(n, max_tx_power_hf_dbm),  \
 		.dio1_wq_stack    = lr20xx_dio1_wq_stack_##n,                \
 	};                                                                   \
 	DEVICE_DT_INST_DEFINE(n, lr20xx_lora_init, NULL,                     \
