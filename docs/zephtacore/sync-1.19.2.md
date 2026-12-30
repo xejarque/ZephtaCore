@@ -48,9 +48,10 @@ and was caught by the joystick build; a check of the lines that base, fork and u
   already over by 6,140 on `dev` before the sync; upstream 1.19.2 fits with 13 KB free.
 
 Not done: leak detection (Linux only), `linux_native`, the CI run with the full matrix, and every hardware check of the
-runbook (mixed traffic and RX duty cycle on the three radio families, ESP32 boot/OTA/USB reboot, nRF52 BLE and power,
+runbook (mixed traffic and RX duty cycle on SX126x and LR20xx, ESP32 boot/OTA/USB reboot, nRF52 BLE and power,
 upgrade and rollback). The LR11xx driver takes upstream's new standby and wake-up handling under the fork's reception
-fixes: run the RX duty cycle trials of `lr-rx/` on a T1000-E before the release.
+fixes. Its RX duty cycle trials were run afterwards on a T1000-E (2026-12-30, a61eb224): 230 of 230 probes with the
+duty cycle running and no chip reset; see [lr-rx](lr-rx/README.md#validación-tras-la-sincronización-con-zephcore-1192).
 
 ## Open
 
