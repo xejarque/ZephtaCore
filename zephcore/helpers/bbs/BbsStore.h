@@ -109,7 +109,7 @@ union BoardScratch {
 };
 
 /* Local posts one new post can take the place of: enough of the shortest for the longest one. */
-static constexpr unsigned POST_VICTIMS = 4;
+static constexpr unsigned POST_VICTIMS = 5;
 static_assert(POST_VICTIMS * (PackedMessage<BoardPost>::prefix + 4) >= sizeof(PackedMessage<BoardPost>),
 	      "the longest post must fit in the place of POST_VICTIMS short ones");
 

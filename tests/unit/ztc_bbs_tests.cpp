@@ -2499,10 +2499,10 @@ TEST(bbs_text_replies, "ZTC-BBS-096", "Text commands: /whoami is not /who, a mis
 
 	const std::string fits(bbs::POST_TEXT_MAX, 'x');
 	CHECK(send("/post 1 " + fits) == "Posted (#1).");
-	CHECK(send("/post 1 " + fits + "y") == "Posted (#2). Cut to 128 bytes.");
-	CHECK(send("/send @alice " + fits + "y").find("Cut to 128 bytes.") != std::string::npos);
+	CHECK(send("/post 1 " + fits + "y") == "Posted (#2). Cut to 154 bytes.");
+	CHECK(send("/send @alice " + fits + "y").find("Cut to 154 bytes.") != std::string::npos);
 	const std::string note(bbs::WALL_TEXT_MAX + 1, 'z');
-	CHECK(send("/wall " + note).find("Cut to 100 bytes.") != std::string::npos);
+	CHECK(send("/wall " + note).find("Cut to 154 bytes.") != std::string::npos);
 }
 
 /* Uploads data in one go; returns the new id, 0 with the reason in ec. */
@@ -3633,7 +3633,7 @@ TEST(bbs_volume_limit, "ZTC-BBS-078", "The local ring grows with the mounted vol
 	bbs::BbsStats stats{};
 	store.getStats(stats);
 	const unsigned small = stats.local_post_limit;
-	CHECK(small == (16384 - 8192 - sizeof(bbs::FileHeader)) / sizeof(bbs::BoardPost));
+	CHECK(small == (16384 - 8192 - sizeof(bbs::FileHeader)) / sizeof(bbs::PackedMessage<bbs::BoardPost>));
 	const uint8_t alice[32] = {5};
 	const std::string full_name(bbs::HANDLE_MAX, 'a'), full_text(bbs::POST_TEXT_MAX, 'x');
 	for (unsigned i = 1; i <= small; ++i)
@@ -5688,4 +5688,325 @@ TEST(bbs_reply_retry, "ZTC-BBS-097", "A reply is kept until its ACK and sent thr
 	}
 	CHECK(!r.ackMt(0x11, 600) && r.ackMt(0x11, 601));
 	CHECK(r.due(0x10) != nullptr && r.due(0xFFFFFE00u) == nullptr);
+}
+
+namespace {
+
+/* One engine asked over B1; ask() returns what follows "@B1:OK:<seq>:", with its PART frames joined. */
+struct B1Session {
+	MemBackend backend;
+	bbs::BbsStore store;
+	bbs::Config cfg;
+	bbs::BbsEngine eng;
+	uint8_t alice[32];
+	uint32_t now = 1000;
+	std::vector<std::string> frames;
+
+	B1Session()
+	{
+		CHECK(store.begin(&backend, bbs::LANG_EN));
+		bbs::init(cfg);
+		cfg.enabled = 1;
+		eng.begin(&store, &cfg);
+		makePub(0xA1, alice);
+	}
+
+	std::string ask(const std::string &msg)
+	{
+		char reply[bbs::MAX_REPLY_BYTES + 1]{};
+		bbs::NotifyEvent nev{};
+		now += 100; /* clear of the per-user and global rate limits */
+		eng.handleMessage(alice, "alice", now, msg.c_str(), sampleNode(), false, reply, sizeof(reply), nev);
+		const std::string first = reply;
+		frames.assign(1, first);
+		if (first.rfind("@B1:PART:", 0) != 0) {
+			const size_t seq_end = first.find(':', strlen("@B1:OK:"));
+			return first.substr(seq_end + 1);
+		}
+		std::string body;
+		do {
+			const std::string frame = reply;
+			CHECK(frame.size() <= bbs::MAX_REPLY_BYTES);
+			size_t at = strlen("@B1:PART:");
+			at = frame.find(':', at) + 1; /* seq */
+			at = frame.find(':', at) + 1; /* i/n */
+			body += frame.substr(at);
+			if (frame != first) frames.push_back(frame);
+		} while (eng.nextPart(reply, sizeof(reply)));
+		return body;
+	}
+};
+
+/* A text of n bytes whose end is recognizable. */
+std::string textOf(size_t n, char fill)
+{
+	return std::string(n - 3, fill) + "END";
+}
+
+bool has(const std::string &body, const std::string &what)
+{
+	return body.find(what) != std::string::npos;
+}
+
+/* Every frame fits a MeshCore message, every part but the last is full, and there are no more than four. */
+void checkFrames(const std::vector<std::string> &frames)
+{
+	CHECK(frames.size() <= bbs::PAGE_PARTS);
+	for (size_t i = 0; i < frames.size(); i++) {
+		CHECK(frames[i].size() <= bbs::MAX_REPLY_BYTES);
+		if (i + 1 < frames.size()) CHECK(frames[i].size() + 3 >= bbs::MAX_REPLY_BYTES);
+	}
+}
+
+/*
+ * Reads a list from its first item to its last, asking each time for what follows. Returns the items
+ * in the order received; `request` holds a %u for the first item wanted.
+ */
+std::vector<std::string> walk(B1Session &s, const char *request, unsigned expected)
+{
+	std::vector<std::string> items;
+	unsigned first = 1;
+	while (first <= expected) {
+		char cmd[64];
+		snprintf(cmd, sizeof(cmd), request, first);
+		const std::string body = s.ask(cmd);
+		checkFrames(s.frames);
+		unsigned from = 0, total = 0;
+		CHECK(sscanf(body.c_str(), "%u/%u:", &from, &total) == 2);
+		CHECK(from == first && total == expected);
+		const size_t before = items.size();
+		for (size_t at = body.find(':') + 1; at < body.size();) {
+			size_t end = body.find('|', at);
+			if (end == std::string::npos) end = body.size();
+			items.push_back(body.substr(at, end - at));
+			at = end + 1;
+		}
+		CHECK(items.size() > before);
+		if (items.size() == before) break;
+		first += (unsigned)(items.size() - before);
+	}
+	CHECK(items.size() == expected);
+	return items;
+}
+
+/* Lengths from a few bytes to the longest a user can store. */
+std::string textNumber(int i, size_t longest = bbs::POST_TEXT_MAX)
+{
+	const size_t sizes[] = {12, 20, 35, 50, 80, longest};
+	return "#" + std::to_string(100 + i) + " " + textOf(sizes[i % 6] - 5, 'a' + i % 26);
+}
+
+bool endsWith(const std::string &item, const std::string &text)
+{
+	return item.size() >= text.size() && item.compare(item.size() - text.size(), text.size(), text) == 0;
+}
+
+}  // namespace
+
+TEST(bbs_b1_whole_wall, "ZTC-BBS-110", "A wall message is read back as long as it was posted")
+{
+	B1Session s;
+	const std::string text = textOf(bbs::WALL_TEXT_MAX, 'w');
+	s.ask("/wall " + text);
+	s.ask("/wall " + text);
+	const std::string body = s.ask("@B1:LIST:3:wall:1:full");
+	const size_t first = body.find(text);
+	CHECK(first != std::string::npos && body.find(text, first + 1) != std::string::npos);
+}
+
+TEST(bbs_b1_one_text_limit, "ZTC-BBS-117", "Posts, mail and wall keep whatever fits in one message")
+{
+	CHECK(bbs::MAX_REPLY_BYTES == 160);
+	CHECK(bbs::POST_TEXT_MAX == bbs::MAX_REPLY_BYTES - 6 && bbs::WALL_TEXT_MAX == bbs::POST_TEXT_MAX);
+
+	B1Session s;
+	const std::string wall = textOf(bbs::MAX_REPLY_BYTES - 6, 'w'); /* "/wall " takes 6 */
+	s.ask("/wall " + wall);
+	CHECK(has(s.ask("@B1:LIST:1:wall:1:full"), ":" + wall));
+	const std::string post = textOf(bbs::MAX_REPLY_BYTES - 8, 'p'); /* "/post 1 " takes 8 */
+	s.ask("/post 1 " + post);
+	CHECK(has(s.ask("@B1:READ:2:board:1:1:full"), ":" + post));
+}
+
+TEST(bbs_b1_wall_by_item, "ZTC-BBS-118", "The wall is read whole, newest first, as many as fill four messages")
+{
+	B1Session s;
+	for (int i = 0; i < 20; i++) s.ask("/wall " + textNumber(i));
+	const auto items = walk(s, "@B1:LIST:1:wall:%u:full", 20);
+	for (size_t i = 0; i < items.size(); i++) CHECK(endsWith(items[i], textNumber(19 - (int)i)));
+	/* Past the last there is nothing, not the last again. */
+	CHECK(s.ask("@B1:LIST:2:wall:21:full") == "21/20:");
+}
+
+TEST(bbs_b1_board_by_item, "ZTC-BBS-119", "A board is read whole, as many posts as fill four messages")
+{
+	B1Session s;
+	for (int i = 0; i < 20; i++) {
+		bool ok = false;
+		s.store.addPost(1, s.alice, "alice", textNumber(i).c_str(), 100 + i, &ok);
+		CHECK(ok);
+	}
+	bbs::BoardPost first[1];
+	int total = 0, pages = 0;
+	CHECK(s.store.listPostsPage(1, 1, 1, first, total, pages) == 1);
+	const auto items = walk(s, "@B1:READ:1:board:1:%u:full", (unsigned)total);
+	std::string all;
+	for (const std::string &item : items) all += item + "|";
+	for (int i = 0; i < 20; i++) CHECK(has(all, ":" + textNumber(i) + "|"));
+}
+
+TEST(bbs_b1_mail_by_item, "ZTC-BBS-120", "The mail list brings as many previews as fill four messages")
+{
+	B1Session s;
+	uint8_t bob[32];
+	makePub(0xB2, bob);
+	s.ask("@B1:HELLO:1");
+	for (int i = 0; i < 16; i++) {
+		bbs::MailError err;
+		CHECK(s.store.sendMail(bob, "bob", s.alice, textNumber(i).c_str(), 100 + i, &err, false) != 0);
+	}
+	const auto items = walk(s, "@B1:LIST:1:mail:%u:full", 16);
+	for (const std::string &item : items) CHECK(has(item, "bob:#1"));
+}
+
+TEST(bbs_b1_room_by_item, "ZTC-BBS-121", "The room is read whole, as many posts as fill four messages")
+{
+	B1Session s;
+	FakeRoomBridge bridge;
+	s.eng.setRoomBridge(&bridge);
+	for (int i = 0; i < 20; i++) {
+		uint32_t ts = 0;
+		bridge.post(s.alice, "alice", textNumber(i, bbs::ROOM_TEXT_MAX).c_str(), ts);
+	}
+	const auto items = walk(s, "@B1:ROOM_READ:1:%u:full", 20);
+	for (size_t i = 0; i < items.size(); i++) CHECK(endsWith(items[i], textNumber(19 - (int)i, bbs::ROOM_TEXT_MAX)));
+}
+
+TEST(bbs_b1_short_messages, "ZTC-BBS-122", "A request brings at least five short messages")
+{
+	B1Session s;
+	for (int i = 0; i < 12; i++) s.ask("/wall short message " + std::to_string(i));
+	const std::string body = s.ask("@B1:LIST:1:wall:1:full");
+	CHECK(std::count(body.begin(), body.end(), '|') + 1 >= 5);
+}
+
+TEST(bbs_b1_full_pages, "ZTC-BBS-123", "Lists of names come in fewer requests when whole")
+{
+	B1Session s;
+	uint8_t key[32];
+	for (int i = 0; i < 16; i++) {
+		makePub((uint8_t)(0x20 + i), key);
+		char reply[bbs::MAX_REPLY_BYTES + 1]{};
+		bbs::NotifyEvent nev{};
+		const std::string name = "user-name-" + std::to_string(100 + i);
+		s.eng.handleMessage(key, name.c_str(), 100 + 10 * i, "@B1:HELLO:1", sampleNode(), false, reply,
+				    sizeof(reply), nev);
+	}
+	const std::string users = s.ask("@B1:LIST:1:users:1:full");
+	CHECK(users.rfind("1/2:", 0) == 0 && std::count(users.begin(), users.end(), '|') == 15);
+	checkFrames(s.frames);
+}
+
+TEST(bbs_b1_whole_room, "ZTC-BBS-111", "A room post is read back as long as it was posted")
+{
+	B1Session s;
+	FakeRoomBridge bridge;
+	s.eng.setRoomBridge(&bridge);
+	const std::string text = textOf(bbs::ROOM_TEXT_MAX, 'r');
+	uint32_t ts = 0;
+	bridge.post(s.alice, "alice", text.c_str(), ts);
+	bridge.post(s.alice, "alice", text.c_str(), ts);
+	const std::string body = s.ask("@B1:ROOM_READ:1:1:full");
+	const size_t first = body.find(text);
+	CHECK(first != std::string::npos && body.find(text, first + 1) != std::string::npos);
+}
+
+TEST(bbs_b1_whole_poll, "ZTC-BBS-112", "A poll keeps its question and every option")
+{
+	B1Session s;
+	const std::string q = textOf(bbs::POLL_Q_MAX, 'q');
+	const std::string o[] = {textOf(bbs::POLL_OPT_MAX, 'a'), textOf(bbs::POLL_OPT_MAX, 'b'),
+				 textOf(bbs::POLL_OPT_MAX, 'c'), textOf(bbs::POLL_OPT_MAX, 'd')};
+	const char *opts[] = {o[0].c_str(), o[1].c_str(), o[2].c_str(), o[3].c_str()};
+	CHECK(s.store.createPoll(q.c_str(), opts, 4, 100) != 0);
+
+	/* A client that does not ask for whole texts still gets every option, cut. */
+	const std::string brief = s.ask("@B1:LIST:1:polls");
+	for (const char *opt : {"1=aaaaaaaa", ",2=bbbbbbbb", ",3=cccccccc", ",4=dddddddd"}) CHECK(has(brief, opt));
+
+	const std::string body = s.ask("@B1:LIST:2:polls:1:full");
+	CHECK(has(body, q));
+	for (const std::string &opt : o) CHECK(has(body, opt));
+}
+
+TEST(bbs_b1_whole_bulletins, "ZTC-BBS-113", "Every bulletin is listed")
+{
+	B1Session s;
+	const std::string title = textOf(bbs::BULLETIN_TITLE_MAX, 't');
+	/* Some come with a new store; fill the rest of the table. */
+	for (int i = 0; s.store.bulletinCount() < bbs::MAX_BULLETINS; i++) {
+		const std::string key = "key" + std::to_string(i);
+		CHECK(s.store.setBulletin(key.c_str(), title.c_str(), "body", 100));
+	}
+	const std::string body = s.ask("@B1:LIST:1:bulletins:1:full");
+	for (int i = 0; i < s.store.bulletinCount(); i++) {
+		const bbs::BulletinRecord *b = s.store.bulletinAt(i);
+		CHECK(has(body, std::string(":") + b->key + ":" + b->title));
+	}
+}
+
+TEST(bbs_b1_whole_motd, "ZTC-BBS-114", "HELLO carries the whole message of the day")
+{
+	B1Session s;
+	const std::string motd = textOf(bbs::MOTD_MAX, 'm');
+	snprintf(s.cfg.motd, sizeof(s.cfg.motd), "%s", motd.c_str());
+	CHECK(has(s.ask("@B1:HELLO:1:full"), ";m=" + motd));
+}
+
+TEST(bbs_b1_whole_games, "ZTC-BBS-115", "Every match of the caller is listed")
+{
+	B1Session s;
+	uint8_t bob[32];
+	makePub(0xB2, bob);
+	const std::string rival(bbs::HANDLE_MAX, 'b');
+	char reply[bbs::MAX_REPLY_BYTES + 1]{};
+	bbs::NotifyEvent nev{};
+	s.eng.handleMessage(bob, rival.c_str(), 500, "@B1:HELLO:1", sampleNode(), false, reply, sizeof(reply), nev);
+	for (int i = 0; i < 4; i++) {
+		CHECK(has(s.ask("@B1:GAME_NEW:1:chess:" + rival + ":w"), "id="));
+		CHECK(has(s.ask("@B1:GAME_NEW:2:checkers:" + rival + ":w"), "id="));
+	}
+	const std::string body = s.ask("@B1:LIST:3:games:1:full");
+	CHECK(std::count(body.begin(), body.end(), '|') == 7);
+}
+
+TEST(bbs_b1_whole_news, "ZTC-BBS-116", "A news title is sent whole when asked")
+{
+	bbs::RssFeed r{};
+	r.valid = 1;
+	r.count = 2;
+	const std::string title = textOf(sizeof(r.items[0].title) - 1, 'n');
+	for (int i = 0; i < 2; i++) snprintf(r.items[i].title, sizeof(r.items[i].title), "%s", title.c_str());
+	char out[bbs::ReplyBurst::BODY_CAP];
+	int pages = 0;
+	bbs::formatNewsB1(r, 1000, 1, out, sizeof(out), pages, true);
+	CHECK(has(out, "1:" + title) && has(out, "2:" + title));
+}
+
+TEST(bbs_longest_records_fit, "ZTC-BBS-124", "The message counts a volume promises hold with the longest texts")
+{
+	MemBackend backend;
+	backend.capacity = 128 * 1024;
+	bbs::BbsStore store;
+	CHECK(store.begin(&backend, bbs::LANG_EN));
+	bbs::BbsStats stats{};
+	store.getStats(stats);
+	const uint8_t alice[32] = {5};
+	const std::string name(bbs::HANDLE_MAX, 'a'), text(bbs::POST_TEXT_MAX, 'x');
+	bool ok = false;
+	for (unsigned i = 1; i <= stats.local_post_limit; ++i) {
+		CHECK(store.addPost(1, alice, name.c_str(), text.c_str(), i, &ok) == i && ok);
+	}
+	bbs::BoardPost first;
+	CHECK(store.getPost(1, 1, first) && text == first.text);
 }

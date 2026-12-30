@@ -48,7 +48,7 @@ flowchart TD
     Radio -->|"Encrypted DM to _bbs_id (ADV_TYPE_CHAT)"| BbsEng["BbsEngine (Main Thread)"]
 
     BbsEng -->|"Session + RateLimiter + ES/EN i18n"| Router["Command & Menu Router"]
-    Router -->|"TEXT mode (<=150 B)"| TextCodec["Retro Text Renderer"]
+    Router -->|"TEXT mode (<=160 B)"| TextCodec["Retro Text Renderer"]
     Router -->|"Client mode (@B1:)"| ClientCodec["Structured Frame Codec"]
 
     Router --> ModCore["Boards / Mail / Directory"]
@@ -180,8 +180,9 @@ beyond it is left unanswered. Repeater admins are not limited.
 
 ## 4. Dual-Mode Wire Protocol (`TEXT` & `@B1:`)
 
-Every packet is an encrypted `PAYLOAD_TYPE_TXT_MSG` addressed to `_bbs_id`, keeping individual reply payloads within
-MeshCore's safe text limit (`≤150 bytes` usable per frame) and honoring **strict 1-packet-per-request pagination**.
+Every packet is an encrypted `PAYLOAD_TYPE_TXT_MSG` addressed to `_bbs_id`. A reply fills MeshCore's text limit
+(160 bytes); one that does not fit goes in parts when the request asked for it (`full`, ztc ADR 0056). Posts, mail and
+wall keep up to 154 bytes, room posts 151.
 
 ### 4.1 Text Mode (`TEXT` — Standard MeshCore Clients)
 
@@ -209,9 +210,17 @@ with explicit sequence numbers and pagination cursors so the client can render r
   - `@B1:LIST:<SEQ>:boards|mail|users|games|polls|wall:<PAGE>`. Board lists return up to four entries per page.
     The TEXT board list uses `n` and `p` for the same pages.
   - `@B1:READ:<SEQ>:board:<ID>:<MSG_ID>` / `@B1:POST:<SEQ>:board:<ID>:<TEXT>`
-  - `@B1:READ:<SEQ>:board|mail|bulletin:<ID>:<PAGE>:full` — whole texts; a board page holds four posts (without
-    `full`: two, cut to 39 B). The answer is `@B1:PART:<SEQ>:<I>/<N>:<CHUNK>` messages, sent two airtimes apart;
-    the chunks joined in order are `<PAGE>/<TOTAL>:<PAYLOAD>`. Each part after the first takes a token of the shared
+  - **Whole answers:** a request ending in `full` gets everything uncut. It applies to `HELLO:<SEQ>:full`,
+    `LIST:<SEQ>:boards|users|polls|bulletins|games|rooms:<PAGE>:full`, `FEEDS:<SEQ>:news:<PAGE>:full`,
+    `READ:<SEQ>:mail|bulletin:<ID>:1:full` and, by item, to the four below. Boards, users and rooms then hold up to
+    16, 16 and 8 entries per page, news 6.
+  - **By item:** `LIST:<SEQ>:wall:<FIRST>:full`, `LIST:<SEQ>:mail:<FIRST>:full` (previews of 31 B),
+    `READ:<SEQ>:board:<ID>:<FIRST>:full` and `ROOM_READ:<SEQ>:<FIRST>:full`. `<FIRST>` is the position of the first
+    item wanted (1 is the first in the list's order) and the answer is `<FIRST>/<TOTAL ITEMS>:<ITEMS>`, with whole
+    items until four messages are full, one at least. The next request asks from `<FIRST>` plus the items received.
+    Without `full` these keep two items per page.
+  - **Parts:** an answer that does not fit one message comes as `@B1:PART:<SEQ>:<I>/<N>:<CHUNK>` messages, sent two
+    airtimes apart; the chunks joined in order are what follows `@B1:OK:<SEQ>:`. Each part after the first takes a token of the shared
     reply bucket, and the answer is `ERR` `RATE_LIMIT` when there are too few. A part that is not acknowledged is sent
     again (ztc ADR 0055). Firmware without it ignores `full` and sends one short reply.
   - `@B1:MAIL_SEND:<SEQ>:<PUBKEY_PREFIX|HANDLE>:<TEXT>`

@@ -8,17 +8,26 @@
 
 #include <stddef.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "ZCommand.h"
+#include "BbsTypes.h"
 
 namespace bbs {
+
+/* Messages a list asked whole may take. */
+static constexpr unsigned PAGE_PARTS = 4;
 
 class ReplyBurst {
 public:
 	/* Fits a page of four posts of full length. */
 	static constexpr size_t BODY_CAP = 672;
-	/* Leaves room for the PART header within MAX_REPLY_BYTES. */
-	static constexpr size_t CHUNK_MAX = 120;
+
+	/* What a part carries after its header, with a one-digit index and count. */
+	static size_t chunkRoom(const char* seq)
+	{
+		return MAX_REPLY_BYTES - strlen("@B1:PART:") - strlen((seq && seq[0]) ? seq : "0") - strlen(":9/9:");
+	}
 
 	/* Where the NUL-terminated text to send is written, before start(). */
 	char* body() { return _body; }
@@ -59,8 +68,9 @@ private:
 	/* Never inside a UTF-8 sequence, unless the text is not UTF-8 at all. */
 	size_t chunkLen(size_t at) const
 	{
-		const size_t n = zcmd::utf8Cut(_body + at, CHUNK_MAX);
-		return n ? n : CHUNK_MAX;
+		const size_t room = chunkRoom(_seq);
+		const size_t n = zcmd::utf8Cut(_body + at, room);
+		return n ? n : room;
 	}
 
 	char _body[BODY_CAP] = "";

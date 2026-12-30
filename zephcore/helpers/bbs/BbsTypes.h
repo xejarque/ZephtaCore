@@ -77,8 +77,11 @@ static constexpr int MAX_SESSIONS = 16;
 static constexpr size_t PUBKEY_LEN = 32;
 static constexpr size_t HANDLE_MAX = 16;
 static constexpr size_t BIO_MAX = 64;
-static constexpr size_t POST_TEXT_MAX = 128;
-static constexpr size_t WALL_TEXT_MAX = 100;
+/* A reply or request: MeshCore's MAX_TEXT_LEN. */
+static constexpr size_t MAX_REPLY_BYTES = 160;
+/* Posts, mail and wall keep whatever one message can bring: all but the shortest command, "/wall ". */
+static constexpr size_t POST_TEXT_MAX = MAX_REPLY_BYTES - 6;
+static constexpr size_t WALL_TEXT_MAX = POST_TEXT_MAX;
 static constexpr size_t POLL_Q_MAX = 64;
 static constexpr size_t POLL_OPT_MAX = 24;
 static constexpr int POLL_MAX_OPTIONS = 4;
@@ -86,7 +89,6 @@ static constexpr int POLL_MAX_VOTERS = 32;
 static constexpr size_t BULLETIN_KEY_MAX = 12;
 static constexpr size_t BULLETIN_TITLE_MAX = 24;
 static constexpr size_t BULLETIN_BODY_MAX = 256;
-static constexpr size_t MAX_REPLY_BYTES = 150;
 static constexpr uint32_t NOTIFY_COOLDOWN_SECS = 300;
 static constexpr uint16_t DEFAULT_ELO = 1200;
 static constexpr int MAX_CHESS_MATCHES = 16;
