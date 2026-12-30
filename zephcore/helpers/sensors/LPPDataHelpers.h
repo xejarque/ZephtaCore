@@ -122,8 +122,9 @@ public:
         return 100;
       case LPP_TEMPERATURE:
       case LPP_BAROMETRIC_PRESSURE:
-      case LPP_RELATIVE_HUMIDITY:
         return 10;
+      case LPP_RELATIVE_HUMIDITY:  // ZTC: 0.5 % steps, was 10
+        return LPP_RELATIVE_HUMIDITY_MULT;
     }
     return 1;
   }

@@ -20,13 +20,14 @@ set(ZTC_ROLES_EXTRACT "${CMAKE_CURRENT_LIST_DIR}/support/ztc_extract_roles.py")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${ZTC_ROLES_EXTRACT}" "${PRODUCTION}/app/RepeaterMesh.cpp" "${PRODUCTION}/app/RepeaterRoom.cpp"
   "${PRODUCTION}/app/RoomServerMesh.cpp" "${PRODUCTION}/app/SensorMesh.cpp"
-  "${PRODUCTION}/helpers/CommonCLI.cpp")
+  "${PRODUCTION}/helpers/CommonCLI.cpp" "${PRODUCTION}/src/main_sensor.cpp")
 execute_process(COMMAND "${Python3_EXECUTABLE}" "${ZTC_ROLES_EXTRACT}"
   "${PRODUCTION}" "${CMAKE_CURRENT_BINARY_DIR}" COMMAND_ERROR_IS_FATAL ANY)
 
 target_sources(zephcore_unit PRIVATE
   unit/ztc_sx_hal_tests.cpp
   unit/ztc_room_tests.cpp
+  unit/ztc_sensor_tests.cpp
   unit/ztc_sx_sync_tests.cpp
   unit/foreign_relay_tests.cpp
   unit/meshtastic_tests.cpp
@@ -77,6 +78,7 @@ target_sources(zephcore_unit PRIVATE
 )
 
 target_compile_definitions(zephcore_unit PRIVATE
+  CONFIG_ZEPHCORE_ROLE_SENSOR=1
   CONFIG_ZEPHTACORE_MESHTASTIC=1
   CONFIG_ZEPHTACORE_FOREIGN_TAIL_SLOTS=4
   CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS=3200

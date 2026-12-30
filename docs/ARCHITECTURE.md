@@ -921,7 +921,8 @@ fenced; `src/main_sensor.cpp` is its application layer (`MyMesh`, where upstream
 
 - **Requests** (upstream): telemetry (guests the base values, shared-password logins no position), min/max/avg over
   a window (`0x04`, read-only and above), access list (`0x05`, admin), subscribe/unsubscribe (`0x08`/`0x09`, read-only
-  and above; a subscribe needs a region, the request's or `region default`). No status request, as upstream.
+  and above; a subscribe needs a region, the request's or `region default`, and whole LPP records that end within the
+  14 bytes kept per client). No status request, as upstream.
 - **Login and replay**: the repeater's (constant-time compare, failed-login limit, replay floor, request mark); a
   new admin gets both alert permissions (`PERM_RECV_ALERTS_HI|_LO`, bits 7 and 6), as upstream.
 - **Endpoint**: `allowPacketForward()` is false; `set repeat on` is refused, as the room server.
@@ -932,6 +933,7 @@ fenced; `src/main_sensor.cpp` is its application layer (`MyMesh`, where upstream
   from one static pool (`CONFIG_ZEPHCORE_SENSOR_SERIES_SLOTS`, 576 readings), the read interval; CLI `alert`,
   `series`, `sensor.interval`; kept in `/lfs/repeater/sensor` (one versioned blob, atomic replace). Defaults are
   upstream's battery demo (critical < 3.4 V, low < 3.6 V, each clearing 0.1 V higher; the battery every 5 min for a day).
+  Rules compare the value as telemetry carries it (humidity in 0.5 % steps; upstream's helper reads a fifth of it).
 - **Series** (`helpers/sensors/TimeSeriesData`, upstream text, fenced): readings on a grid of the interval from the
   first one; an interval without a reading is an empty (NaN) slot, skipped by min/max/avg, so a gap or the first time
   sync does not shift older readings; a series with no reading in the window is left out of the reply.
