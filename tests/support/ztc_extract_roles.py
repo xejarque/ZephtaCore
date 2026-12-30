@@ -12,6 +12,8 @@ ROLES = (
     ("app/RepeaterMesh.cpp", "ztc_role_repeater.inc", ("onPeerDataRecv", "handleCommand")),
     ("app/RoomServerMesh.cpp", "ztc_role_room_server.inc", ("onAnonDataRecv", "onPeerDataRecv", "handleCommand")),
     ("app/SensorMesh.cpp", "ztc_role_sensor.inc", ("onPeerDataRecv", "handleCommand")),
+    ("app/SensorMesh.cpp", "ztc_role_sensor_requests.inc", (
+        "findTelemValueRaw", "hasGPSDelta", "findTelemValue", "telemHasChanged", "handleRequest", "findTelemValueIf")),
     ("app/RepeaterRoom.cpp", "ztc_role_room.inc", (
         "roomSaveFilter", "roomLoadAcl", "roomSaveAcl", "roomOpenAcl", "roomRemoveClient", "roomDropMembers", "roomOnAccessChanged", "roomAddPost",
         "roomPushPostToClient", "roomProcessAck", "onSecondaryAnonDataRecv", "roomLoop",

@@ -919,7 +919,8 @@ fenced; `src/main_sensor.cpp` is its application layer (`MyMesh`, where upstream
 
 - **Requests** (upstream): telemetry (guests the base values, shared-password logins no position), min/max/avg over
   a window (`0x04`, read-only and above), access list (`0x05`, admin), subscribe/unsubscribe (`0x08`/`0x09`, read-only
-  and above; a subscribe needs a region, the request's or `region default`). No status request, as upstream.
+  and above; a subscribe needs a region, the request's or `region default`, and whole LPP records that end within the
+  14 bytes kept per client). No status request, as upstream.
 - **Login and replay**: the repeater's (constant-time compare, failed-login limit, replay floor, request mark); a
   new admin gets both alert permissions (`PERM_RECV_ALERTS_HI|_LO`, bits 7 and 6), as upstream.
 - **Endpoint**: `allowPacketForward()` is false; `set repeat on` is refused, as the room server.

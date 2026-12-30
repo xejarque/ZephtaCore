@@ -27,6 +27,7 @@ execute_process(COMMAND "${Python3_EXECUTABLE}" "${ZTC_ROLES_EXTRACT}"
 target_sources(zephcore_unit PRIVATE
   unit/ztc_sx_hal_tests.cpp
   unit/ztc_room_tests.cpp
+  unit/ztc_sensor_tests.cpp
   unit/ztc_sx_sync_tests.cpp
   unit/foreign_relay_tests.cpp
   unit/meshtastic_tests.cpp
@@ -77,6 +78,7 @@ target_sources(zephcore_unit PRIVATE
 )
 
 target_compile_definitions(zephcore_unit PRIVATE
+  CONFIG_ZEPHCORE_ROLE_SENSOR=1
   CONFIG_ZEPHTACORE_MESHTASTIC=1
   CONFIG_ZEPHTACORE_FOREIGN_TAIL_SLOTS=4
   CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS=3200
