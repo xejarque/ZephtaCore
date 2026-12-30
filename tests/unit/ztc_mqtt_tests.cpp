@@ -3,6 +3,7 @@
 #include "ztc_mqtt_fakes.h"
 #include <adapters/mqtt/ZephyrMQTTPublisher.h>
 #include <adapters/mqtt/uplink_creds.h>
+#include <MeshcoreJson.h>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -82,4 +83,13 @@ TEST(mqtt_iata_applies, "ZTC-MQTT-001", "set mqtt.iata moves status, will and pa
     CHECK(published[1] == "meshcore/XXX/AB/status {\"status\":\"offline\"}");  // clears the retained "online"
     CHECK(published[2] == "meshcore/BUD/AB/status {\"status\":\"online\"}");
     CHECK(published[3] == "meshcore/BUD/AB/packets {}");
+}
+TEST(ota_identity_json, "ZTC-MQTT-003", "The WiFi OTA page's identity stays valid JSON with a quote in the longest node name") {
+    char identity_json[128];
+    const std::string quotes(31, '"');
+    const char *node_name = quotes.c_str(), *board_name = "Ikoka Nano-E22-30dBm (Xiao_nrf52)";
+#include "ztc_ota_identity.inc"
+    std::string want = "{\"name\":\"";
+    for (int i = 0; i < 31; ++i) want += "\\\"";
+    CHECK(identity_json == want + "\",\"board\":\"" + board_name + "\"}");
 }

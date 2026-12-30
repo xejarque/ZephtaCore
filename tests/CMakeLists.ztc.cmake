@@ -5,7 +5,7 @@ set(ZTC_C_EXTRACT "${CMAKE_CURRENT_LIST_DIR}/support/ztc_extract_c.py")
 set(ZTC_MQTT_PUBLISHER "${PRODUCTION}/adapters/mqtt/ZephyrMQTTPublisher.c")
 set(ZTC_OBSERVER "${PRODUCTION}/app/ObserverMesh.cpp")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-  "${ZTC_C_EXTRACT}" "${ZTC_MQTT_PUBLISHER}" "${ZTC_OBSERVER}")
+  "${ZTC_C_EXTRACT}" "${ZTC_MQTT_PUBLISHER}" "${ZTC_OBSERVER}" "${PRODUCTION}/adapters/ota/wifi_ota.c")
 execute_process(COMMAND "${Python3_EXECUTABLE}" "${ZTC_C_EXTRACT}"
   "${ZTC_MQTT_PUBLISHER}" "${CMAKE_CURRENT_BINARY_DIR}/ztc_mqtt_publisher.inc" COMMAND_ERROR_IS_FATAL ANY)
 execute_process(COMMAND "${Python3_EXECUTABLE}" "${ZTC_C_EXTRACT}"
@@ -15,6 +15,9 @@ execute_process(COMMAND "${Python3_EXECUTABLE}" "${ZTC_C_EXTRACT}"
   "${ZTC_OBSERVER}" "${CMAKE_CURRENT_BINARY_DIR}/ztc_observer_iata.inc" --between
   "} else if ((val = find_val(rest, \"mqtt.iata\"))" "} else if ((val = find_val(rest, \"lat\"))"
   COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND "${Python3_EXECUTABLE}" "${ZTC_C_EXTRACT}"
+  "${PRODUCTION}/adapters/ota/wifi_ota.c" "${CMAKE_CURRENT_BINARY_DIR}/ztc_ota_identity.inc" --between
+  "/* Prepare identity strings" "snprintf(home_html" COMMAND_ERROR_IS_FATAL ANY)
 
 set(ZTC_SYNC_OPS "${PRODUCTION}/adapters/radio/radio_ops_sx126x.cpp")
 set(ZTC_SYNC_EXTRACT "${CMAKE_CURRENT_LIST_DIR}/support/ztc_extract_sync.py")

@@ -13,6 +13,7 @@
 
 #include "wifi_ota.h"
 #include "ota_page.h"
+#include "../../helpers/MeshcoreJson.h"  /* ZTC */
 #include "../../helpers/pm_sleep_guard.h"
 #include "../../helpers/bbs/OtaCompat.h"  /* ZTC */
 #include "../board/zephyr_poweroff.h"
@@ -522,9 +523,11 @@ int wifi_ota_start(const char *node_name, const char *board_name)
 	}
 
 	/* Prepare identity strings for web page */
+	char name_json[64];  /* ZTC */
+
 	snprintf(identity_json, sizeof(identity_json),
 		 "{\"name\":\"%s\",\"board\":\"%s\"}",
-		 node_name ? node_name : "Unknown",
+		 meshcore_json_escape(name_json, sizeof(name_json), node_name ? node_name : "Unknown"),
 		 board_name ? board_name : "Unknown");
 
 	snprintf(home_html, sizeof(home_html),
