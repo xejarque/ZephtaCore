@@ -141,13 +141,13 @@ Generic improvements currently carried in ZephtaCore that do not depend on Mesht
 6. **Storage safety fixes (`IdentityFile`, `ZephyrDataStore`; the atomic `"w"` mode of `ZephyrFS` is upstream since 1.19.2):** unreadable-file guards in `IdentityFile.cpp`, and the `MAX_ADVERT_PKT_LEN` bound on the length read from flash in `ZephyrDataStore::getBlobByKey()` (`97276ae1`).
 6b. **CLI input checks (range checks of `lat`, `lon` and `int.thresh` are upstream since 1.19.2) (`a40d9d61`):** `clock sync` refuses `0xFFFFFFFF` (the `+ 1` wraps to 0 past the build-epoch floor); `sf`/`cr` range-checked before the `uint8_t` cast (`tempradio`, `set radio`); negative `advert.interval`/`flood.advert.interval` refused; a companion answers `Error: not supported on companion` to `password`, `guest.password` and the advert intervals it does not store; the unknown-key `get` reply bounded by `replyCap()`; `set radio` error text from `ZC_RADIO_BW_RANGE_STR`.
 7. **Server & uplink polish:**
+   - `ZephyrMQTTPublisher.c` / `ObserverMesh.cpp`: `set mqtt.iata` rebuilt the topics of the mesh only; the publisher kept its boot copies until a restart (`ZTC-MQTT-001`). `backoff_sleep()` ignored a reconnect request for up to 300 s (`ZTC-MQTT-002`). Both missing in `origin/dev` on 2026-12-29.
+   - `wifi_ota.c`: escape the node name in `/identity` with upstream's `meshcore_json_escape()` (`ZTC-MQTT-003`). Missing in `origin/dev` on 2026-12-29.
    - `RoomServerMesh`: ACK and reply `"Error: room is read-only"` when a guest attempts to post so companion apps stop retrying (`c6e4958c` drops without ACK).
    - `RoomServerMesh::timeSyncTick()`: shift `posts[k].post_timestamp`, `client->extra.room.sync_since`, and `push_post_timestamp` on a forward time-sync step.
    - `RoomServerMesh::onAnonDataRecv()`: count a wrong non-blank password under `allow_read_only`, and with the limit spent give guest access without comparing passwords.
    - `RepeaterMesh`, `RoomServerMesh`, `SensorMesh::onPeerDataRecv()`: look the sender up again after `handleCommand()`; a `setperm` that removes a client shifts the ACL and the reply went to another one.
    - `RepeaterUplink`: bound `handleUplinkCommand()` replies with `cap` instead of `CLI_REPLY_SIZE`.
-   - `ZephyrMQTTPublisher.c` / `ObserverMesh.cpp`: `set mqtt.iata` rebuilt the topics of the mesh only; the publisher kept its boot copies until a restart (`ZTC-MQTT-001`). `backoff_sleep()` ignored a reconnect request for up to 300 s (`ZTC-MQTT-002`). Both missing in `origin/dev` on 2026-12-29.
-   - `wifi_ota.c`: escape the node name in `/identity` with upstream's `meshcore_json_escape()` (`ZTC-MQTT-003`). Missing in `origin/dev` on 2026-12-29.
 8. **Build, DTS & board ergonomics:**
    - `cmake/zephyr_patches.cmake`: `file(LOCK ...)` guard so concurrent `west build` invocations sharing one Zephyr checkout do not race on patch application.
    - `boards/common/sensors-i2c.dtsi` (+ `lilygo_techo.dts`): do not auto-probe `bosch,bmp388` at `0x77` because its Zephyr driver soft-resets `0x7E` before reading chip ID.
