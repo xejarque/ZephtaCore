@@ -141,3 +141,24 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
 execute_process(COMMAND "${Python3_EXECUTABLE}" "${ZTC_LR_RX_EXTRACT}" "${ZTC_LR_DRIVER}" "${ZTC_LR20_DRIVER}"
   "${SX126X_PATCH}" "${ZTC_RADIO_ADAPTER}" "${CMAKE_CURRENT_BINARY_DIR}" COMMAND_ERROR_IS_FATAL ANY)
 target_sources(zephcore_unit PRIVATE unit/ztc_lr_rx_tests.cpp)
+
+# Functions of the KISS modem and the OTA paths.
+set(ZTC_C_EXTRACT "${CMAKE_CURRENT_LIST_DIR}/support/ztc_extract_c.py")
+set(ZTC_KISS_MODEM "${PRODUCTION}/src/main_kiss_modem.cpp")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ZTC_C_EXTRACT}" "${ZTC_KISS_MODEM}")
+execute_process(COMMAND "${Python3_EXECUTABLE}" "${ZTC_C_EXTRACT}"
+  "${ZTC_KISS_MODEM}" "${CMAKE_CURRENT_BINARY_DIR}/ztc_kiss_tx_power.inc" on_set_tx_power
+  COMMAND_ERROR_IS_FATAL ANY)
+set(ZTC_BLE_OTA "${PRODUCTION}/adapters/ota/ble_ota.c")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ZTC_BLE_OTA}")
+execute_process(COMMAND "${Python3_EXECUTABLE}" "${ZTC_C_EXTRACT}"
+  "${ZTC_BLE_OTA}" "${CMAKE_CURRENT_BINARY_DIR}/ztc_ble_ota.inc" img_event_cb COMMAND_ERROR_IS_FATAL ANY)
+set(ZTC_WIFI_OTA "${PRODUCTION}/adapters/ota/wifi_ota.c")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ZTC_WIFI_OTA}")
+execute_process(COMMAND "${Python3_EXECUTABLE}" "${ZTC_C_EXTRACT}"
+  "${ZTC_WIFI_OTA}" "${CMAKE_CURRENT_BINARY_DIR}/ztc_wifi_ota.inc" upload_handler COMMAND_ERROR_IS_FATAL ANY)
+target_sources(zephcore_unit PRIVATE
+  unit/ztc_kiss_tests.cpp
+  unit/ztc_ota_tests.cpp
+  support/ztc_ble_ota.c
+  support/ztc_wifi_ota.c)

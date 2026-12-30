@@ -23,6 +23,8 @@ Everything in [ZephCore 1.19.2](RELEASE_NOTES_1.19.2-zephcore.md), plus what Zep
 - **Bluetooth PIN:** it now shows when a phone pairs during the boot splash, and on ESP32 it is drawn with the radio
   on, so that it is random.
 - The 16-slot listen-before-talk floor and the ESP32 USB console fix are part of ZephCore now.
+- **Updates:** BLE OTA refuses the image of another board, as WiFi OTA already did, and a WiFi upload that fails no
+  longer restarts halfway. **KISS modem:** a negative TX power from the host is no longer taken as the maximum.
 
 Known limit: the SenseCAP T1000-E still misses Meshtastic messages from nodes very close to it. MeshCore is not
 affected.

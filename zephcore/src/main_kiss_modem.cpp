@@ -178,8 +178,9 @@ static void on_set_radio(float freq, float bw, uint8_t sf, uint8_t cr)
 
 static void on_set_tx_power(uint8_t power)
 {
-	/* The radio clamps to the board's limit when it next configures TX. */
-	prefs.tx_power_dbm = (int8_t)MIN(power, 30);
+	/* The radio clamps to the board's limit when it next configures TX.
+	 * ZTC: the byte is signed, as MeshCore's setTxPower(int8_t) takes it. */
+	prefs.tx_power_dbm = (int8_t)MIN((int8_t)power, 30);
 }
 
 static float on_get_current_rssi(void)

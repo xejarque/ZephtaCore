@@ -63,6 +63,9 @@ static inline void ztc_ota_scan_init(struct ztc_ota_scan_state *state,
 	state->expected_board = expected_board ? expected_board : "";
 }
 
+/* Starts a scan for this image's own board and slot map (adapters/ota/OtaSelfTag.c). */
+void ztc_ota_scan_begin(struct ztc_ota_scan_state *state);
+
 static inline void ztc_ota_scan_feed(struct ztc_ota_scan_state *state,
 				     const uint8_t *data, size_t len)
 {

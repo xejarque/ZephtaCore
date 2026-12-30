@@ -27,6 +27,12 @@ if(CONFIG_SETTINGS_NVS)
   )
 endif()
 
+if(CONFIG_BOOTLOADER_MCUBOOT AND (CONFIG_ZEPHCORE_WIFI_OTA OR CONFIG_ZEPHCORE_BLE_OTA))
+  target_sources(app PRIVATE
+    adapters/ota/OtaSelfTag.c
+  )
+endif()
+
 if(CONFIG_ZEPHTACORE_RESCUE_COPY AND (CONFIG_ZEPHCORE_ROLE_REPEATER OR CONFIG_ZEPHCORE_ROLE_ROOM_SERVER))
   target_sources(app PRIVATE
     adapters/datastore/RescueCopy.cpp
