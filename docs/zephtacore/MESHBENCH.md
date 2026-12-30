@@ -358,6 +358,8 @@ All candidate runs used this image unchanged. No physical board was flashed.
   0x40004000, IRQ 4, NSS P1.10 and DIO1 P1.15. MeshBench attached it to SPIM3 at 0x4002F000 and logged
   the application's SPI accesses as unhandled twi1 operations. For Relay only, unregister twi1 after
   twim.repl, change radiospi in node.repl to 0x40004000 with easyDMA false and route its interrupt to nvic@4.
+  Since ZephCore 1.19.2 the RAK4631 drives that block with DMA, so the wrapper keeps easyDMA true and sets it
+  false only for reference images from before 1.19.2: the model serves one of the two ways, never both.
 * With SPI fixed, Renode logged an unhandled SAADC write of 0x23 at offset 0x300 followed by TASKS_START
   and no sample. CPU samples resolved to the Zephyr idle loop. The bundled NRF52840_SAADC.cs implements
   INTENSET/CLR only. In an isolated support directory, implement INTEN at 0x300 as read/write of the same
