@@ -79,7 +79,9 @@ def check_bbs(interface, port, texts, peer, console):
 		pytest.fail(f"no answer to {text!r}: {replies()}")
 
 	ask("menu", lambda: any(t.startswith("BBS Lite") for t in replies()))
-	console_command(peer, console, "Relay", "mc.bbs.post 1 " + "x" * 110, b"OK - post")
+	# Two posts: one of them fits in a single message.
+	for _ in range(2):
+		console_command(peer, console, "Relay", "mc.bbs.post 1 " + "x" * 110, b"OK - post")
 
 	def parts():
 		found = [t.split(":") for t in replies() if t.startswith("@B1:PART:7:")]
