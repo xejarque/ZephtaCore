@@ -4,6 +4,7 @@ from datetime import timedelta
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import struct
@@ -175,6 +176,13 @@ def check_route(events, case):
 needs_usb = pytest.mark.skipif("ZTC_COMPANION" not in os.environ, reason="requires companion UF2")
 
 
+def reference_version(case):
+	"""The release a reference image comes from, as references.txt pins it."""
+	url, = [line.split()[2] for line in Path(__file__).with_name("references.txt").read_text().splitlines()
+		if line.startswith(f"{case}.uf2 ")]
+	return tuple(map(int, re.search(r"/download/(\d+)\.(\d+)\.(\d+)-", url).groups()))
+
+
 @pytest.mark.skipif("ZTC_LAB" not in os.environ, reason="requires prepared MeshBench lab")
 @pytest.mark.parametrize("case", ["candidate", "repeat", "off", "region_deny", "region_hot_toggle", "persistence", "collision_recovery", "isolated", "official", "stable", "upstream", "previous", "upstream_sync", "chain", "mixed_chain", "diamond", "route_recovery",
 	pytest.param("channel_echo", marks=needs_usb), pytest.param("companion", marks=needs_usb), pytest.param("interop", marks=needs_usb),
@@ -240,6 +248,8 @@ def test_relay(case, monkeypatch, tmp_path):
 			images["Relay2"] = candidate
 		zephyr_nodes = ",".join(n for n, image in images.items() if image == candidate)
 	monkeypatch.setenv("ZTC_ZEPHYR_NODES", zephyr_nodes)
+	legacy_spi = case in ("stable", "upstream", "previous", "upstream_sync") and reference_version(case) < (1, 19, 2)
+	monkeypatch.setenv("ZTC_LEGACY_SPI_NODES", zephyr_nodes if legacy_spi else "")
 	monkeypatch.setenv("ZTC_OFFICIAL_COMPANIONS", "Bob" if case in ("interop", "relayed_interop") else "")
 	(out / "images.json").write_text(json.dumps({
 		name: hashlib.sha256(path.read_bytes()).hexdigest() for name, path in images.items()
@@ -282,7 +292,7 @@ def write_run(out, wb, case, images):
 		"platform": sys.platform,
 		"images": {name: str(path) for name, path in images.items()},
 		"env": {name: os.environ.get(name, "") for name in ("MESHBENCH_RENODE", "MESHBENCH_RENODE_SUPPORT",
-			"RAK_RENODE", "ZTC_ZEPHYR_NODES", "ZTC_OFFICIAL_COMPANIONS")},
+			"RAK_RENODE", "ZTC_ZEPHYR_NODES", "ZTC_OFFICIAL_COMPANIONS", "ZTC_LEGACY_SPI_NODES")},
 		"harness": {path.name: hashlib.sha256(path.read_bytes()).hexdigest()
 			for path in (harness / "test_relay.py", harness / "renode", harness / "saadc.patch")},
 	}, indent=2))

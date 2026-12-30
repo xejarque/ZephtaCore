@@ -16,8 +16,11 @@ script = Path(sys.argv[-1].removeprefix("include @"))
 if script.name == "node.resc" and script.parent.name in os.environ["ZTC_ZEPHYR_NODES"].split(","):
 	replace(script, "sysbus Unregister sysbus.spi2",
 		"sysbus Unregister sysbus.spi2\nsysbus Unregister sysbus.twi1")
+	# The radio is on SPIM1 with DMA. Images from before 1.19.2 drive that block without it,
+	# and the model serves one of the two ways only.
+	dma = "false" if script.parent.name in os.environ.get("ZTC_LEGACY_SPI_NODES", "").split(",") else "true"
 	replace(script.with_suffix(".repl"), "0x4002F000\n    easyDMA: true",
-		"0x40004000\n    easyDMA: false\n    -> nvic@4")
+		f"0x40004000\n    easyDMA: {dma}\n    -> nvic@4")
 	# RTC model with the OVRFLW event (docs/zephtacore/upstream-reports/renode-nrf52840-rtc-overflow.md).
 	here = Path(__file__).resolve().parent
 	replace(script, "\nmach create ", f"\ni @{here / 'ZtcNRF52840_RTC.cs'}\nmach create ")
