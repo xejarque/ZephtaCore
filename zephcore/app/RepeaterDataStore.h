@@ -75,7 +75,6 @@ public:
 		return _mtkeys.put(MTKEYS_PATH, node, key, max_keys, keep, ctx, epoch);
 	}
 #endif
-
 	/* Get base path for repeater storage */
 	const char* getBasePath() const;
 

@@ -53,6 +53,7 @@ int lr11xx_radio_set_rx_with_timeout_in_rtc_step(void *, uint32_t) { rx_entries+
 int lr11xx_radio_set_rx_duty_cycle_with_timings_in_rtc_step(void *, uint32_t, uint32_t, int) { rx_entries++; return 0; }
 int lr11xx_system_get_status(void *, void *, lr11xx_system_stat2_t *s2, void *) { s2->chip_mode = LR11XX_SYSTEM_CHIP_MODE_RX; return 0; }
 int lr11xx_system_set_standby(void *, int) { return 0; }
+int lr11xx_standby(lr11xx_data *) { return 0; }
 int lr11xx_system_clear_irq_status(void *, uint32_t) { return 0; }
 int lr11xx_regmem_clear_rxbuffer(void *) { return 0; }
 bool lr11xx_rx_header_lacks_crc(lr11xx_data *) { return false; }
@@ -86,6 +87,7 @@ int lr20xx_rx_path_for(uint32_t freq) { return freq >= 1500000000u; }
 int lr20xx_radio_common_set_rx_path(void *, int, int mode) { if (bus()) return 1; boost = mode == LR20XX_RADIO_COMMON_RX_PATH_BOOST_MODE_7; return 0; }
 int lr20xx_system_clear_irq_status(void *, uint32_t) { return 0; }
 int lr20xx_system_set_standby_mode(void *, int) { return 0; }
+int lr20xx_standby(lr20xx_data *) { return 0; }
 int lr20xx_radio_lora_set_syncword(void *, uint8_t) { return 0; }
 void lr20xx_apply_side_detectors(lr20xx_data *, bool) {}
 void lr20xx_set_pkt_params(lr20xx_data *, int, bool) {}
@@ -138,8 +140,7 @@ TEST(boost_lr11xx, "ZTC-LRRX-002", "LR11xx: RX boost changed outside a reception
 			lr11xx_data d = {};
 			const struct device dev = {&d, &cfg};
 			auto enter = [&] { return duty ? lr11xx_rx_duty_cycle_start(&dev, 1000, 1000) : lr11xx_rx_start(&dev, true); };
-			d.rx_boost_enabled = d.rx_boost_applied = !on;
-			d.rx_boost_applied = true;
+			d.rx_boost_enabled = d.rx_boost_applied = !on;  // the chip holds the other value
 			boost = !on;
 			fail_at = calls = 0;
 			d.common.op = LORA_RADIO_OP_CAD;

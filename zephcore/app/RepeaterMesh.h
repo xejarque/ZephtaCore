@@ -11,6 +11,7 @@
 #include <helpers/NeighbourList.h>  // ZTC
 #include <helpers/NodePrefs.h>
 #include "RepeaterDataStore.h"
+#include "LowBattery.h"  // ZEPHCORE
 #if IS_ENABLED(CONFIG_ZEPHCORE_REPEATER_UPLINK)
 #include "observer_creds.h"
 #endif
@@ -68,7 +69,7 @@ struct RepeaterStats {
 struct NeighbourInfo {
   mesh::Identity id;
   uint32_t advert_timestamp;
-  uint32_t heard_timestamp;
+  uint32_t heard_timestamp;  // ZEPHCORE: uptime seconds, 0 = empty slot
   int8_t snr; // multiplied by 4, user should divide to get float value
   uint8_t side; // ZEPHCORE: radio it was heard on (forwarder role; 0 elsewhere)
 
@@ -93,8 +94,6 @@ struct NeighbourInfo {
 #endif
 
 #define FIRMWARE_ROLE "repeater"
-
-#define PACKET_LOG_FILE  "/packet_log"
 
 // ZEPHCORE: table size from Kconfig.
 #ifndef MAX_NEIGHBOURS
@@ -147,13 +146,11 @@ struct RepeaterShared {
 #if MAX_NEIGHBOURS
   NeighbourInfo neighbours[MAX_NEIGHBOURS];
 #endif
-  uint8_t client_side[MAX_CLIENTS];  // side each ACL entry's out_path was learned on
 
   RepeaterShared() {
 #if MAX_NEIGHBOURS
     for (int i = 0; i < MAX_NEIGHBOURS; i++) neighbours[i].clear();
 #endif
-    memset(client_side, 0, sizeof(client_side));
   }
 };
 
@@ -320,7 +317,7 @@ class RepeaterMesh : public mesh::Mesh, public CommonCLICallbacks {
   void roomPushPostToClient(ClientInfo* client, RoomPostInfo& post);
   uint8_t roomGetUnsyncedCount(ClientInfo* client) const;
   bool roomProcessAck(const uint8_t* data);
-  int roomHandleRequest(ClientInfo* sender, uint32_t sender_timestamp, uint8_t* payload, size_t payload_len);
+  int roomHandleRequest(ClientInfo* sender, uint32_t sender_timestamp, uint8_t* payload, size_t payload_len, size_t max_len);
   bool roomHandleCommand(uint32_t sender_timestamp, const char* command, char* reply);
 #endif
 // ZTC: repeater-native BBS state (app/RepeaterBbs.cpp)
@@ -501,7 +498,7 @@ private:
   uint8_t handleAnonRegionsReq(const mesh::Identity& sender, uint32_t sender_timestamp, const uint8_t* data, size_t data_len);
   uint8_t handleAnonOwnerReq(const mesh::Identity& sender, uint32_t sender_timestamp, const uint8_t* data, size_t data_len);
   uint8_t handleAnonClockReq(const mesh::Identity& sender, uint32_t sender_timestamp, const uint8_t* data, size_t data_len);
-  int handleRequest(ClientInfo* sender, uint32_t sender_timestamp, uint8_t* payload, size_t payload_len);
+  int handleRequest(ClientInfo* sender, uint32_t sender_timestamp, uint8_t* payload, size_t payload_len, size_t max_len);
   mesh::Packet* createSelfAdvert();
 
   bool isLooped(const mesh::Packet* packet, const uint8_t max_counters[]);
@@ -544,6 +541,8 @@ protected:
   }
   uint32_t getLbtCeilingMs() const override { return (uint32_t)_prefs.cad_ceiling * 1000U; }  // ZEPHCORE
 
+  // ZEPHCORE: `set repeat off`, or eco (app/LowBattery.h).
+  bool repeatOff() const { return _prefs.disable_fwd || low_battery_eco_active(); }
   bool allowPacketForward(const mesh::Packet* packet) override;
   // ZEPHCORE: the role's own refusal, asked by allowPacketForward() after its
   // checks and before it records the packet (dead-pair filter, twin guard).
@@ -643,7 +642,7 @@ protected:
 
 #if IS_ENABLED(CONFIG_ZEPHCORE_REPEATER_UPLINK)
   // ZEPHCORE: MQTT uplink (app/RepeaterUplink.cpp).
-  bool handleUplinkCommand(const char *command, char *reply, size_t cap);  // ZTC: cap
+  bool handleUplinkCommand(const char *command, char *reply, size_t cap);
   void markUplinkRebootRequired() { _uplink_reboot_required = true; }
   bool isUplinkEnabled() const { return (_uplink_creds._reserved[0] & 0x01) != 0; }
   void setUplinkEnabled(bool en) {
@@ -739,6 +738,7 @@ public:
   // ZEPHCORE: virtual, so the forwarder routes per-side keys to a side.
   virtual void handleCommand(uint32_t sender_timestamp, char* command, char* reply);
   void loop();
+  void flushPendingWrites();  // ZEPHCORE: the lazy ACL save, now if one is waiting
 
   // ZEPHCORE: no hasPendingWork(); the event loop never polls for it.
 

@@ -551,7 +551,7 @@ mt::RxResult MtRelayPort::onFrame(const uint8_t raw[], int len, float snr, mt::S
 		echoHeard(raw, len);
 		return r;
 	}
-	if (relay_len > 0 && mt::repeatsInMode(policy.relay_all, cls)) {
+	if (relay_len > 0 && !policy.no_repeat && mt::repeatsInMode(policy.relay_all, cls)) {
 		keepHop(raw, len, relay, policy);
 		queue(relay, relay_len, snr_x4, policy);
 	}

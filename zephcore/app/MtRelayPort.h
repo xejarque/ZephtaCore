@@ -26,6 +26,7 @@ public:
 		mt::TxWindow relay_window;  /* the window of this role's repeats */
 		bool zerohop;    /* hops are kept for what a fixed neighbour repeated */
 		const uint32_t *zerohop_nodes;  /* mt::kZeroHopNodesMax nodes listed by hand */
+		bool no_repeat = false;  /* heard, nothing repeated (a repeater in eco) */
 	};
 	struct Stats {
 		uint32_t heard, relayed, opaque, dropped, shed, too_long, kept;

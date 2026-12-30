@@ -1,132 +1,89 @@
 /*
  * SPDX-License-Identifier: MIT
- * The companion's offline queue: frames for the app, kept in a byte budget
- * so a short message takes its length and not a full frame's. Pure code,
- * host tested.
+ * Frames waiting for the app: a byte ring of length-prefixed frames. It holds at
+ * least FULL_FRAMES of any length, and more when they are shorter (LLD 06).
  */
 
 #pragma once
 
 #include <stddef.h>
 #include <stdint.h>
-#include <string.h>
 
-/* Frames, oldest first, each stored as one length byte and its bytes, in
- * _buf[_head, _end). The oldest leaving only moves _head; the frames are
- * moved down when a new one needs the room past _end, or when a frame in
- * the middle is dropped. */
-template <size_t Bytes, size_t FrameMax>
+template <int FULL_FRAMES, int MAX_FRAME>
 class OfflineQueue {
-	static_assert(FrameMax <= 255, "a frame's length is one byte");
-	static_assert(Bytes >= FrameMax + 1, "the queue holds at least one frame");
+	static_assert(MAX_FRAME <= UINT8_MAX, "the length prefix is one byte");
+	static constexpr uint32_t CAPACITY = (uint32_t)FULL_FRAMES * (1 + MAX_FRAME);
 
-public:
-	enum class Push : uint8_t {
-		STORED,          /* stored, nothing dropped */
-		STORED_DROPPED,  /* stored once channel frames made room */
-		DROPPED_NEW,     /* empty, or no room even without the channel frames: not stored */
-	};
+	uint8_t _buf[CAPACITY];
+	uint32_t _head;  /* of the oldest frame */
+	uint32_t _used;  /* bytes */
+	int _count;
 
-	/* Stores data, cut to FrameMax. When full, the oldest frames isChannel()
-	 * says are channel messages leave until it fits; when all of them would
-	 * not make room, the new frame is dropped and nothing queued is lost.
-	 * *head_dropped is set when the frame peek() returned left. */
-	Push push(const uint8_t *data, size_t len, bool (*isChannel)(const uint8_t *frame),
-		  bool *head_dropped)
-	{
-		const size_t n = len > FrameMax ? FrameMax : len;
-		const size_t need = n + 1;
-		bool dropped = false;
+	uint32_t index(uint32_t ofs) const {
+		uint32_t i = _head + ofs;
+		return i >= CAPACITY ? i - CAPACITY : i;
+	}
+	uint8_t at(uint32_t ofs) const { return _buf[index(ofs)]; }
 
-		*head_dropped = false;
-		if (n == 0 || (need > room() && need > room() + channelBytes(isChannel))) {
-			return Push::DROPPED_NEW;
+	/* Close the gap from the head side: the frames dropped are near it. */
+	void remove(uint32_t ofs) {
+		uint32_t n = 1U + at(ofs);
+		while (ofs > 0) {
+			ofs--;
+			_buf[index(ofs + n)] = at(ofs);
 		}
-		while (room() < need) {
-			const size_t at = firstChannel(isChannel);
-
-			*head_dropped = *head_dropped || at == _head;
-			remove(at);
-			dropped = true;
-		}
-		if (Bytes - _end < need) {
-			memmove(_buf, &_buf[_head], _end - _head);
-			_end -= _head;
-			_head = 0;
-		}
-		_buf[_end] = (uint8_t)n;
-		memcpy(&_buf[_end + 1], data, n);
-		_end += need;
-		_count++;
-		return dropped ? Push::STORED_DROPPED : Push::STORED;
+		_head = index(n);
+		_used -= n;
+		_count--;
 	}
 
-	/* The oldest frame into dest (FrameMax bytes), left in the queue. */
-	bool peek(uint8_t *dest, size_t &len) const
-	{
-		if (_count == 0) {
-			return false;
+	/* Drop the oldest frame of a droppable type, else the oldest of all.
+	 * True when that was the head. */
+	bool dropOne(bool (*droppable)(uint8_t type)) {
+		uint32_t ofs = 0;
+		for (int i = 0; i < _count; i++) {
+			if (at(ofs) > 0 && droppable(at(ofs + 1))) {
+				remove(ofs);
+				return i == 0;
+			}
+			ofs += 1U + at(ofs);
 		}
-		len = _buf[_head];
-		memcpy(dest, &_buf[_head + 1], len);
+		remove(0);
 		return true;
 	}
 
-	/* The oldest frame leaves. */
-	void pop()
-	{
-		if (_count == 0) {
-			return;
-		}
-		_head += _buf[_head] + 1;
-		_count--;
-		if (_count == 0) {
-			_head = _end = 0;
-		}
-	}
+public:
+	OfflineQueue() : _head(0), _used(0), _count(0) {}
 
 	int count() const { return _count; }
-	size_t used() const { return _end - _head; }
 
-private:
-	uint8_t _buf[Bytes];
-	size_t _head = 0;
-	size_t _end = 0;
-	int _count = 0;
-
-	size_t room() const { return Bytes - used(); }
-
-	size_t channelBytes(bool (*isChannel)(const uint8_t *frame)) const
-	{
-		size_t sum = 0;
-
-		for (size_t at = _head; at < _end; at += _buf[at] + 1) {
-			if (isChannel(&_buf[at + 1])) {
-				sum += _buf[at] + 1;
-			}
+	/* Append a frame (cut to MAX_FRAME); its first byte is its type. A full
+	 * queue makes room first. True when the head was dropped for it. */
+	bool add(const uint8_t *data, size_t len, bool (*droppable)(uint8_t type)) {
+		if (len > MAX_FRAME) len = MAX_FRAME;
+		bool head_dropped = false;
+		while (CAPACITY - _used < 1U + len) {
+			head_dropped |= dropOne(droppable);
 		}
-		return sum;
+		_buf[index(_used++)] = (uint8_t)len;
+		for (size_t i = 0; i < len; i++) {
+			_buf[index(_used++)] = data[i];
+		}
+		_count++;
+		return head_dropped;
 	}
 
-	size_t firstChannel(bool (*isChannel)(const uint8_t *frame)) const
-	{
-		size_t at = _head;
-
-		while (!isChannel(&_buf[at + 1])) {
-			at += _buf[at] + 1;
+	/* Copy the head, which stays. dest: MAX_FRAME bytes. */
+	bool peek(uint8_t *dest, size_t &len) const {
+		if (_count == 0) return false;
+		len = at(0);
+		for (size_t i = 0; i < len; i++) {
+			dest[i] = at(1U + i);
 		}
-		return at;
+		return true;
 	}
 
-	void remove(size_t at)
-	{
-		const size_t size = _buf[at] + 1;
-
-		memmove(&_buf[at], &_buf[at + size], _end - at - size);
-		_end -= size;
-		_count--;
-		if (_count == 0) {
-			_head = _end = 0;
-		}
+	void pop() {
+		if (_count > 0) remove(0);
 	}
 };

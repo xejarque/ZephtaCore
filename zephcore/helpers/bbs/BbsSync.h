@@ -227,7 +227,7 @@ struct PeerRoute {
 	}
 };
 
-// Least wait before Route: SERVER_RESPONSE_DELAY in MeshCore.
+// Least wait before Route.
 constexpr uint32_t ROUTE_DELAY_MS = 300;
 
 // Wait before Route, the only answer to a flood. The asker's neighbours forward that flood meanwhile, and one that

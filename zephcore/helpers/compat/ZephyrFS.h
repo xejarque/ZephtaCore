@@ -8,36 +8,30 @@
 #pragma once
 
 #include "Stream.h"
-#include <string.h>  /* ZTC */
 #include <zephyr/fs/fs.h>
 
 class File : public Stream {
-public:
-	/* ZTC: longest path here: <root>/<name> (64) plus ".tmp". */
-	static constexpr size_t PATH_LEN = 68;
-
-private:
 	struct fs_file_t _file;
 	bool _open;
-	bool _ok = true;   /* ZTC: no short or failed write since the file was opened */
-	char _tmp[PATH_LEN] = {0};
-	char _target[PATH_LEN] = {0};
+	bool _write_ok;
+	char _replaces[64];  /* the path close() puts the written file at; "" = reading */
 
 public:
-	File() : _open(false) { fs_file_t_init(&_file); }
-	File(File &&other) : _file(other._file), _open(other._open), _ok(other._ok)  /* ZTC */
+	File() : _open(false), _write_ok(false), _replaces{} { fs_file_t_init(&_file); }
+	File(File &&other) : _file(other._file), _open(other._open), _write_ok(other._write_ok)
 	{
-		memcpy(_tmp, other._tmp, sizeof(_tmp));
-		memcpy(_target, other._target, sizeof(_target));
+		memcpy(_replaces, other._replaces, sizeof(_replaces));
 		other._open = false;
-		other._tmp[0] = '\0';
 	}
 	File(const File &) = delete;
 	File &operator=(const File &) = delete;
 	~File() { close(); }
 
-	bool openPath(const char *path, fs_mode_t flags);
-	bool openCommit(const char *tmp_path, const char *path);  /* ZTC */
+	bool openRead(const char *path);
+	/* Write a new version of path: it takes the old one's place in close(), and
+	 * only if every write succeeded, so a power cut or a full volume leaves the
+	 * old file. */
+	bool openReplace(const char *path);
 
 	explicit operator bool() const { return _open; }
 
@@ -61,8 +55,7 @@ public:
 	explicit ZephyrFS(const char *root) : _root(root) {}
 
 	bool exists(const char *path);
-	/* "r" (default): read. "w": write <path>.tmp, renamed over path on close
-	 * only if every write and the sync succeeded. */
+	/* "r" (default): read. "w": write a new version (File::openReplace). */
 	File open(const char *path, const char *mode = "r", bool create = false);
 	bool remove(const char *path);
 	bool mkdir(const char *path);

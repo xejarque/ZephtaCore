@@ -1,6 +1,6 @@
 # ADR 0044 — The LBT slot window starts at 16 slots
 
-Status: accepted (2026-12-18). Changes the floor of upstream's `LbtBackoff` (LLD 02 §20-§21) in the fork only.
+Status: accepted (2026-12-18); adopted upstream in ZephCore 1.19.2, so the fork no longer changes `LbtBackoff`. Changes the floor of upstream's `LbtBackoff` (LLD 02 §20-§21) in the fork only.
 Reported upstream as liquidraver/ZephCore#137.
 
 ## Context

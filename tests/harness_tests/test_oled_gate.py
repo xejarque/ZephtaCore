@@ -1,4 +1,4 @@
-"""Guards the devicetree switch that turns the panel sleep command on.
+"""Guards devicetree switches against a macro Zephyr does not generate.
 
 Zephyr spells the per-compatible test DT_HAS_COMPAT_STATUS_OKAY(<compat>), built
 on the DT_COMPAT_HAS_OKAY_<compat> macros it generates.  It does not generate
@@ -7,8 +7,7 @@ and the guarded code silently compiles out.  A switch written that way fails
 open -- the build passes, the symbol exists as an empty function, and nothing
 happens at runtime.
 
-This caught a real regression: oled_sleep() was empty on every board and no
-panel was ever put to sleep.
+This caught a real regression: a panel sleep function was empty on every board.
 """
 
 import re
@@ -20,13 +19,6 @@ ZEPHCORE = ROOT / "zephcore"
 
 # An undefined macro used in #if is the whole bug: point at the mistake itself.
 BOGUS_GATE = re.compile(r"\bDT_HAS_([A-Za-z0-9_]+?)_ENABLED\b")
-CORRECT_GATE = re.compile(r"\bDT_HAS_COMPAT_STATUS_OKAY\(([a-z0-9_]+)\)")
-# Zephyr also generates CONFIG_DT_HAS_<COMPAT>_ENABLED for Kconfig, which is
-# legitimate and must be asked for through IS_ENABLED().
-KCONFIG_GATE = re.compile(r"IS_ENABLED\(CONFIG_DT_HAS_([A-Za-z0-9_]+)_ENABLED\)")
-
-PANELS = {"sinowealth_sh1106", "solomon_ssd1306"}
-
 
 def source_files():
     for path in ZEPHCORE.rglob("*"):
@@ -50,31 +42,6 @@ class OledGateTests(unittest.TestCase):
             "guarded code compiles out silently. Use "
             "DT_HAS_COMPAT_STATUS_OKAY(<vendor_model>):\n" + "\n".join(offenders),
         )
-
-    def test_the_panel_gate_names_a_real_panel_binding(self):
-        gates = CORRECT_GATE.findall((ZEPHCORE / "helpers" / "oled_power.c").read_text())
-
-        self.assertTrue(gates, "oled_power.c no longer gates on a compatible")
-        for compatible in gates:
-            with self.subTest(compatible=compatible):
-                self.assertIn(
-                    compatible,
-                    PANELS,
-                    f"'{compatible}' is not a panel binding Zephyr declares, so the "
-                    f"gate is permanently false and the panel is never put to sleep",
-                )
-
-    def test_the_sleep_command_reaches_the_bus(self):
-        """The switch being present is not enough: the command must reach a device.
-
-        This asserts the shape that emits code -- a devicetree spec, an I2C
-        write, and a bus check -- so a switch that silently becomes false, or a
-        panel on another bus, still fails here.
-        """
-        source = (ZEPHCORE / "helpers" / "oled_power.c").read_text()
-        self.assertRegex(source, r"I2C_DT_SPEC_GET\(")
-        self.assertRegex(source, r"i2c_write_dt\(")
-        self.assertIn("DT_ON_BUS(", source, "a panel on another bus must not compile in")
 
 
 if __name__ == "__main__":

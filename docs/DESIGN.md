@@ -138,7 +138,7 @@ flowchart TB
         MAIN["construct objects, wire callbacks, run the event loop"]
     end
     subgraph L4["L4 Roles and app policy — app/"]
-        ROLES["CompanionMesh · RepeaterMesh · RoomServerMesh · SensorMesh · ObserverMesh · KissModem · PowerPolicy"]
+        ROLES["CompanionMesh · RepeaterMesh · RoomServerMesh · SensorMesh · ObserverMesh · KissModem · PowerPolicy · LowBattery"]
     end
     subgraph UI["Presentation — helpers/ui*"]
         UIX["display, button UI, joystick UI, buzzer, LEDs"]
@@ -211,6 +211,7 @@ flowchart TB
 | ZephyrSensorManager | L3 | upstream `SensorManager`: telemetry (`querySensors`), the `gps` setting |
 | Radiacode reader | L3 | optional (`radiacode.conf`, servers): BLE central reading a Radiacode meter into telemetry; main-thread state machine like the GPS manager |
 | PowerPolicy | L4 | low-battery auto-shutdown and battery alert, every companion |
+| LowBattery | L4 | eco and hibernate on a low battery, every server role, off by default |
 | UI (display, button UI, joystick UI) | Presentation | local interaction |
 
 ---
@@ -259,7 +260,7 @@ sequenceDiagram
 | Main thread | 6 KB companion, 8 KB servers (4 KB observer, 6 KB STM32WL) | role event loop, all mesh state, GPS state machine, joystick UI loop |
 | System work queue | 4 KB | timers, BLE/USB callbacks, button UI rendering, GNSS parsing, the hardware-RTC write |
 | Radio DIO1 queues | per driver | IRQ decode, RX-busy latch, watchdogs |
-| `lora_tx_wait` | 2 KB | TX-done wait (bounded), RX restart |
+| `lora_tx_wait` | 2 KB | TX-done wait (bounded), RX restart; above the main thread |
 | `buzzer_wq`, `mqtt_pub_thread`, TCP listener | small / 12 KB / — | melodies; MQTT publish; TCP companion accept |
 
 ### 6.3 Main event loop
@@ -282,7 +283,7 @@ it polls external state. Repeater, room server and sensor share one loop (`serve
 | Remote admin | ANON_REQ login → ACL → REQ with CLI text → `CommonCLI` → RESPONSE |
 | Telemetry | REQ → permissions (guest: base only; inverse mask honoured) → battery, `sensors.querySensors()`, MCU temperature → CayenneLPP |
 | Advert | periodic / on demand → signed advert → flood; receivers verify, update contacts/neighbours, feed MeshTimeSync |
-| Persist | dirty contacts/channels flushed lazily; identity, prefs, channels by atomic replace |
+| Persist | dirty contacts/channels flushed lazily; identity, prefs, channels, ACL, regions by atomic replace |
 
 ---
 
@@ -302,7 +303,8 @@ it polls external state. Repeater, room server and sensor share one loop (`serve
   hardware RTC when the board has one.
 
 ### 8.3 Power
-- The radio never sleeps (RX 24/7; optional RX duty-cycle sniff inside the driver).
+- The radio never sleeps (RX 24/7; optional RX duty-cycle sniff inside the driver), except in a server's low-battery
+  hibernate.
 - One power-off sequence (loads off, LoRa in reset, wake button armed, power latch last) with two entries:
   `zephcore_power_off()` for `poweroff` and the UI, which stays off until the button, and
   `zephcore_power_off_low_battery()` for the low-battery policy, which keeps the battery wake where the board has
@@ -310,6 +312,8 @@ it polls external state. Repeater, room server and sensor share one loop (`serve
 - Low-battery policy (`PowerPolicy`): three low readings 30 s apart, never on external power, never on a reading
   under 2000 mV (no battery). Every companion runs it; a repeater or room server only on a board with a battery
   wake, and off until its threshold is set.
+- Low-battery mode for every server role, off by default (`LowBattery`, ADR 0020): eco by RAM override, then a reboot
+  into a wait with the radio off until the battery recovers. The check adds no wake of its own.
 - GPS: duty-cycled; holds the SoC light-sleep lock only while acquiring.
 - ESP32 companions on boards that declare it can light-sleep after `powersaving on` (off by default): never
   while a USB host is attached, the display is on or a BLE link is not yet encrypted.
@@ -321,7 +325,8 @@ it polls external state. Repeater, room server and sensor share one loop (`serve
 - Companion link: BLE LE Secure Connections with passkey; pairing is reactive, never a proactive SMP request;
   privacy per platform ([ADR 0004](adr/0004-ble-privacy.md)).
 - Server roles: password login, four permission levels, rate limits on login, anonymous requests and discovery.
-- Entropy: hardware RNG with a seeded fallback.
+- Entropy: the SoC's hardware RNG, no software fallback: a failure reboots. The identity seed also mixes in the beat of
+  two independent clocks where the board has them, and no identity is made without at least one working source.
 
 ### 8.5 Persistence
 - LittleFS `/lfs` (internal) and optional `/ext` (QSPI). BLE bonds in NVS, isolated from LittleFS on nRF52/ESP32.
@@ -332,7 +337,8 @@ it polls external state. Repeater, room server and sensor share one loop (`serve
   kept for downgrades.
 - A repeater or room server mirrors identity, `prefs.json` and regions in the settings NVS and puts back a file
   that does not load ([ADR 0021](adr/ztc/0021-rescue-copy-in-settings-nvs.md)); the file stays the source of truth.
-- Atomic replace for identity, prefs and channels; contacts on `/ext` only.
+- Atomic replace for identity, prefs, channels, the ACL and the region map; contacts in chunk files, each replaced
+  atomically, one per pass of the main loop.
 
 ### 8.6 Observability
 - Zephyr logging per module; `debug.conf`; RTT on nRF, console on ESP32.

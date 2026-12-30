@@ -7,6 +7,7 @@
 #include <helpers/NodePrefs.h>
 #include <helpers/RateLimiter.h>
 #include <helpers/ReplyEchoGuard.h>
+#include <helpers/RoutingPolicy.h>
 #include <helpers/TxtDataHelpers.h>
 #include <helpers/UTF8Helpers.h>
 #include <helpers/VirtualRoom.h>
@@ -121,7 +122,7 @@ struct Cli {
 };
 
 struct Filter {
-	FwdFilter::Cmd command(const char *, char *, size_t, uint16_t, bool) { return FwdFilter::CMD_NOT_OURS; }
+	FwdFilter::Cmd command(const char *, char *, size_t, uint16_t, bool, bool) { return FwdFilter::CMD_NOT_OURS; }
 };
 
 struct BbsEngine {
@@ -201,7 +202,7 @@ struct RepeaterMesh : RoleMesh {
 	void saveFilter() {}
 	void sendNodeDiscoverReq() {}
 	void noteClientSide(ClientInfo *) {}
-	int handleRequest(ClientInfo *, uint32_t, uint8_t *, size_t) { return 0; }
+	int handleRequest(ClientInfo *, uint32_t, uint8_t *, size_t, size_t) { return 0; }
 	void onPeerDataRecv(mesh::Packet *packet, uint8_t type, int sender_idx, const uint8_t *secret, uint8_t *data,
 			    size_t len) override;
 	void handleCommand(uint32_t sender_timestamp, char *command, char *reply);
@@ -252,7 +253,8 @@ struct RoomServerMesh : RoleMesh {
 	void addPost(ClientInfo *, const char *) {}
 	void addSystemPost(const char *) {}
 	uint8_t getUnsyncedCount(ClientInfo *) { return 0; }
-	int handleRequest(ClientInfo *, uint32_t, uint8_t *, size_t) { return 0; }
+	int handleRequest(ClientInfo *, uint32_t, uint8_t *, size_t, size_t) { return 0; }
+	static bool saveFilter(ClientInfo *client) { return client->isAdmin(); }
 	void onPeerDataRecv(mesh::Packet *packet, uint8_t type, int sender_idx, const uint8_t *secret, uint8_t *data,
 			    size_t len) override;
 	void handleCommand(uint32_t sender_timestamp, char *command, char *reply);
@@ -267,7 +269,7 @@ struct SensorMesh : RoleMesh {
 	using RoleMesh::RoleMesh;
 
 	Board _board;
-	uint8_t handleRequest(ClientInfo *, uint32_t, uint8_t, uint8_t *, size_t) { return 0; }
+	uint8_t handleRequest(ClientInfo *, uint32_t, uint8_t, uint8_t *, size_t, size_t) { return 0; }
 	bool handleIncomingMsg(ClientInfo &, uint32_t, uint8_t *, uint8_t, size_t) { return false; }
 	void sendAckTo(const ClientInfo &, uint32_t, uint8_t) {}
 	bool handleCustomCommand(uint32_t, char *, char *) { return false; }

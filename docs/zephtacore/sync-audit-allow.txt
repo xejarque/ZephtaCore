@@ -1,41 +1,97 @@
-# ZephCore 1.19.1 sync exceptions; see sync-1.19.1.md.
-line | README.md | ESP32 family | Generated board table; the new release adds a board.
-line | docs/ARCHITECTURE.md | Roles that keep nothing on `/ext` put the flash | Same sentence, with the roles and the function upstream now names.
-line | docs/ARCHITECTURE.md | contacts3.N | The store is upstream's contacts3.NNN (ztc ADR 0032).
-line | docs/ARCHITECTURE.md | still performs a factory wipe. Repeater, room server and observer | Same sentence, plus the sensor role.
-line | docs/ARCHITECTURE.md | among *those three* | Four roles now.
-line | docs/DESIGN.md | and ZephtaCore fork decisions in | Same sentence, after upstream's new ADR 0017.
-line | docs/adr/ztc/0032-contacts-in-chunk-files.md | - | The ADR is amended: upstream's store, with migration.
-line | docs/adr/ztc/README.md | Companion contacts in one-block chunk files | Same row, amended decision.
-line | docs/zephtacore/UPSTREAM_SYNC.md | - | Seam rows extended, new version and sync log link.
-line | docs/zephtacore/README.md | hears only weak Meshtastic. | Same sentence, with the 2026-12-17 measurement.
-line | docs/zephtacore/BBS_SYNC.md | `DISCOVERY_MS` | Same row, with the effect of the 1.19.1 dead-pair filter.
-line | docs/zephtacore/sync-1.18.3.md | sync-audit-allow.txt | Link only.
-line | docs/zephtacore/sync-audit-allow.txt | - | One allow file per sync; the 1.19.0 one is sync-audit-1.19.0-allow.txt.
-line | tests/support/zephyr/sys/crc.h | - | Upstream's stub and support/crc32_ieee.c compute the same CRC.
-line | tests/CMakeLists.ztc.cmake | unit/ztc_contact_chunks_tests.cpp | Moved to the LittleFS test binary.
-line | tests/unit/ztc_contact_chunks_tests.cpp | - | Rewritten for the conversion to upstream's store, on real LittleFS.
-test | - | ZTC-CCHUNK- | The fork's store is gone; upstream's UNIT-CHUNK-* cover the store, ZTC-CCHUNK-* the conversion.
+# ZephCore 1.19.2 sync exceptions; see sync-1.19.2.md.
+file | tests/support/extract_serial_esp32_usb.py | - | Patch 0023 is in the pinned Zephyr now.
+file | tests/unit/ztc_esp32_usb_tests.cpp | - | Same.
+file | zephcore/patches/zephyr/0023-serial-esp32-usb-rx-enable-waiting-data.patch | - | Upstream dropped it with the Zephyr bump: the driver serves waiting data itself.
+file | zephcore/helpers/SharedSecretCache.cpp | - | Upstream's header-only shared-secret cache (ztc ADR 0050).
+file | zephcore/helpers/ui/text_line.h | - | Upstream fixes the neighbour list overflow itself.
+file | tests/unit/ztc_ui_text_tests.cpp | - | Tests of the dropped text_line.h.
+line | zephcore/patches/zephyr/0023-* | - | Removed with the patch.
+line | tests/support/extract_serial_esp32_usb.py | - | Removed with the patch.
+line | tests/unit/ztc_esp32_usb_tests.cpp | - | Removed with the patch.
+line | zephcore/helpers/SharedSecretCache.cpp | - | Upstream's cache.
+line | zephcore/helpers/SharedSecretCache.h | - | Upstream's cache.
+line | zephcore/helpers/ContactInfo.h | sharedSecretFor | Same.
+line | zephcore/Kconfig.zephtacore | - | ZEPHCORE_SECRET_CACHE_SIZE goes with the fork cache.
+line | zephcore/helpers/ui/text_line.h | - | Upstream fix.
+line | tests/unit/ztc_ui_text_tests.cpp | - | Upstream fix.
+line | .github/workflows/build.yml | observer.conf | Upstream compiles the observer in the ESP32 repeaters job now.
+line | .github/workflows/build.yml | heltec_wifi_lora32_v3/esp32s3/procpu zephcore --pristine \ | Upstream compiles the repeater uplink now.
+line | .github/workflows/build.yml | repeater_uplink.conf | Same.
+line | build.sh | rm -f "$out-update.bin" | Same line, removes the GDFU package too.
+line | docs/*.md | - | Reworded for 1.19.2; reviewed one by one 2026-12-29.
+line | docs/adr/ztc/00* | - | ADRs 0030, 0050 and 0051 amended.
+line | docs/zephtacore/ARCHITECTURE.md | Offline queue | Upstream's queue class with the fork's byte budget.
+line | docs/zephtacore/sync-audit-allow.txt | - | One allow file per sync; the 1.19.1 one is sync-audit-1.19.1-allow.txt.
+line | tests/CMakeLists.ztc.cmake | - | Sources and tests of patch 0023, the secret cache and text_line are gone.
+line | tests/harness_tests/test_oled_gate.py | - | Upstream removed oled_power.c.
+line | zephcore/helpers/oled_power.c | - | Upstream removed it.
+line | tests/unit/client_acl_tests.cpp | UNIT-ACL-006 | Fork case is ZTC-ACL-001 now (upstream took the ID).
+line | tests/unit/helper_tests.cpp | UNIT-STRING-007 | Fork case is ZTC-STRING-001 now.
+line | tests/unit/contention_tests.cpp | lbtBackoffSlots | Upstream adopted the 16-slot floor.
+line | tests/unit/offline_queue_tests.cpp | - | Upstream's queue class and tests replace the fork's.
+line | zephcore/helpers/OfflineQueue.h | - | Same.
+line | zephcore/app/CompanionMesh.* | - | Upstream's queue, pending ACK by key prefix and stepped contacts save; reviewed 2026-12-29.
+line | zephcore/app/CompanionMeshtastic.cpp | - | Follows the upstream pending ACK signatures.
+line | zephcore/boards/stm32wl/lora_e5_mini/board.conf | OFFLINE_QUEUE_BYTES=346 | 354, or the queue holds one frame.
+line | tests/unit/ztc_chat_tests.cpp | - | ZTC-CHAT-007 tested the dropped cache.
+line | tests/unit/ztc_contact_chunks_tests.cpp | - | Follows upstream chunk sink signature.
+line | tests/unit/ztc_dispatcher_tests.cpp | - | Fork TX wake guard replaced by upstream's notifyNextDue().
+line | tests/unit/ztc_room_tests.cpp | - | Harness follows the new signatures.
+line | zephcore/src/Dispatcher.cpp | - | Fork TX wake guard replaced by upstream's notifyNextDue().
+line | zephcore/include/mesh/Dispatcher.h | - | Same.
+line | zephcore/src/Mesh.cpp | - | Reciprocal path delay 0 and MESH-13 are upstream now.
+line | zephcore/zephtacore.cmake | SharedSecretCache.cpp | Upstream cache is header only.
 line | zephcore/CMakeLists.txt | set(ZEPHCORE_FIRMWARE_VERSION | New fork version.
-line | zephcore/adapters/datastore/ContactChunks.h | - | The fork's store is replaced by upstream's ZephyrFsChunks (ztc ADR 0032).
-line | zephcore/adapters/datastore/ZephyrDataStore.cpp | - | Same: every line reported is of the fork's old store. Reviewed one by one 2026-12-17.
-line | zephcore/adapters/datastore/ZephyrDataStore.h | - | Same.
-line | zephcore/app/RepeaterMesh.cpp | _filter.matches(packet) | Upstream removed the old FwdFilter API; the dead-pair filter acts in allowPacketForward().
-line | zephcore/patches/zephyr/0003-lora-sx126x-native.patch | - | Patch re-cut on the new Zephyr: hunk headers, and the airtime the driver now takes from lora_radio.c with the TX preamble.
-line | zephcore/zephtacore.cmake | CONFIG_ZEPHCORE_ROLE_FORWARDER | Same conditions, plus the sensor role.
-upline | README.md | ESP32 family | The fork publishes fewer ESP32 boards.
-upline | docs/ARCHITECTURE.md | contacts3.NNN | Same row, plus the conversion of the fork's chunks.
-upline | docs/ARCHITECTURE.md | ZephyrDataStore::hasPrefs() | The fork keeps volumes on a role change (ztc ADR 0042).
-upline | docs/ARCHITECTURE.md | crowds out writes. Repeater, room server, sensor | Same.
-upline | docs/ARCHITECTURE.md | and observer share `/lfs/repeater/` | Same; the fork's text names the sensor too.
-upline | docs/DESIGN.md | the sensor role (0017). | The sentence goes on with the fork's ADRs.
-upline | zephcore/CMakeLists.txt | set(ZEPHCORE_FIRMWARE_VERSION | The fork sets 1.19.1-ztc.1.
-upline | zephcore/adapters/datastore/ZephyrDataStore.cpp | onContactLoaded(c); | The sink also notes a full table (unread-contact guard).
-upline | zephcore/adapters/datastore/ZephyrDataStore.cpp | zephcore_chunks_load(path | Same.
-upline | zephcore/app/SensorMesh.* | savePrefs() | bool savePrefs(), the fork's CommonCLICallbacks.
-upline | zephcore/patches/zephyr/0003-lora-sx126x-native.patch | - | Hunk headers, and the tx parameter of sx126x_set_configured_packet_params().
-upline | zephcore/app/SensorMesh.h | formatNeighborsReply | Takes the reply size, the fork's CommonCLICallbacks.
-line | docs/zephtacore/ARCHITECTURE.md | Keys, ACKs and NAKs follow Meshtastic's | Same paragraph; the RAM key cache is ztc ADR 0032, not 0033.
-line | docs/zephtacore/ARCHITECTURE.md | - **Contacts**: 350 by default | Same clause, with upstream's chunk store and the 1.19.0 rename (ztc ADR 0032).
-line | zephcore/app/RepeaterMesh.cpp | FwdFilter::isAddressedTo(packet, _room_id.pub_key[0])) return false; | Moved to addressedToVirtual(), also used by the dead-pair filter.
-line | zephcore/app/RepeaterMesh.cpp | FwdFilter::isAddressedTo(packet, _bbs_id.pub_key[0])) return false; | Moved to addressedToVirtual(), also used by the dead-pair filter.
+line | zephcore/adapters/datastore/ZephyrDataStore.* | - | Upstream's stepped contacts save and load sink; fork unread guard kept.
+line | zephcore/adapters/radio/* | - | TX abort and bool recalibrate replaced by upstream's watchdog and int result; AGC reset removed.
+line | zephcore/patches/zephyr-new/* | - | Same, plus the LR11xx boost, written by the fork's checked helper.
+line | zephcore/patches/zephyr/0003-lora-sx126x-native.patch | index  | Patch regenerated on the new Zephyr.
+line | zephcore/patches/zephyr/0003-lora-sx126x-native.patch | @@  | Same.
+line | zephcore/patches/zephyr/0021-lora-radio-hooks.patch | index  | Same.
+line | zephcore/patches/zephyr/0021-lora-radio-hooks.patch | @@  | Same.
+line | zephcore/app/MtRelayPort.cpp | repeatsInMode | Same condition, plus eco (no_repeat).
+line | zephcore/app/RepeaterMeshtastic.cpp | policyFor | Same call, with the eco flag.
+line | zephcore/app/RepeaterMesh.cpp | McNeighbours | Neighbour ages use uptime, as upstream.
+line | zephcore/app/RepeaterMesh.cpp | handleUplinkCommand | Upstream caps the reply now.
+line | zephcore/app/RepeaterMesh.h | roomHandleRequest | Takes the reply size, as upstream.
+line | zephcore/app/RepeaterRoom.cpp | - | Ported from RoomServerMesh 1.19.2.
+line | zephcore/app/RepeaterUplink.cpp | unknown config | Upstream caps the reply now.
+line | zephcore/helpers/CommonCLI.cpp | - | Upstream validates lat, lon and int.thresh; cliDefault() replaces its cliDefaults().
+line | zephcore/helpers/compat/ZephyrFS.* | - | Upstream's atomic write in "w" mode replaces the fork's.
+line | zephcore/helpers/ui-joystick/screens/contacts.cpp | - | Upstream saves joystick changes itself.
+line | zephcore/helpers/ui-joystick/screens/repeater_admin.cpp | - | Upstream fixes the overflow.
+upline | build.sh | zephyr.gdfu.zip | Same copy, failing the build on error.
+upline | docs/*.md | - | Upstream's sentence with the fork's addition.
+upline | tests/unit/* | - | Harness follows the fork signatures.
+upline | zephcore/CMakeLists.txt | set(ZEPHCORE_FIRMWARE_VERSION | The fork sets 1.19.2-ztc.1.
+upline | zephcore/Kconfig | - | The fork sizes the offline queue in bytes (ztc ADR 0030).
+upline | zephcore/adapters/datastore/ZephyrDataStore.* | saveContacts | Returns whether the step was done.
+upline | zephcore/app/CompanionMesh.cpp | - | Fork failed-save retry, deleteContact cursors and ACK bookkeeping.
+upline | zephcore/helpers/BaseChatMesh.cpp | - | Meshtastic contacts are dropped before MeshCore ones (ztc ADR 0051).
+upline | zephcore/helpers/CommonCLI.cpp | cliDefaults() | cliDefault(&NodePrefs::x), the on-demand factory values.
+upline | zephcore/helpers/CommonCLI.h | CLI_REMOTE_REPLY_SIZE | cli_reply::capFor(), the same arithmetic.
+upline | zephcore/patches/zephyr/0003-lora-sx126x-native.patch | index  | Patch regenerated with the fork changes.
+upline | zephcore/patches/zephyr/0003-lora-sx126x-native.patch | @@  | Same.
+upline | zephcore/patches/zephyr/0021-lora-radio-hooks.patch | index  | Same.
+upline | zephcore/patches/zephyr/0021-lora-radio-hooks.patch | @@  | Same.
+test | - | Frames come out oldest first, each with its own length, and  | UNIT-OFFQ-001: Upstream's queue has its own cases.
+test | - | A frame takes its length plus one byte, and one longer than  | UNIT-OFFQ-002: Upstream's queue has its own cases.
+test | - | When full the oldest channel frames make room, as many as ne | UNIT-OFFQ-003: Upstream's queue has its own cases.
+test | - | Full with no channel frame that would make room, the new fra | UNIT-OFFQ-004: Upstream's queue has its own cases.
+test | - | Dropping the frame peek returned is reported, so the app's p | UNIT-OFFQ-005: Upstream's queue has its own cases.
+test | - | Room freed at the start by confirmed frames is used again, t | UNIT-OFFQ-006: Upstream's queue has its own cases.
+test | - | An empty frame is not stored | UNIT-OFFQ-007: Upstream's queue has its own cases.
+test | - | A contact's shared secret comes from the LRU cache: equal to | ZTC-CHAT-007: Dropped fork cache.
+test | - | A transmit the driver gives up on before its expiry arms a w | ZTC-DISPATCH-016: Dropped fork wake guard.
+test | - | Enabling RX delivers a packet that arrived before, with inte | ZTC-ESPUSB-001: Patch 0023 is in Zephyr.
+test | - | Nothing waiting, or no callback set: only the interrupt is e | ZTC-ESPUSB-002: Patch 0023 is in Zephyr.
+test | - | A callback that turns RX off again (its buffer is full) leav | ZTC-ESPUSB-003: Patch 0023 is in Zephyr.
+test | - | Lines are separated by one line break, with none before the  | ZTC-UITEXT-001: Dropped text_line.h.
+test | - | A neighbour that does not fit is left out whole, and nothing | ZTC-UITEXT-002: Dropped text_line.h.
+test | - | A line that fills the text to its last byte fits; one more c | ZTC-UITEXT-003: Dropped text_line.h.
+line | zephcore/patches/zephyr/0021-lora-radio-hooks.patch | ret = ops->irq_get(dev, &irq_status); | A context line of the regenerated patch now.
+upline | zephcore/patches/zephyr-new/drivers/lora/lr11xx/lr11xx_lora.c | rx_boost_applied != data->rx_boost_enabled | lr11xx_rx_boost_sync() does it, and checks the write.
+upline | zephcore/patches/zephyr-new/drivers/lora/lr11xx/lr11xx_lora.c | lr11xx_radio_cfg_rx_boosted(&data->hal_ctx, data->rx_boost_enabled) | Same.
+upline | tests/CMakeLists.txt | op_is_rx lr11xx_rx_prepare lr11xx_set_rx_boost | The extraction takes lr11xx_rx_boost_sync too.
+line | tests/support/ztc_lr_irq_bus.c | enum lora_radio_op { LORA_RADIO_OP_TX = 3 | The enum has LORA_RADIO_OP_NONE now.
+line | zephcore/app/RepeaterMesh.cpp | sendFloodReply(pkt, SERVER_RESPONSE_DELAY | The ping bot has its own PING_REPLY_DELAY.

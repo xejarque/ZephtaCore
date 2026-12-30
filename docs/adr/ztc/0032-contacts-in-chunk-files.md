@@ -46,3 +46,10 @@ Upstream 1.19.1 solved it with the same records in chunks of the same size under
 - This ADR replaces ADR 0012's storage of node keys for the companion: `out_path` is exported to the app (a public
   key), and the app's edits and path resets keep it.
 - One chunk that stays unreadable (flash damage) stops contact saves until a factory reset.
+
+## Amendment (1.19.2)
+
+ZephCore 1.19.2 lowered the default to 250 and dropped the limits of the XIAO ESP32-C3 and the C6 boards. The fork sets
+the limit per board: 510 on Heltec T114, T096 and T1, GAT562 30S, XIAO MG24, Heltec Wireless Tracker V2 and XIAO
+ESP32-C3, which now link at 510 with Meshtastic (static RAM 84 to 89 % on nRF52840, dram0 94 to 95 % on the ESP32s);
+270 on the XIAO ESP32-C6 and T-LoRa C6, whose DRAM is the limit. Not run on hardware.

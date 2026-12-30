@@ -44,12 +44,9 @@ struct LoRaRadioOps {
 	uint32_t (*dc_restarts)(const struct device *dev);
 	void (*reset_dc_restarts)(const struct device *dev);
 
-	/* Receiver hygiene. Non-NULL means the family needs it: reset_agc for
-	 * the jammed-AGC fault (SX126x), recalibrate for temperature drift (LR).
-	 * Both leave the driver out of RX when they run; recalibrate returns
-	 * false when deferred (ZTC: RADIO-6). */
-	void (*reset_agc)(const struct device *dev);
-	bool (*recalibrate)(const struct device *dev);
+	/* Recalibration against temperature drift. Leaves the driver out of
+	 * RX. NULL: the family does not specify it. */
+	int (*recalibrate)(const struct device *dev);
 
 	/* Adaptive CAD (see CadController / LoRaRadio::cadMaintenance). NULL
 	 * probe or rx_timeout_ms: no probing. NULL base_peak: no adaptive CAD. */
@@ -75,8 +72,6 @@ struct LoRaRadioOps {
 	 * NULL: the callback's whole-dB value times four. */
 	int8_t (*last_snr_x4)(const struct device *dev);
 
-	/* ZTC: RADIO-1 abort an unfinished TX; NULL = no TX state to abort. */
-	int (*abort_tx)(const struct device *dev);
 	/* ZTC: dual-protocol sync words (non-NULL = can hear both) & TX preamble. */
 	void (*set_sync_words)(const struct device *dev, SyncKind rx, SyncKind tx);
 	void (*set_tx_preamble_len)(const struct device *dev, uint16_t len);

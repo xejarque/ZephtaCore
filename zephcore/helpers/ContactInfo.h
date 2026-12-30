@@ -2,8 +2,7 @@
 
 //#include <Arduino.h>
 #include <mesh/Mesh.h>
-// ZEPHCORE: shared secrets live in a small cache, not in every contact
-#include "SharedSecretCache.h"
+#include <helpers/SharedSecretCache.h>  // ZEPHCORE
 
 #define OUT_PATH_UNKNOWN   0xFF
 // ZEPHCORE: offline-queue frames mark a message this device sent (the joystick
@@ -16,7 +15,7 @@ struct ContactInfo {
   uint8_t type;   // on of ADV_TYPE_*
   uint8_t flags;
   uint8_t out_path_len;
-  // ZEPHCORE: shared_secret_valid removed, see SharedSecretCache.h
+  // ZEPHCORE: no shared_secret(_valid) here, see getSharedSecret()
   uint8_t out_path[MAX_PATH_SIZE];
   uint32_t last_advert_timestamp;   // by THEIR clock
   uint32_t lastmod;  // by OUR clock
@@ -24,8 +23,7 @@ struct ContactInfo {
   uint32_t sync_since;
 
   const uint8_t* getSharedSecret(const mesh::LocalIdentity& self_id) const {
-    // ZEPHCORE: computed on a cache miss, see SharedSecretCache.h
-    return sharedSecretFor(self_id, id.pub_key);
+    return shared_secret_cache.get(self_id, id);  // ZEPHCORE: one small cache for all contacts
   }
 
   bool isFav() const { return flags & 0x01; }
@@ -40,5 +38,4 @@ struct ContactInfo {
     }
     return true;
   }
-  // ZEPHCORE: the per-contact shared_secret array is gone
 };

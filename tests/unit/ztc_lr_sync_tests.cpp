@@ -195,6 +195,15 @@ TEST(lr_irq_failure, "ZTC-LRSYNC-006", "A failed IRQ pass claims no acquisition 
 	CHECK(ztc_lr_irq_failure(rx, true, 1, false, out) == -5 && !out[1]);
 }
 
+TEST(lr_irq_at_rest, "ZTC-LRSYNC-010", "At rest a failed IRQ read is no error, or the next operation never reaches the reset of a chip that hangs") {
+	unsigned out[4];
+	for (bool stuck : {false, true}) {
+		for (unsigned fault = 1; fault <= 2; ++fault) {
+			CHECK(ztc_lr_irq_failure(0, true, fault, stuck, out) == 0 && !out[0] && !out[1]);
+		}
+	}
+}
+
 TEST(lr_preamble_taken, "ZTC-LRSYNC-007", "A preamble taken on DIO1 is stamped once per grace, never with its header or end") {
 	lora_radio_data radio{0, LORA_RADIO_OP_RX, 0};
 	device dev{&radio};

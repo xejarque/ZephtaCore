@@ -154,15 +154,8 @@ static void battery_wake_prepare(bool keep)
 #endif
 }
 
-static FUNC_NORETURN void power_off(bool battery_wake_on)
+void zephcore_loads_off(void)
 {
-	LOG_INF("Powering off");
-
-	battery_wake_prepare(battery_wake_on);
-
-	/* 0. Deferred flash writes, while every rail is still up. */
-	zephcore_persist_before_off();
-
 	/* 1. The UI: heartbeat LED, display (EPD keeps its image). */
 	ui_before_power_off();
 
@@ -181,6 +174,25 @@ static FUNC_NORETURN void power_off(bool battery_wake_on)
 		gpio_pin_configure_dt(&lora_reset, GPIO_OUTPUT_ACTIVE);
 	}
 #endif
+#if DT_NODE_EXISTS(DT_ALIAS(lora1)) && DT_NODE_HAS_PROP(DT_ALIAS(lora1), reset_gpios)
+	{
+		static const struct gpio_dt_spec lora_reset_b =
+			GPIO_DT_SPEC_GET(DT_ALIAS(lora1), reset_gpios);
+		gpio_pin_configure_dt(&lora_reset_b, GPIO_OUTPUT_ACTIVE);
+	}
+#endif
+}
+
+static FUNC_NORETURN void power_off(bool battery_wake_on)  /* ZTC */
+{
+	LOG_INF("Powering off");
+
+	battery_wake_prepare(battery_wake_on);  /* ZTC */
+
+	/* 0. Deferred flash writes, while every rail is still up. */
+	zephcore_persist_before_off();
+
+	zephcore_loads_off();
 
 	/* 4. Configure GPIO SENSE for sw0 button wakeup, after waiting for the
 	 * user to release any held button (otherwise DETECT is already asserted
