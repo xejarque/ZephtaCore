@@ -71,6 +71,7 @@ Every upstream-owned file modified by ZephtaCore is listed here with its reason.
 | `zephcore/patches/zephyr-new/drivers/lora/lr20xx/lr20xx_lora.{h,c}` | Sync words and RX boost on resume after CAD-busy (ZTC-LRRX-003), failed packet read is an error (ZTC-LRRX-006), TX preamble | `LoRaRadio.{h,cpp}` |
 | `zephcore/patches/zephyr-new/include/zephyr/drivers/lora/zc_lora_timing.h` | `zc_lora_rx_duty` / `zc_lora_rx_duty_window()` | `LoRaRadio.cpp`, `ztc_*_tests.cpp` |
 | `zephcore/adapters/radio/LoRaRadioOps.h` & `radio_ops_{sx126x,lr1110,lr2021}.cpp` | `SyncKind`, `set_sync_words`, `set_tx_preamble_len` | `LoRaRadio.{h,cpp}` |
+| `zephcore/boards/{esp32/*,example_board}/partitions.overlay` | `boot_partition` ends where slot0 starts: Zephyr's Espressif tables give it 112–120 KB and these maps put slot0 at `0x10000` (ADR 0001) | `zephcore/scripts/bbs_layout.py` checks it in the release build |
 | `zephcore/adapters/radio/LoRaRadio.{h,cpp}` | Dual-protocol sync/preamble/duty window, `RADIO-4` (`_tx_refusal`), `RADIO-8`, deferred floor survey | `Dispatcher` |
 | `zephcore/include/mesh/Packet.h` | `FOREIGN_HEADER`, `isForeign()`, `tx_window` | `ForeignTail.h`, `Dispatcher` |
 | `zephcore/include/mesh/StaticPoolPacketManager.h` & `.cpp` | `rescheduleOutbound()` (`recontendForeign`) + `MESH-7` recycled slot clearing | `Dispatcher`, `ForeignTail.h` |
@@ -120,6 +121,9 @@ Every upstream-owned file modified by ZephtaCore is listed here with its reason.
 ---
 
 ## 3. Upstream PR Backlog (`liquidraver/ZephCore`)
+
+- **ESP32 boot partition** (1.19.2 and `origin/dev` 8f64b79d0): Zephyr `ca4d48e76` grew `boot_partition` to 112–120 KB, over
+  slot0 at `0x10000`. MCUboot still fits (under 52 KB), but the link no longer stops it at 64 KB.
 
 Generic improvements currently carried in ZephtaCore that do not depend on Meshtastic and should be upstreamed as small, independent PRs to shrink the fork's footprint (note: ztc ADR 0018 `HEADER_ERR` rejection, `RADIO-5` LR20xx TCXO fallback and Zephyr `add26c03` `MMU_PAGE_SIZE=0x10000` are already resolved in `1.18.3-zephcore`):
 
