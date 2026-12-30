@@ -108,6 +108,9 @@ static struct ui_state local_ui_state;
 /* ========== State ========== */
 static bool ui_initialized;
 static bool splash_active;
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
+static bool splash_to_pin;  /* ZTC: a phone asked for the PIN meanwhile */
+#endif
 
 /* ========== Doom Easter Egg Activation ========== */
 #ifdef CONFIG_ZEPHCORE_EASTER_EGG_DOOM
@@ -204,7 +207,10 @@ static void splash_work_handler(struct k_work *work)
 	mc_display_epd_full_reset();
 
 	/* Transition from splash to home page (first active page for this role) */
-	ui_pages_set(ui_pages_home());  /* ZTC */
+	ui_pages_set(splash_to_pin ? UI_PAGE_BLUETOOTH : ui_pages_home());  /* ZTC */
+	if (splash_to_pin) {
+		mc_display_on();  /* ZTC: the full reset turns the e-paper front light off */
+	}
 	k_work_reschedule(&render_work, K_NO_WAIT);
 	if (ui_pages_has_dashboard()) {  /* ZTC */
 		k_work_reschedule(&dash_refresh_work, K_MINUTES(DASH_REFRESH_MIN));
@@ -1164,11 +1170,18 @@ void ui_set_ble_pin(uint32_t pin)  /* ZTC */
 void ui_show_ble_pin(void)  /* ZTC */
 {
 #if defined(CONFIG_ZEPHCORE_UI_DISPLAY) && !defined(ZEPHCORE_REPEATER)
-	if (ui_initialized && !splash_active) {
-		ui_pages_set(UI_PAGE_BLUETOOTH);
-		mc_display_on();
-		schedule_render();
+	if (!ui_initialized) {
+		return;
 	}
+	mc_display_on();
+	if (splash_active) {
+		/* The splash ends now, on the PIN; its handler sets the page and renders. */
+		splash_to_pin = true;
+		k_work_reschedule(&splash_work, K_NO_WAIT);
+		return;
+	}
+	ui_pages_set(UI_PAGE_BLUETOOTH);
+	schedule_render();
 #endif
 }
 
