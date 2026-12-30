@@ -34,6 +34,10 @@ Everything in [ZephCore 1.19.2](RELEASE_NOTES_1.19.2-zephcore.md), plus what Zep
 - **New board, experimental: ProMicro with the NiceRF LoRa2021 F33** (`promicro_nicerf_f33`, companion and repeater). Starts at
   `tx 12` (about 500 mW at the antenna port, estimated), maximum 18. Do not use the ProMicro LR2021 image on it. See
   [the board notes](../docs/zephtacore/README.md#promicro-with-nicerf-lora2021-f33).
+- **BBS on more boards, experimental:** a second repeater download, `zephtacore-bbs`, for the RAK4631, T1000-E,
+  ProMicro SX1262, XIAO ESP32-S3 and C3 (boards and private mail only, 8 users, no sync) and the Heltec V3 (full BBS).
+  Not tested on hardware. The BBS starts off: `mc.bbs.reset confirm` once, then `mc.bbs.enable on`. Flashing the normal
+  image, or updating, can lose what the BBS holds. The normal images do not change.
 - **Updates:** BLE OTA refuses the image of another board, as WiFi OTA already did, and a WiFi upload that fails no
   longer restarts halfway. **KISS modem:** a negative TX power from the host is no longer taken as the maximum.
 
