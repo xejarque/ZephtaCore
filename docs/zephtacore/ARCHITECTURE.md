@@ -31,6 +31,9 @@ native radio, an async reception whose interrupt status cannot be read or cleare
 (`lora_radio_rx_survives()`); that event is lost. If the radio does not take the restart, the reception ends, as before.
 `sx126x_hal_wait_busy()` sends one wake edge when BUSY stays high and then returns `-ETIMEDOUT`.
 
+**2.4 GHz drive (LR2021).** `max-tx-power-hf-dbm` lowers the highest chip power used at 2.4 GHz, for a module whose PA
+must not take the chip's full 12 dBm (0 on ProMicro NiceRF F33).
+
 ## 6.2 CompanionMesh
 
 - **Offline queue** (`helpers/OfflineQueue.h`, upstream's byte ring, host tested): length-prefixed frames of at most `MAX_FRAME_SIZE` (176; upstream cuts at 172), with a peek/confirm pattern (survives BLE drops). The fork sizes it in bytes: `CONFIG_ZEPHCORE_OFFLINE_QUEUE_BYTES`, default 22656 B, at least 128 frames (lowered on RAM-bound boards, ztc ADR 0030). When it is full the oldest channel message is dropped, else the oldest message; dropping the sent, unconfirmed head ends its confirm.
@@ -117,7 +120,7 @@ Dashboard page (`UI_PAGE_DASHBOARD`, `helpers/ui-button/ui_pages.c`): the first 
 ## 7.2 Storage
 
 - **BLE bonds**: server roles, which have no Bluetooth, keep the rescue copy in `storage_partition` (settings keys `ztc/rc/`).
-- **Contacts**: 250 by default, as upstream; less where DRAM limits it (270 on the XIAO and T-LoRa C6). 510, the most the companion protocol reports (the maximum halved in one byte), on boards whose RAM holds the table (each contact costs 192 B): those with external flash, and the 128 KB `/lfs` nRF52840 boards T1000-E, RAK4631, RAK3401 1 W, RAK WisMesh Tag, ProMicro SX1262, ProMicro LR2021, ThinkNode M3, ThinkNode M6, Ikoka Nano 30 dBm and Muziworks R1 Neo, and T114, T096, T1, GAT562 30S, XIAO MG24, Wireless Tracker V2 and XIAO C3. They are kept in upstream's chunk files `contacts3.000`, `contacts3.001`, ... (`ZephyrFsChunks`, one block of records each): a save rewrites only the chunks whose bytes changed and needs one block free. A single `contacts3` of earlier firmware is migrated; the `contacts3.0`, `contacts3.1`, ... of ZephtaCore 1.19.0 are renamed at boot, up to the first chunk not full, as 1.19.0 loaded them (ztc ADR 0032, `adapters/datastore/ContactChunks.h`). A companion `mtkeys` of earlier firmware is removed at boot without being read.
+- **Contacts**: 250 by default, as upstream; less where DRAM limits it (270 on the XIAO and T-LoRa C6). 510, the most the companion protocol reports (the maximum halved in one byte), on boards whose RAM holds the table (each contact costs 192 B): those with external flash, and the 128 KB `/lfs` nRF52840 boards T1000-E, RAK4631, RAK3401 1 W, RAK WisMesh Tag, ProMicro SX1262, ProMicro LR2021, ProMicro NiceRF F33, ThinkNode M3, ThinkNode M6, Ikoka Nano 30 dBm and Muziworks R1 Neo, and T114, T096, T1, GAT562 30S, XIAO MG24, Wireless Tracker V2 and XIAO C3. They are kept in upstream's chunk files `contacts3.000`, `contacts3.001`, ... (`ZephyrFsChunks`, one block of records each): a save rewrites only the chunks whose bytes changed and needs one block free. A single `contacts3` of earlier firmware is migrated; the `contacts3.0`, `contacts3.1`, ... of ZephtaCore 1.19.0 are renamed at boot, up to the first chunk not full, as 1.19.0 loaded them (ztc ADR 0032, `adapters/datastore/ContactChunks.h`). A companion `mtkeys` of earlier firmware is removed at boot without being read.
 
 The radio-range check is written as "not inside", so a `NaN` read from an edited or corrupted file is caught too. A read
 error on the identity file is not treated as inconsistent content: it neither renames the file away nor generates a new key,

@@ -27,6 +27,9 @@ Everything in [ZephCore 1.19.2](RELEASE_NOTES_1.19.2-zephcore.md), plus what Zep
 - **Remote CLI on a companion:** a command from before the node's boot is answered
   `Err - older than this node's boot, check both clocks`, once, instead of getting no reply.
 - The 16-slot listen-before-talk floor and the ESP32 USB console fix are part of ZephCore now.
+- **New board, experimental: ProMicro with the NiceRF LoRa2021 F33** (`promicro_nicerf_f33`, companion and repeater). Starts at
+  `tx 12` (about 500 mW at the antenna port, estimated), maximum 18. Do not use the ProMicro LR2021 image on it. See
+  [the board notes](../docs/zephtacore/README.md#promicro-with-nicerf-lora2021-f33).
 - **Updates:** BLE OTA refuses the image of another board, as WiFi OTA already did, and a WiFi upload that fails no
   longer restarts halfway. **KISS modem:** a negative TX power from the host is no longer taken as the maximum.
 

@@ -1,0 +1,6 @@
+board:
+  name: promicro_nicerf_f33
+  full_name: ProMicro + NiceRF LoRa2021 F33 (nRF52840 SuperMini)
+  vendor: zephcore
+  socs:
+    - name: nrf52840
