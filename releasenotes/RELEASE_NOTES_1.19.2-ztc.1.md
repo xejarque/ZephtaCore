@@ -11,6 +11,9 @@ Everything in [ZephCore 1.19.2](RELEASE_NOTES_1.19.2-zephcore.md), plus what Zep
 - **A full offline message queue drops the oldest message** (channel messages first), no longer the one that arrives.
 - **Low-battery eco on a repeater also stops repeating Meshtastic** (`set lowbatt on`, `set eco on`). The mode is apart
   from ZephtaCore's low-battery auto-shutdown, and both are off by default on repeaters.
+- **BBS:** a Meshtastic notice the node could not open is sent again properly; a bot move goes out in the region of
+  whoever asked for it; `start ota` keeps the `ZBBS` name; unanswered challenges no longer hide your own matches; a
+  power cut on the first start no longer leaves fewer boards; recorded sync packets cannot hold a node on false routes.
 - **Meshtastic contacts are dropped before MeshCore ones** in a full table, also when more are stored than
   the build holds, and on companions without joystick screens.
 - The 16-slot listen-before-talk floor and the ESP32 USB console fix are part of ZephCore now.
