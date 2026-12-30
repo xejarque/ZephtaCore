@@ -226,6 +226,18 @@ The extended run spans at least 350 simulated seconds. It does not establish lon
 
 The official-only control also missed forwarding on [Ubuntu](https://github.com/xejarque/ZephtaCore/actions/runs/49194360905)
 and [later runs](https://github.com/xejarque/ZephtaCore/actions/runs/49201868204).
+### Known limit: a TX the node gives up on
+
+Since ZephCore 1.19.2 an asynchronous transmit waits for `TxDone` for twice its airtime plus 600 ms (1.7 s for a
+130-byte advert at the Portugal preset; 6.2 s before). The virtual radio takes `TxDone` from the engine, whose clock
+can fall far behind the firmware's: the driver then logs `TX timeout` (`driver reported -116`), and the Dispatcher
+sends the frame once more. The trace shows the same message twice and `sent` counts neither.
+`test_relay[channel_echo]` fails on it (`assert len(packets) == 1`, run 52780193779, repeater built with logs).
+A ThinkNode M1 and a T1000-E on the same firmware sent each frame once with `err:0`. The firmware keeps upstream's
+wait, and the case keeps its assertion.
+
+### Engine and firmware clocks
+
 By default (`MESHBENCH_RENODE_LOCKSTEP` unset), Renode runs free against the engine clock:
 because Arduino MeshCore busy-loops rather than sleeping in `WFE`, its firmware `millis()`
 lags ~9x locally (and further on CI) behind engine time, stretching its 0-2.91 s random flood
