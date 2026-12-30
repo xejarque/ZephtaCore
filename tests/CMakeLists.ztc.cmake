@@ -1,5 +1,24 @@
 # ZephtaCore host unit test additions, included from tests/CMakeLists.txt via the # ZTC: seam.
 
+# The MQTT publisher and the observer's `set mqtt.iata`.
+set(ZTC_C_EXTRACT "${CMAKE_CURRENT_LIST_DIR}/support/ztc_extract_c.py")
+set(ZTC_MQTT_PUBLISHER "${PRODUCTION}/adapters/mqtt/ZephyrMQTTPublisher.c")
+set(ZTC_OBSERVER "${PRODUCTION}/app/ObserverMesh.cpp")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+  "${ZTC_C_EXTRACT}" "${ZTC_MQTT_PUBLISHER}" "${ZTC_OBSERVER}" "${PRODUCTION}/adapters/ota/wifi_ota.c")
+execute_process(COMMAND "${Python3_EXECUTABLE}" "${ZTC_C_EXTRACT}"
+  "${ZTC_MQTT_PUBLISHER}" "${CMAKE_CURRENT_BINARY_DIR}/ztc_mqtt_publisher.inc" COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND "${Python3_EXECUTABLE}" "${ZTC_C_EXTRACT}"
+  "${ZTC_OBSERVER}" "${CMAKE_CURRENT_BINARY_DIR}/ztc_observer_topics.inc" "ObserverMesh::buildTopics"
+  COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND "${Python3_EXECUTABLE}" "${ZTC_C_EXTRACT}"
+  "${ZTC_OBSERVER}" "${CMAKE_CURRENT_BINARY_DIR}/ztc_observer_iata.inc" --between
+  "} else if ((val = find_val(rest, \"mqtt.iata\"))" "} else if ((val = find_val(rest, \"lat\"))"
+  COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND "${Python3_EXECUTABLE}" "${ZTC_C_EXTRACT}"
+  "${PRODUCTION}/adapters/ota/wifi_ota.c" "${CMAKE_CURRENT_BINARY_DIR}/ztc_ota_identity.inc" --between
+  "/* Prepare identity strings" "snprintf(home_html" COMMAND_ERROR_IS_FATAL ANY)
+
 set(ZTC_SYNC_OPS "${PRODUCTION}/adapters/radio/radio_ops_sx126x.cpp")
 set(ZTC_SYNC_EXTRACT "${CMAKE_CURRENT_LIST_DIR}/support/ztc_extract_sync.py")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
@@ -52,6 +71,8 @@ target_sources(zephcore_unit PRIVATE
   unit/ztc_lora_timing_tests.cpp
   unit/ztc_lr_sync_tests.cpp
   unit/ztc_lr_gate_tests.cpp
+  unit/ztc_mqtt_tests.cpp
+  support/ztc_mqtt_publisher.c
   unit/ztc_mt_contact_key_tests.cpp
   unit/ztc_policy_tests.cpp
   unit/ztc_prefs_json_tests.cpp
@@ -92,6 +113,7 @@ target_include_directories(zephcore_unit PRIVATE
   ${PRODUCTION}/helpers/meshtastic
   ${PRODUCTION}/helpers/ui
   ${PRODUCTION}/adapters/datastore
+  ${PRODUCTION}/adapters/mqtt
 )
 
 # Contact chunk conversion on the pinned LittleFS.

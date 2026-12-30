@@ -1163,7 +1163,9 @@ starts at `CONFIG_ZEPHCORE_LED_DEFAULT_BRIGHTNESS` (100; `sensecap_solar` 10).
 - **`adapters/mqtt/ZephyrMQTTPublisher.c`**: MQTT publisher for observed/uplinked packets. It reports its session to
   the station: up at CONNACK, down when the session ends for any reason. Keepalive: PINGREQ once a quarter of
   the 60 s keepalive is left, so a broker that enforces the keepalive without grace does not close an idle
-  session.
+  session. The observer's `set mqtt.iata` hands it the new topics (`mqtt_publisher_set_topics()`), which apply from
+  the next session: the old one still marks itself offline on its own topic. A failed connection is retried after
+  5 s, doubling up to 300 s; a changed setting ends that wait and restarts it from 5 s.
   TLS is used without certificate verification, but the chain still has to be parsed: the uplink and observer
   builds carry P-256 and P-384 with SHA-256 and SHA-384 for that.
 - **`adapters/ota/wifi_ota.c`**: WiFi SoftAP + HTTP firmware upload to MCUboot slot1 (ESP32 repeaters, requires `--sysbuild`)

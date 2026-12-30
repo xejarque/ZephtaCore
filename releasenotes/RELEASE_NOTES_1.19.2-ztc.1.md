@@ -11,6 +11,8 @@ Everything in [ZephCore 1.19.2](RELEASE_NOTES_1.19.2-zephcore.md), plus what Zep
 - **Sensor: humidity is read at its real value** (it read a fifth, so a `hum above` alert never went off). If you divided
   a threshold by five to work around it, set the rule again.
 - **A full offline message queue drops the oldest message** (channel messages first), no longer the one that arrives.
+- **Observer and uplink:** `set mqtt.iata` takes effect without a reboot, a corrected MQTT setting reconnects at once
+  instead of after up to 5 minutes, and a quote in the node name no longer breaks the WiFi OTA `/identity` reply.
 - **Low-battery eco on a repeater also stops repeating Meshtastic** (`set lowbatt on`, `set eco on`). The mode is apart
   from ZephtaCore's low-battery auto-shutdown, and both are off by default on repeaters.
 - **Meshtastic contacts are dropped before MeshCore ones** in a full table, also when more are stored than
