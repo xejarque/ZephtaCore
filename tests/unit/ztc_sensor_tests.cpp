@@ -75,7 +75,7 @@ struct SensorMesh {
 
 	bool telemHasChanged(ClientInfo *c);
 	uint8_t handleRequest(ClientInfo *from, uint32_t sender_timestamp, uint8_t req_type, uint8_t *payload,
-			      size_t payload_len);
+			      size_t payload_len, size_t max_len);
 	bool findTelemValueIf(uint8_t channel, uint8_t type, float &value);
 
 	/* True when the reply grants the subscription. */
@@ -83,7 +83,7 @@ struct SensorMesh {
 	{
 		std::vector<uint8_t> payload = {1, 2, 3, 4, 0x58, 0x02, 0, declared_len};   // tag, 600 s
 		payload.insert(payload.end(), deltas.begin(), deltas.end());
-		CHECK(handleRequest(c, NOW, 0x08, payload.data(), payload.size()) >= 8);
+		CHECK(handleRequest(c, NOW, 0x08, payload.data(), payload.size(), sizeof(reply_data)) >= 8);
 		return reply_data[4] != 0 || reply_data[5] != 0;
 	}
 	bool subscribe(ClientInfo *c, const std::vector<uint8_t> &deltas)
@@ -158,7 +158,7 @@ TEST(ztc_sensor_humidity, "ZTC-SENSOR-002", "Humidity reads back as it was sent,
 	/* The app divides by 2, as for the telemetry itself. */
 	node.series.push_back({read(40.5f), read(85.0f), read(60.0f), LPP_RELATIVE_HUMIDITY, 2});
 	uint8_t window[10] = {0x10, 0x0E};
-	CHECK(node.handleRequest(c, NOW, 0x04, window, sizeof(window)) == 13);
+	CHECK(node.handleRequest(c, NOW, 0x04, window, sizeof(window), sizeof(node.reply_data)) == 13);
 	CHECK(std::vector<uint8_t>(&node.reply_data[8], &node.reply_data[13]) ==
 	      std::vector<uint8_t>({2, LPP_RELATIVE_HUMIDITY, 81, 170, 120}));
 
