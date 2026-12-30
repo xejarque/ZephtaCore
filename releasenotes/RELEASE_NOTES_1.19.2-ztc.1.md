@@ -22,6 +22,10 @@ Everything in [ZephCore 1.19.2](RELEASE_NOTES_1.19.2-zephcore.md), plus what Zep
   the build holds, and on companions without joystick screens.
 - **Bluetooth PIN:** it now shows when a phone pairs during the boot splash, and on ESP32 it is drawn with the radio
   on, so that it is random.
+- **BBS users:** MeshCore users no longer take places in the Meshtastic notification queue, and with the user table full
+  a poll vote, a match, an uploaded file or a room post now keeps its user from being among the first evicted.
+- **Remote CLI on a companion:** a command from before the node's boot is answered
+  `Err - older than this node's boot, check both clocks`, once, instead of getting no reply.
 - The 16-slot listen-before-talk floor and the ESP32 USB console fix are part of ZephCore now.
 - **Updates:** BLE OTA refuses the image of another board, as WiFi OTA already did, and a WiFi upload that fails no
   longer restarts halfway. **KISS modem:** a negative TX power from the host is no longer taken as the maximum.
