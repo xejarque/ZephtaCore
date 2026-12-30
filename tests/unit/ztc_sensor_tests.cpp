@@ -3,11 +3,14 @@
 #include <GPSLocHelper.h>
 #include <helpers/ClientACL.h>
 #include <helpers/SensorManager.h>
+#include <helpers/cli_reply.h>
 #include <helpers/sensors/LPPDataHelpers.h>
+#include <helpers/sensors/SensorRules.h>
 #include <helpers/sensors/TimeSeriesData.h>
 
 #include <cmath>
 #include <cstring>
+#include <string>
 #include <vector>
 
 namespace {
@@ -91,6 +94,21 @@ struct SensorMesh {
 
 #include "ztc_role_sensor_requests.inc"
 
+constexpr size_t CLI_REPLY_SIZE = cli_reply::LOCAL_REPLY_SIZE;
+constexpr size_t CLI_REMOTE_REPLY_SIZE = cli_reply::REMOTE_REPLY_SIZE;
+
+struct CustomCli {
+	virtual ~CustomCli() = default;
+	virtual bool handleCustomCommand(uint32_t sender_timestamp, char *command, char *reply) = 0;
+};
+
+struct MyMesh : CustomCli {
+	SensorRules cfg;
+	void applyConfig() {}
+	void saveConfig() {}
+#include "ztc_role_sensor_cli.inc"
+};
+
 }  // namespace
 
 TEST(ztc_sensor_subscribe_bounds, "ZTC-SENSOR-001", "A subscription whose records do not fit is refused, and a snapshot stays inside its client") {
@@ -151,4 +169,25 @@ TEST(ztc_sensor_humidity, "ZTC-SENSOR-002", "Humidity reads back as it was sent,
 	CHECK(!node.telemHasChanged(c));
 	read(55.5f);
 	CHECK(node.telemHasChanged(c));
+}
+
+TEST(ztc_sensor_cli_cap, "ZTC-SENSOR-003", "A long alert list after an `xx|` prefix ends inside the reply buffer, on the console and over the air") {
+	MyMesh app;
+	char reply[CLI_REPLY_SIZE + 8];
+	while (app.cfg.num_rules < SENSOR_MAX_RULES) {
+		char add[] = "alert add 1 volt below 3.4 3.5 hi 0123456789012345678901234567890123456789";
+		CHECK(app.handleCustomCommand(0, add, reply));
+		CHECK(std::string(reply) == "OK");
+	}
+	for (SensorRule &r : app.cfg.rules) {
+		strcpy(r.text, "0123456789012345678901234567890123456789");
+	}
+	for (uint32_t sender : {0u, NOW}) {
+		const size_t size = sender == 0 ? CLI_REPLY_SIZE : CLI_REMOTE_REPLY_SIZE;
+		char list[] = "alert list";
+		memset(reply, 0x7F, sizeof(reply));
+		CHECK(app.handleCustomCommand(sender, list, reply + 3));   // handleCommand() has written the prefix
+		CHECK(strlen(reply + 3) == size - 3 - 1);                  // cut at the end of the buffer
+		CHECK(reply[size] == 0x7F);
+	}
 }

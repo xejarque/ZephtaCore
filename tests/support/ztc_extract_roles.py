@@ -25,6 +25,9 @@ ROLES = (
 PASSWORD = ("helpers/CommonCLI.cpp", "ztc_role_password.inc",
             '\t} else if (memcmp(command, "password ", 9) == 0) {', '\t} else if (memcmp(command, "clear stats"')
 
+# The sensor application's own CLI hook, a member defined in its class.
+SENSOR_CLI = ("src/main_sensor.cpp", "ztc_role_sensor_cli.inc", "\tbool handleCustomCommand(")
+
 
 def body(source, start, name):
     depth = 0
@@ -53,6 +56,9 @@ if __name__ == "__main__":
     for source, target, names in ROLES:
         (output / target).write_text(extract((production / source).read_text(encoding="utf-8"), names),
                                      encoding="utf-8")
+    source, target, first = SENSOR_CLI
+    text = (production / source).read_text(encoding="utf-8")
+    (output / target).write_text(body(text, text.index(first), first) + "\n", encoding="utf-8")
     source, target, first, last = PASSWORD
     text = (production / source).read_text(encoding="utf-8")
     begin = text.index(first)
