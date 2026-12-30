@@ -9,6 +9,8 @@ Everything in [ZephCore 1.19.2](RELEASE_NOTES_1.19.2-zephcore.md), plus what Zep
 - **More contacts:** 510 now on Heltec T114, T096 and T1, GAT562 30S, XIAO MG24, Heltec Wireless Tracker V2 (all 350
   before) and XIAO ESP32-C3 (300 before). The XIAO ESP32-C6 and T-LoRa C6 keep 270.
 - **A full offline message queue drops the oldest message** (channel messages first), no longer the one that arrives.
+- **Observer and uplink:** `set mqtt.iata` takes effect without a reboot, a corrected MQTT setting reconnects at once
+  instead of after up to 5 minutes, and a quote in the node name no longer breaks the WiFi OTA `/identity` reply.
 - **Low-battery eco on a repeater also stops repeating Meshtastic** (`set lowbatt on`, `set eco on`). The mode is apart
   from ZephtaCore's low-battery auto-shutdown, and both are off by default on repeaters.
 - **Meshtastic contacts are dropped before MeshCore ones** in a full table, also when more are stored than
