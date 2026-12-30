@@ -1114,10 +1114,14 @@ void RepeaterMesh::bbsSendDirectNotify(const bbs::NotifyEvent &ev)
 #if IS_ENABLED(CONFIG_ZEPHTACORE_MESHTASTIC)
 	uint32_t node;
 	uint8_t hops;
+	const bool writer = _bbs_mt.writer(ev.to_pub, node, hops);
 
-	/* Sealed and sent from bbsLoop(). Only one who wrote from Meshtastic is surely not on MeshCore. */
-	_bbs_mt.queue(ev.to_pub, ev.text);
-	if (_bbs_mt.writer(ev.to_pub, node, hops)) {
+	/* Sealed and sent from bbsLoop(). A user with no Meshtastic node takes no place in that queue;
+	 * only one who wrote from Meshtastic is surely not on MeshCore. */
+	if (writer || _store->findMtNode(ev.to_pub, node)) {
+		_bbs_mt.queue(ev.to_pub, ev.text);
+	}
+	if (writer) {
 		return;
 	}
 #endif
@@ -1567,10 +1571,13 @@ void RepeaterMesh::bbsLoop()
 				uint32_t node;
 				uint8_t hops;
 
-				if (reply_text[0] != '\0') {
+				const bool writer = _bbs_mt.writer(s_bot_job.task.reply_to_pub, node, hops);
+
+				if (reply_text[0] != '\0' &&
+				    (writer || _store->findMtNode(s_bot_job.task.reply_to_pub, node))) {
 					_bbs_mt.queue(s_bot_job.task.reply_to_pub, reply_text);
 				}
-				if (_bbs_mt.writer(s_bot_job.task.reply_to_pub, node, hops)) {
+				if (writer) {
 					pidx = -1;
 				}
 #endif
