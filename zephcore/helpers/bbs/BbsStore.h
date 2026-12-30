@@ -258,7 +258,7 @@ public:
 	uint16_t countUnreadMail(const uint8_t* to_pub);
 	int listInboxPage(const uint8_t* to_pub, int page, int per_page, MailRecord* out_mail,
 			  int& total_mail, int& total_pages);
-	bool readMail(const uint8_t* to_pub, uint32_t mail_id, MailRecord& out);
+	bool readMail(const uint8_t* to_pub, uint32_t mail_id, MailRecord& out, bool mark_read = true);
 	bool deleteMail(const uint8_t* to_pub, uint32_t mail_id);
 
 	/* Wall */

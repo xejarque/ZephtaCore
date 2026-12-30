@@ -11,7 +11,7 @@ ACK, since the BBS does not run a repeated timestamp twice.
 ## Decision
 
 - Every reply, reply part, notification and bot move is kept until its ACK, and sent three times in all
-  (`BbsReplyRetry`, eight slots; the oldest one makes room).
+  (`BbsReplyRetry`, sixteen slots since ADR 0056; the oldest one makes room).
 - MeshCore: the same timestamp with the next attempt number. The ACK is waited for 12 s after a flood and 4 s plus
   2 s per hop over a route, as the room server waits. The last try of an answer floods, in case the route is dead. A
   notification is never flooded.

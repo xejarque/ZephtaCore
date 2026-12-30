@@ -179,18 +179,40 @@ bool BbsEngine::nextPart(char* reply_out, size_t reply_cap)
 	return reply_out && cap > 0 && _burst.next(reply_out, cap);
 }
 
-void BbsEngine::sendInParts(const char* seq, uint32_t now_secs, char* reply, size_t cap)
+bool BbsEngine::payParts(unsigned parts, uint32_t now_secs)
 {
-	const unsigned parts = _burst.start(seq);
-	/* The first one was paid for when the request was admitted. */
-	for (unsigned i = 1; i < parts; i++) {
+	for (unsigned i = 1; i < parts && !_exempt; i++) {
 		if (!admitMessage(now_secs)) {
 			_burst.clear();
-			formatB1Reply(reply, cap, "ERR", seq, 0, 0, "RATE_LIMIT");
-			return;
+			return false;
 		}
 	}
+	return true;
+}
+
+bool BbsEngine::sendInParts(const char* seq, uint32_t now_secs, char* reply, size_t cap)
+{
+	if (!payParts(_burst.start(seq), now_secs)) {
+		formatB1Reply(reply, cap, "ERR", seq, 0, 0, "RATE_LIMIT");
+		return false;
+	}
 	_burst.next(reply, cap);
+	return true;
+}
+
+bool BbsEngine::sendText(uint8_t lang, uint32_t now_secs, char* reply, size_t cap)
+{
+	const char* body = _burst.body();
+	if (strlen(body) < clampCap(cap)) {
+		snprintf(reply, cap, "%s", body);
+		return true;
+	}
+	if (!payParts(_burst.start(nullptr), now_secs)) {
+		safeFormat(reply, cap, tr(lang, STR_RATE_LIMIT));
+		return false;
+	}
+	_burst.next(reply, cap);
+	return true;
 }
 
 void BbsEngine::sendList(const char* seq, int page, int total, bool full, uint32_t now_secs,
@@ -221,6 +243,7 @@ __attribute__((noinline)) void BbsEngine::b1BoardFrom(const char* seq, uint8_t b
 	int total = 0, unused = 0;
 	_store->listPostsPage(board, 1, 1, &post, total, unused);
 	if (first < 1) first = 1;
+	if (first > (uint32_t)total) first = (uint32_t)total + 1;
 	ItemPage page(_burst, seq, FULL_CAP);
 	for (uint32_t i = first; i <= (uint32_t)total; i++) {
 		int count = 0;
@@ -242,6 +265,7 @@ __attribute__((noinline)) void BbsEngine::b1MailFrom(const uint8_t* pubkey, cons
 	int total = 0, unused = 0;
 	_store->listInboxPage(pubkey, 1, 1, &mail, total, unused);
 	if (first < 1) first = 1;
+	if (first > (uint32_t)total) first = (uint32_t)total + 1;
 	ItemPage page(_burst, seq, FULL_CAP);
 	for (uint32_t i = first; i <= (uint32_t)total; i++) {
 		int count = 0;
@@ -265,6 +289,7 @@ __attribute__((noinline)) void BbsEngine::b1WallFrom(const char* seq, uint32_t f
 	int total = 0, unused = 0;
 	_store->listWallPage(1, 1, &entry, total, unused);
 	if (first < 1) first = 1;
+	if (first > (uint32_t)total) first = (uint32_t)total + 1;
 	ItemPage page(_burst, seq, FULL_CAP);
 	for (uint32_t i = first; i <= (uint32_t)total; i++) {
 		int count = 0;
@@ -287,6 +312,7 @@ __attribute__((noinline)) void BbsEngine::b1RoomFrom(const char* seq, uint32_t f
 	int total = 0;
 	_room_bridge->listPosts(0, 1, 1, &post, total);
 	if (first < 1) first = 1;
+	if (first > (uint32_t)total) first = (uint32_t)total + 1;
 	ItemPage page(_burst, seq, FULL_CAP);
 	for (uint32_t i = first; i <= (uint32_t)total; i++) {
 		int count = 0;
@@ -480,6 +506,7 @@ void BbsEngine::handleMessage(const uint8_t* sender_pub, const char* sender_name
 	if (!reply_out || cap == 0) return;
 	reply_out[0] = '\0';
 	_burst.clear();
+	_exempt = is_admin_override;
 	if (!_store || !_cfg || !sender_pub) return;
 
 	Session* s = getOrCreateSession(sender_pub, now_secs);
@@ -753,7 +780,7 @@ void BbsEngine::renderWall(Session& s, const UserRecord& u, uint16_t page, char*
 	finishReply(reply, cap, used);
 }
 
-void BbsEngine::renderPolls(Session& s, const UserRecord& u, char* reply, size_t cap)
+void BbsEngine::renderPolls(Session& s, const UserRecord& u, uint32_t now_secs, char* reply, size_t cap)
 {
 	s.menu_state = MENU_POLLS;
 	const PollRecord* latest = _store->latestPoll();
@@ -761,19 +788,19 @@ void BbsEngine::renderPolls(Session& s, const UserRecord& u, char* reply, size_t
 		safeFormat(reply, cap, tr(u.lang, STR_EMPTY));
 		return;
 	}
-	/* Show latest poll concisely in 1 packet. */
+	/* The latest poll, its question and every option whole. */
 	const PollRecord& p = *latest;
-	char question[57];
-	copyText(p.question, question, sizeof(question));
-	int n = snprintf(reply, cap, "Poll #%u: %s\n", (unsigned)p.id, question);
+	char* body = _burst.body();
+	int n = snprintf(body, ReplyBurst::BODY_CAP, "Poll #%u: %s\n", (unsigned)p.id, p.question);
 	size_t used = n < 0 ? 0 : (size_t)n;
 	for (uint8_t i = 0; i < p.option_count; i++) {
-		char opt[36];
+		char opt[48];
 		int l = snprintf(opt, sizeof(opt), "%u)%s(%u) ",
 				 (unsigned)(i + 1), p.options[i].label, (unsigned)p.options[i].votes);
-		appendItem(reply, cap, used, opt, l, sizeof(opt));
+		appendItem(body, ReplyBurst::BODY_CAP, used, opt, l, sizeof(opt));
 	}
-	finishReply(reply, cap, used);
+	body[used] = '\0';
+	sendText(u.lang, now_secs, reply, cap);
 }
 
 void BbsEngine::renderBulletins(Session& s, const UserRecord& u, char* reply, size_t cap)
@@ -1200,8 +1227,9 @@ void BbsEngine::handleText(Session& s, UserRecord& u, int user_idx, uint32_t now
 		}
 		BoardPost p;
 		if (_store->getPost(bid, seq, p)) {
-			int n = snprintf(reply, cap, "#%u @%s: %s", (unsigned)p.seq, p.author_name, p.text);
-			finishReply(reply, cap, n < 0 ? 0 : (size_t)n);
+			snprintf(_burst.body(), ReplyBurst::BODY_CAP, "#%u @%s: %s", (unsigned)p.seq, p.author_name,
+				 p.text);
+			sendText(u.lang, now_secs, reply, cap);
 		} else {
 			safeFormat(reply, cap, tr(u.lang, STR_NOT_FOUND));
 		}
@@ -1277,9 +1305,10 @@ void BbsEngine::handleText(Session& s, UserRecord& u, int user_idx, uint32_t now
 			return;
 		}
 		MailRecord m;
-		if (_store->readMail(u.pubkey, id, m)) {
-			int n = snprintf(reply, cap, "#%u @%s: %s", (unsigned)m.id, m.from_name, m.text);
-			finishReply(reply, cap, n < 0 ? 0 : (size_t)n);
+		if (_store->readMail(u.pubkey, id, m, false)) {
+			snprintf(_burst.body(), ReplyBurst::BODY_CAP, "#%u @%s: %s", (unsigned)m.id, m.from_name, m.text);
+			/* Marked read only once it is on its way. */
+			if (sendText(u.lang, now_secs, reply, cap)) _store->readMail(u.pubkey, id, m);
 		} else {
 			safeFormat(reply, cap, tr(u.lang, STR_MAIL_NOT_FOUND));
 		}
@@ -1348,7 +1377,7 @@ void BbsEngine::handleText(Session& s, UserRecord& u, int user_idx, uint32_t now
 		return;
 	}
 	if (startsWithCi(input, "/polls")) {
-		renderPolls(s, u, reply, cap);
+		renderPolls(s, u, now_secs, reply, cap);
 		return;
 	}
 	if (startsWithCi(input, "/vote ")) {
@@ -1384,8 +1413,8 @@ void BbsEngine::handleText(Session& s, UserRecord& u, int user_idx, uint32_t now
 					    : toId8(num, bid)    ? _store->getBulletin(bid)
 								 : nullptr;
 		if (bul) {
-			int n = snprintf(reply, cap, "[%s] %s", bul->title, bul->body);
-			finishReply(reply, cap, n < 0 ? 0 : (size_t)n);
+			snprintf(_burst.body(), ReplyBurst::BODY_CAP, "[%s] %s", bul->title, bul->body);
+			sendText(u.lang, now_secs, reply, cap);
 		} else {
 			safeFormat(reply, cap, tr(u.lang, STR_EMPTY));
 		}
@@ -1992,7 +2021,7 @@ void BbsEngine::handleClientB1(Session& s, UserRecord& u, int user_idx, uint32_t
 			snprintf(rm_extra, sizeof(rm_extra), ";rm=0");
 		}
 		snprintf(_burst.body(), full ? FULL_CAP : 168,
-			 "v=1;lang=%s;acc=%s;mail=%u;turn=%u;b=%d%s;n=%s;m=%s",
+			 "v=2;lang=%s;acc=%s;mail=%u;turn=%u;b=%d%s;n=%s;m=%s",
 			 langName(u.lang), accessName(_cfg->access), (unsigned)unread,
 			 (unsigned)turns, _store->countBoards(), rm_extra, u.handle, motd_clean);
 		sendList(seq, 1, 1, full, now_secs, reply, cap);
@@ -2243,7 +2272,7 @@ void BbsEngine::handleClientB1(Session& s, UserRecord& u, int user_idx, uint32_t
 		}
 		if (strcmp(what, "mail") == 0) {
 			MailRecord m;
-			if (!_store->readMail(u.pubkey, id, m)) {
+			if (!_store->readMail(u.pubkey, id, m, !full)) {
 				formatB1Reply(reply, cap, "ERR", seq, 0, 0, "NOT_FOUND");
 				return;
 			}
@@ -2252,7 +2281,7 @@ void BbsEngine::handleClientB1(Session& s, UserRecord& u, int user_idx, uint32_t
 			if (full) {
 				snprintf(_burst.body(), ReplyBurst::BODY_CAP, "1/1:%u@%s:%s",
 					 (unsigned)m.id, m.from_name, txt);
-				sendInParts(seq, now_secs, reply, cap);
+				if (sendInParts(seq, now_secs, reply, cap)) _store->readMail(u.pubkey, id, m);
 				return;
 			}
 			char payload[136];

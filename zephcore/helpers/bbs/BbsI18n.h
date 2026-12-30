@@ -1,6 +1,6 @@
 /*
  * SPDX-License-Identifier: MIT
- * BbsI18n - bilingual ES/EN concise strings for 150-byte LoRa BBS replies.
+ * BbsI18n - bilingual ES/EN concise strings for 160-byte LoRa BBS replies.
  *
  * Host-tested, zero Zephyr dependencies.
  */

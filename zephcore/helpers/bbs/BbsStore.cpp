@@ -2033,7 +2033,7 @@ int BbsStore::listInboxPage(const uint8_t* to_pub, int page, int per_page, MailR
 	return out_n;
 }
 
-bool BbsStore::readMail(const uint8_t* to_pub, uint32_t mail_id, MailRecord& out)
+bool BbsStore::readMail(const uint8_t* to_pub, uint32_t mail_id, MailRecord& out, bool mark_read)
 {
 	if (!to_pub || !_backend) return false;
 	FileHeader hdr{};
@@ -2047,7 +2047,7 @@ bool BbsStore::readMail(const uint8_t* to_pub, uint32_t mail_id, MailRecord& out
 		cursor += len;
 		if (out.valid && out.id == mail_id &&
 		    memcmp(out.to_pub, to_pub, PUBKEY_LEN) == 0) {
-			if (out.unread) {
+			if (out.unread && mark_read) {
 				out.unread = 0;
 				_backend->writeFileAt("mail.dat", ofs, &out, 2);
 			}

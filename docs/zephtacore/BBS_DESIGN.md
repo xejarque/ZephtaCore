@@ -194,6 +194,7 @@ wall keep up to 154 bytes, room posts 151.
   4.Wall/Polls 5.Games 6.Info
   7.Feeds 0.Lang/Who (?=help)
   ```
+- **Long reads:** `/r`, `/mread`, `/info <n>` and `/polls` send what does not fit one message in plain messages.
 - **Short menu inputs** (`1`..`7`, `n` next, `p` prev, `b` back, `r` reply) work inside the active session; **direct shortcuts** work from anywhere (`/boards`, `/read 1 2`, `/post 1 ...`, `/mail`, `/send @user ...`, `/node`, `/wall`, `/polls`, `/who`, `/info`, `/wx`, `/solar`, `/lang es|en`, `/nick <name>`, `/notify on|off`).
 - **App-only gating**: selecting Chess or Checkers from `TEXT` mode lists active matches and turn status (`Chess #4: vs @ana (Your turn) [App]`) rather than sending unreadable multi-packet ASCII boards. Text-native doors (Wordle, Hangman, Blackjack, Trivia) play directly in chat.
 
@@ -218,7 +219,8 @@ with explicit sequence numbers and pagination cursors so the client can render r
     `READ:<SEQ>:board:<ID>:<FIRST>:full` and `ROOM_READ:<SEQ>:<FIRST>:full`. `<FIRST>` is the position of the first
     item wanted (1 is the first in the list's order) and the answer is `<FIRST>/<TOTAL ITEMS>:<ITEMS>`, with whole
     items until four messages are full, one at least. The next request asks from `<FIRST>` plus the items received.
-    Without `full` these keep two items per page.
+    Without `full` these keep two items per page, as `ROOM_READ` since a time (`s=<TS>`) does even with it.
+  - `HELLO` answers `v=2` on a node that takes `<FIRST>`; a client keeps page numbers and the shorter limits with `v=1`.
   - **Parts:** an answer that does not fit one message comes as `@B1:PART:<SEQ>:<I>/<N>:<CHUNK>` messages, sent two
     airtimes apart; the chunks joined in order are what follows `@B1:OK:<SEQ>:`. Each part after the first takes a token of the shared
     reply bucket, and the answer is `ERR` `RATE_LIMIT` when there are too few. A part that is not acknowledged is sent

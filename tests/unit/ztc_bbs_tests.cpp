@@ -3431,10 +3431,13 @@ TEST(bbs_b1_full_read, "ZTC-BBS-070", "READ ...:full sends whole texts as PART f
 	CHECK(later.next(reply, sizeof(reply)));
 	CHECK(std::string(reply).rfind("@B1:PART:10:2/", 0) == 0);
 
-	// Every part costs a reply, so asking again and again runs the bucket dry.
+	// Every part costs a reply, so asking again and again runs the bucket dry. Repeater admins are not limited.
 	bool limited = false;
 	for (int i = 0; i < 16 && !limited; i++) {
-		ask("@B1:READ:9:board:1:1:full");
+		eng.handleMessage(alice, "alice", 1000, "@B1:READ:9:board:1:1:full", sampleNode(), false, reply,
+				  sizeof(reply), nev);
+		frames.assign(1, reply);
+		while (eng.nextPart(reply, sizeof(reply))) frames.push_back(reply);
 		limited = frames.size() == 1 && frames[0].find("RATE_LIMIT") != std::string::npos;
 	}
 	CHECK(limited);
@@ -6009,4 +6012,119 @@ TEST(bbs_longest_records_fit, "ZTC-BBS-124", "The message counts a volume promis
 	}
 	bbs::BoardPost first;
 	CHECK(store.getPost(1, 1, first) && text == first.text);
+}
+
+namespace {
+
+/* A TEXT mode request; returns all the messages of the answer joined. */
+std::string askText(B1Session &s, const std::string &msg)
+{
+	char reply[bbs::MAX_REPLY_BYTES + 1]{};
+	bbs::NotifyEvent nev{};
+	s.now += 100;
+	s.eng.handleMessage(s.alice, "alice", s.now, msg.c_str(), sampleNode(), false, reply, sizeof(reply), nev);
+	std::string all = reply;
+	while (s.eng.nextPart(reply, sizeof(reply))) {
+		CHECK(strlen(reply) <= bbs::MAX_REPLY_BYTES);
+		all += reply;
+	}
+	return all;
+}
+
+/* The shared reply bucket, emptied by other replies at `now`. */
+void drainBucket(B1Session &s, uint32_t now)
+{
+	while (s.eng.admitMessage(now)) {
+	}
+}
+
+uint32_t mailFromBob(B1Session &s, const std::string &text)
+{
+	uint8_t bob[32];
+	makePub(0xB2, bob);
+	bbs::MailError err;
+	const uint32_t id = s.store.sendMail(bob, "bob", s.alice, text.c_str(), 100, &err, false);
+	CHECK(id != 0);
+	return id;
+}
+
+}  // namespace
+
+TEST(bbs_text_reads_whole, "ZTC-BBS-125", "A TEXT mode user reads a post, a mail, a bulletin and the poll whole")
+{
+	B1Session s;
+	askText(s, "?");
+	const std::string post = textOf(bbs::POST_TEXT_MAX, 'p');
+	bool ok = false;
+	const uint32_t seq = s.store.addPost(1, s.alice, "a-sixteen-bytes!", post.c_str(), 100, &ok);
+	CHECK(ok);
+	CHECK(has(askText(s, "/r 1 " + std::to_string(seq)), post));
+
+	const std::string mail = textOf(bbs::POST_TEXT_MAX, 'm');
+	CHECK(has(askText(s, "/mread " + std::to_string(mailFromBob(s, mail))), mail));
+
+	const std::string body = textOf(bbs::BULLETIN_BODY_MAX, 'b');
+	CHECK(s.store.setBulletin("long", "Title", body.c_str(), 100));
+	CHECK(has(askText(s, "/info long"), body));
+
+	const std::string q = textOf(bbs::POLL_Q_MAX, 'q');
+	const std::string o[] = {textOf(bbs::POLL_OPT_MAX, 'a'), textOf(bbs::POLL_OPT_MAX, 'b'),
+				 textOf(bbs::POLL_OPT_MAX, 'c'), textOf(bbs::POLL_OPT_MAX, 'd')};
+	const char *opts[] = {o[0].c_str(), o[1].c_str(), o[2].c_str(), o[3].c_str()};
+	CHECK(s.store.createPoll(q.c_str(), opts, 4, 100) != 0);
+	const std::string poll = askText(s, "/polls");
+	CHECK(has(poll, q));
+	for (const std::string &opt : o) CHECK(has(poll, opt));
+}
+
+TEST(bbs_admin_parts_free, "ZTC-BBS-126", "An admin's long answer does not wait for the reply bucket")
+{
+	B1Session s;
+	for (int i = 0; i < 6; i++) s.ask("/wall " + textNumber(i));
+	s.now += 1000;
+	drainBucket(s, s.now);
+	char reply[bbs::MAX_REPLY_BYTES + 1]{};
+	bbs::NotifyEvent nev{};
+	s.eng.handleMessage(s.alice, "alice", s.now, "@B1:LIST:1:wall:1:full", sampleNode(), true, reply,
+			    sizeof(reply), nev);
+	CHECK(std::string(reply).rfind("@B1:PART:1:1/", 0) == 0);
+}
+
+TEST(bbs_mail_unread_until_sent, "ZTC-BBS-127", "A mail refused for lack of airtime stays unread")
+{
+	B1Session s;
+	s.ask("@B1:HELLO:1");
+	const uint32_t id = mailFromBob(s, textOf(bbs::POST_TEXT_MAX, 'm'));
+	for (const char *request : {"@B1:READ:1:mail:%u:1:full", "/mread %u"}) {
+		char cmd[48];
+		snprintf(cmd, sizeof(cmd), request, (unsigned)id);
+		s.now += 1000;
+		drainBucket(s, s.now); /* the second message of the answer has no token */
+		char reply[bbs::MAX_REPLY_BYTES + 1]{};
+		bbs::NotifyEvent nev{};
+		s.eng.handleMessage(s.alice, "alice", s.now, cmd, sampleNode(), false, reply, sizeof(reply), nev);
+		CHECK(!has(reply, "mmmm"));
+		CHECK(s.store.countUnreadMail(s.alice) == 1);
+	}
+	char cmd[48];
+	snprintf(cmd, sizeof(cmd), "@B1:READ:2:mail:%u:1:full", (unsigned)id);
+	s.ask(cmd);
+	CHECK(s.store.countUnreadMail(s.alice) == 0);
+}
+
+TEST(bbs_first_past_the_end, "ZTC-BBS-128", "A first item far past the end is answered as the one after the last")
+{
+	B1Session s;
+	s.ask("/wall one");
+	s.ask("/wall two");
+	CHECK(s.ask("@B1:LIST:1:wall:4294967295:full") == "3/2:");
+	CHECK(s.ask("@B1:READ:2:board:1:4294967295:full").find('-') == std::string::npos);
+}
+
+TEST(bbs_hello_version, "ZTC-BBS-129", "HELLO says this node answers whole lists by item")
+{
+	B1Session s;
+	CHECK(s.ask("@B1:HELLO:1:full").find(":v=2;") != std::string::npos);
+	/* Room to keep every part of several full answers until it is acknowledged. */
+	CHECK(bbs::ReplyRetry::SLOTS >= 4 * (int)bbs::PAGE_PARTS);
 }

@@ -18,8 +18,10 @@ made reading a list cost one request after another.
 - The wall, a board, the mail list and the room are then asked by first item and answer `<first>/<total>`, with
   whole items until four messages are full (`PAGE_PARTS`), one at least.
 - Other lists keep page numbers, with more items per page.
-- Without `full` the replies are as before, but a poll cuts its options instead of leaving some out. TEXT mode still
-  shows one message of previews.
+- Without `full` the replies are as before, but a poll cuts its options instead of leaving some out.
+- TEXT mode still lists previews; reading a post, a mail or a bulletin, and the poll, sends it whole, in plain
+  messages when one is not enough.
+- `HELLO` says `v=2`: a client asks by item, and offers the longer texts, only to such a node.
 
 No BBS was in public use, so nothing stored or synced by an earlier build is kept compatible.
 
@@ -27,4 +29,5 @@ No BBS was in public use, so nothing stored or synced by an earlier build is kep
 
 - A request may cost four messages of airtime and four tokens of the reply bucket.
 - A board post no longer fits a BBS of an earlier build: it refuses it when shared boards are synced.
+- Sixteen replies are kept to be sent again, not eight: one answer may take four.
 - Records are longer: a full volume holds fewer of them, and `POST_VICTIMS` is five.

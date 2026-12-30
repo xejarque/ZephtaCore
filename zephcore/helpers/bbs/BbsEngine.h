@@ -118,8 +118,14 @@ private:
 	void b1WallFrom(const char* seq, uint32_t first, uint32_t now_secs, char* reply, size_t cap);
 #endif
 	void b1RoomFrom(const char* seq, uint32_t first, uint32_t now_secs, char* reply, size_t cap);
-	/* Sends _burst.body() in parts, each one taken from the global reply bucket. */
-	void sendInParts(const char* seq, uint32_t now_secs, char* reply, size_t cap);
+	/* The request being answered came from an admin, whose replies take no token. */
+	bool _exempt = false;
+	/* Sends _burst.body() in parts, each one taken from the global reply bucket; false when it has too few. */
+	bool sendInParts(const char* seq, uint32_t now_secs, char* reply, size_t cap);
+	/* The same for TEXT mode: as one message, or as plain ones that follow each other. */
+	bool sendText(uint8_t lang, uint32_t now_secs, char* reply, size_t cap);
+	/* Takes the tokens of the messages after the first, which was paid for when the request was admitted. */
+	bool payParts(unsigned parts, uint32_t now_secs);
 
 	/* What a list may take of a single reply, and of the burst body next to its "<page>/<total>:". */
 	static constexpr size_t BRIEF_CAP = 136;
@@ -162,7 +168,7 @@ private:
 	void renderInbox(Session& s, const UserRecord& u, uint16_t page, char* reply, size_t cap);
 	void renderNode(const UserRecord& u, const NodeSnapshot& node, char* reply, size_t cap);
 	void renderWall(Session& s, const UserRecord& u, uint16_t page, char* reply, size_t cap);
-	void renderPolls(Session& s, const UserRecord& u, char* reply, size_t cap);
+	void renderPolls(Session& s, const UserRecord& u, uint32_t now_secs, char* reply, size_t cap);
 	void renderBulletins(Session& s, const UserRecord& u, char* reply, size_t cap);
 	void renderWho(Session& s, const UserRecord& u, uint16_t page, char* reply, size_t cap);
 	void renderRoom(Session& s, const UserRecord& u, bool is_sysop, uint16_t page,
