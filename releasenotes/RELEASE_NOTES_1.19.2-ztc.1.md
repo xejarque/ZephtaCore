@@ -13,6 +13,8 @@ Everything in [ZephCore 1.19.2](RELEASE_NOTES_1.19.2-zephcore.md), plus what Zep
   from ZephtaCore's low-battery auto-shutdown, and both are off by default on repeaters.
 - **Meshtastic contacts are dropped before MeshCore ones** in a full table, also when more are stored than
   the build holds, and on companions without joystick screens.
+- **Bluetooth PIN:** it now shows when a phone pairs during the boot splash, and on ESP32 it is drawn with the radio
+  on, so that it is random.
 - The 16-slot listen-before-talk floor and the ESP32 USB console fix are part of ZephCore now.
 
 Known limit: the SenseCAP T1000-E still misses Meshtastic messages from nodes very close to it. MeshCore is not
