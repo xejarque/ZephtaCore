@@ -24,6 +24,7 @@ HISTORICAL = {
     "meshtracker_x1": 0x27000,
     "muziworks_r1neo": 0x26000,
     "promicro_lr2021": 0x26000,
+    "promicro_nicerf_f33": 0x26000,
     "promicro_sx1262": 0x26000,
     "rak3401_1watt": 0x26000,
     "rak4631": 0x26000,
