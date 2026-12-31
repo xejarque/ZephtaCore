@@ -6,6 +6,13 @@ Repeatable procedure for integrating upstream `X.Y.Z-zephcore` releases into Zep
 
 ## 1. Sync Procedure
 
+Remote names and the build environment differ per machine (check `git remote -v`). Below, `fork` is the remote of
+xejarque/ZephtaCore and step 1 fetches the upstream tags from `origin` (liquidraver/ZephCore). On a clone whose
+`origin` is the fork, read `fork/...` as `origin/...` and `git fetch origin --tags` as `git fetch upstream --tags`
+(`git remote add upstream https://github.com/liquidraver/ZephCore.git` if it is missing; upstream is only read).
+On Linux the west workspace is shared (see AGENTS.md "Worktrees"): a sync that moves the Zephyr pin cannot be
+built from its worktree there.
+
 1. **Freeze references**: current `fork/dev` SHA, previous upstream tag, new tag (`git fetch origin --tags`).
    Run the baseline host tests (`python3 tests/run.py run`; `--sanitize` on Linux) and web tests
    (`node --test tests/web/*.test.*`).
@@ -15,7 +22,7 @@ Repeatable procedure for integrating upstream `X.Y.Z-zephcore` releases into Zep
    cd ../ZephCore-sync-X.Y.Z
    git config rerere.enabled true
    git merge X.Y.Z-zephcore          # real 2-parent merge; never -s ours
-   bash "$HOME/zephyr-seed/setup-worktree.sh"
+   bash "$HOME/zephyr-seed/setup-worktree.sh"   # macOS; on Linux: source "$HOME/zephyr-env.sh"
    ```
    A rebuild from the tag is only for a broken merge base (ADR 0031 §2); it ends with the `commit-tree` merge there.
 3. **Resolve by layer** (never blindly accept either side). Re-justify each fork change in an upstream file against

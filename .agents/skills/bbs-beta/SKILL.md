@@ -10,7 +10,7 @@ Parte de la tarea actual. Si solo se pide revisar, limita el trabajo a la lectur
 ## Identificar la versión
 
 - Sigue AGENTS.md. Si existe .codegraph, usa CodeGraph primero. Consulta [plan](../../../docs/zephtacore/BBS_SAFE_STORAGE_PLAN.md), [validación](../../../docs/zephtacore/BBS_STORAGE_VALIDATION.md) y [ztc ADR 0042](../../../docs/adr/ztc/0042-bbs-safe-storage.md). Distingue resultados históricos, código integrado y evidencia del candidato.
-- Revisa `git worktree list`, `git status -sb`, `git remote -v` y `git ls-remote fork refs/heads/dev refs/heads/master`. Comprueba qué remoto es el fork. Compara los SHA reales con `git diff --stat`. Una rama local master puede ir atrasada. Una etiqueta no acredita la publicación de binarios. Comprueba por separado el remoto del cliente zephbbs-app.
+- Revisa `git worktree list`, `git status -sb`, `git remote -v` y `git ls-remote <remoto-del-fork> refs/heads/dev refs/heads/master`. Comprueba qué remoto es el fork: el nombre cambia según la máquina (`fork` u `origin`). Compara los SHA reales con `git diff --stat`. Una rama local master puede ir atrasada. Una etiqueta no acredita la publicación de binarios. Comprueba por separado el remoto del cliente zephbbs-app.
 - Usa [la guía de entorno](references/entorno.md) antes de invocar west. La comprobación de parches de CMake puede restaurar ficheros del SDK si la revisión es incorrecta.
 
 ## Validar

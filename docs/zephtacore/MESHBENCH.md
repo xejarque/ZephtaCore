@@ -26,11 +26,11 @@ sudo apt-get install -y libegl1 libwayland-egl1 libwayland-cursor0 libxkbcommon-
 ```
 
 From the repository root, point ZTC_UF2 at the actual repeater artifact. The build recipe below uses
-the seeded Zephyr workspace. If you already have the UF2, skip the build and export its absolute path.
+a prepared Zephyr workspace. If you already have the UF2, skip the build and export its absolute path.
 
 ```bash
-# On the seeded macOS workspace only
-source "$HOME/zephyr-seed/env.sh"
+# macOS seeded workspace, or the shared one on Linux
+if [ -f "$HOME/zephyr-env.sh" ]; then source "$HOME/zephyr-env.sh"; else source "$HOME/zephyr-seed/env.sh"; fi
 row=$(python3 zephcore/scripts/board_manifest.py matrix nrf | grep '^rak4631|repeater|zephtacore|')
 IFS='|' read -r board role variant confs rest <<< "$row"
 west build -b "$board" zephcore --pristine -d build-meshbench -- -DEXTRA_CONF_FILE="$confs"
