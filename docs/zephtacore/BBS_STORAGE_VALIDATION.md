@@ -18,7 +18,8 @@ Consultar [ztc ADR 0042](../adr/ztc/0042-bbs-safe-storage.md) para los límites 
    Confirmar también los casos existentes de persistencia, rotación, pines, avisos,
    correo, sincronización y permisos. Los tests host del motor completo no compilan
    toda la integración Zephyr ni sustituyen las pruebas del perfil Lite.
-2. En un árbol preparado, cargar `source "$HOME/zephyr-seed/env.sh"`.
+2. En un árbol preparado, cargar el entorno (`source "$HOME/zephyr-seed/env.sh"` en macOS,
+   `source "$HOME/zephyr-env.sh"` en Linux).
    Usar compilaciones limpias por rol y verificar la salida de `bbs_layout.py`.
    El empaquetado llama automáticamente a ese script para nRF52 y ESP32 con sysbuild.
    Revisar especialmente la representación de reg en zephyr.dts, el DFU manifest y los

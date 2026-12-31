@@ -28,6 +28,8 @@ python -m pip install -r tests/meshbench/requirements.txt
 bash tests/meshbench/prepare.sh "$ZTC_LAB"
 ```
 
+The lab needs `python3.12` and the runtime libraries listed in MESHBENCH.md (installing them needs root). On a machine without them, use the manual `tests.yml` run unless the owner asks to set the lab up.
+
 `prepare.sh` downloads and SHA-256 verifies:
 - Official MeshCore references (`official.uf2` 1.14.1, `peer.uf2` 1.19.0), `stable.uf2`, `upstream.uf2`
 - Nordic `s140-6.1.1` SoftDevice
@@ -37,7 +39,7 @@ bash tests/meshbench/prepare.sh "$ZTC_LAB"
 
 ## 2. nRF52840 / RAK4631 Multi-Node Suite (Renode)
 
-Build the candidate UF2s in a seeded workspace (`source "$HOME/zephyr-seed/env.sh"`):
+Build the candidate UF2s in a prepared workspace (macOS: `source "$HOME/zephyr-seed/env.sh"`; Linux: `source "$HOME/zephyr-env.sh"`):
 
 ```bash
 west build -b rak4631 zephcore --pristine -d build-rak4631-rep -- \

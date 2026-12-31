@@ -10,12 +10,14 @@ git -C zephyr rev-parse HEAD
 git -C zephyr status --short
 ```
 
-Si las revisiones difieren, comprueba los worktrees y las semillas disponibles. Un error de aplicación de `0001-lora-lr11xx-lr20xx-build.patch` puede indicar una revisión incorrecta. Evita editar la serie de parches o restaurar el árbol del usuario por ese síntoma. Sigue AGENTS.md para crear un checkout aislado si hace falta. Espera a que aparezca .west y comprueba la revisión otra vez. En un checkout separado solo se ven los cambios confirmados.
+En Linux los worktrees no tienen `zephyr/` propio: carga antes `~/zephyr-env.sh`, que fija `ZEPHYR_BASE` en el workspace compartido, y usa `git -C "$ZEPHYR_BASE"` en las dos órdenes de Git sobre Zephyr. Los ficheros modificados ahí por los parches del proyecto son normales.
+
+Si las revisiones difieren, comprueba los worktrees y las semillas disponibles (macOS) o el workspace compartido (Linux). Un error de aplicación de `0001-lora-lr11xx-lr20xx-build.patch` puede indicar una revisión incorrecta. Evita editar la serie de parches o restaurar el árbol del usuario por ese síntoma. Sigue AGENTS.md para crear un checkout aislado si hace falta. Espera a que aparezca .west y comprueba la revisión otra vez. En un checkout separado solo se ven los cambios confirmados.
 
 Usa un directorio nuevo por checkout, placa y rol. Cambiar de checkout reutilizando una carpeta de configuración incompleta puede producir `The source ... does not match` incluso con `--pristine`. No hagas checkout ni sobrescribas artefactos mientras se están usando. Guarda el SHA y el estado de Git junto a cada log.
 
 ```sh
-source "$HOME/zephyr-seed/env.sh"
+if [ -f "$HOME/zephyr-env.sh" ]; then source "$HOME/zephyr-env.sh"; else source "$HOME/zephyr-seed/env.sh"; fi  # Linux / macOS
 export LAB=$(mktemp -d /tmp/ztc-beta.XXXXXX)
 git rev-parse HEAD > "$LAB/commit"
 git status --short > "$LAB/status"

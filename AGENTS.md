@@ -130,11 +130,30 @@ Follow [ztc ADR 0031](docs/adr/ztc/0031-upstream-sync-and-fork-seams.md) and the
 ## Worktrees (reuse the build environment)
 
 - Run `git worktree list` first and reuse an existing worktree for the same task or branch.
-- Create one with `orca worktree create --repo path:$HOME/git/ZephCore --name <name> --setup run`. If you had to
-  use `git worktree add`, run `bash "$HOME/zephyr-seed/setup-worktree.sh"` from the new worktree root.
-- The script clones the west workspace from a shared seed (copy-on-write). Never run `west init`/`west update`
-  or copy `zephyr/` and `modules/` by hand.
-- Setup may still be running when you start: if `.west-setup/` exists, wait for `.west/` to appear.
-- Before building: `source "$HOME/zephyr-seed/env.sh"`.
+- Remote names differ per machine: check `git remote -v`. Where this repo's docs say `fork`, they mean the remote
+  of xejarque/ZephtaCore (`origin` when that repository is the clone's origin).
+- Create one with `orca worktree create --repo path:<main checkout> --name <name> --setup run` (the main checkout
+  is the first entry of `git worktree list`).
+- Never run `west init` in a worktree, and never copy `zephyr/` or `modules/` by hand.
 - When the task is done, delete your `build*/` directories. Remove the worktree
   (`orca worktree rm --worktree path:<path>`) only if nothing is uncommitted or unpushed; otherwise ask.
+
+macOS (`~/zephyr-seed` exists):
+
+- If you had to use `git worktree add`, run `bash "$HOME/zephyr-seed/setup-worktree.sh"` from the new worktree root.
+- The script clones the west workspace from a shared seed (copy-on-write). Never run `west update` in a worktree.
+- Setup may still be running when you start: if `.west-setup/` exists, wait for `.west/` to appear.
+- Before building: `source "$HOME/zephyr-seed/env.sh"`.
+
+Linux (`~/zephyr-env.sh` exists; it activates the venv and exports `ZEPHYR_SDK_INSTALL_DIR` and `ZEPHYR_BASE`):
+
+- There is one west workspace, in the main checkout, and one venv. Worktrees share them: create no other
+  workspace, venv or SDK, and use no ccache or package caches.
+- Before building: `source "$HOME/zephyr-env.sh"`, then `west build ... zephcore -d <dir under /tmp>` from the
+  worktree root.
+- A build patches the shared Zephyr tree: build from one worktree at a time.
+- `west update` reads the main checkout's `zephcore/west.yml` and changes the tree under every worktree. Run it
+  only in the main checkout. A branch that moves the Zephyr pin is not built from a worktree: build it in CI, or
+  ask before switching the main checkout to it.
+- In a worktree, `tests/run.py` skips the filesystem tests unless littlefs is linked:
+  `mkdir -p modules/fs && ln -s <main checkout>/modules/fs/littlefs modules/fs/littlefs`.
